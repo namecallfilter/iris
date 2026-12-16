@@ -34,6 +34,11 @@ runs:
         key: gradle-build-${{ hashFiles('app/**', '*.gradle.kts', 'gradle.properties') }}
         restore-keys: gradle-build-
         lookup-only: ${{ github.workflow == 'CI' && github.ref == 'refs/heads/master' }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: e2e/package-lock.json
     - shell: bash
       env:
         CARGO_PROFILE_DEV_DEBUG: line-tables-only

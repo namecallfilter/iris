@@ -254,7 +254,7 @@ class ChangedChecksTest(unittest.TestCase):
         self.assertEqual(plan, CheckPlan(True, False, False, False))
 
     def test_android_only_skips_rust(self) -> None:
-        plan = classify_paths(["app/src/main/AndroidManifest.xml", ".github/scripts/android-checks.sh"])
+        plan = classify_paths(["app/src/main/AndroidManifest.xml", "e2e/tests/launch.e2e.ts", ".github/scripts/android-checks.sh"])
         self.assertEqual(plan, CheckPlan(False, True, False, True))
 
     def test_merge_queue_only_runs_queue_tests(self) -> None:

@@ -1,0 +1,23 @@
+{
+  "name": "iris-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "e2e run",
+    "test:e2e:ci": "e2e run --strict-cache tests/*.e2e.ts",
+    "typecheck": "tsc --noEmit",
+    "doctor": "e2e doctor"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/codex-acp": "latest",
+    "@e2e-dev/acp": "latest",
+    "@e2e-dev/mobile": "^0.13.1",
+    "@types/node": "^24.0.0",
+    "e2e": "^0.26.1",
+    "typescript": "^5.8.3",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "agent-device": "0.22.5"
+  }
+}

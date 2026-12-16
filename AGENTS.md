@@ -4,8 +4,15 @@
 
 - `src/` — Rust application code (screens, state, Twitch GraphQL/HTTP client, chat, HLS logic, theme, navigation, storage), grouped by feature
 - `app/` — Android packaging (`AndroidManifest.xml`, `build.gradle.kts`), instrumentation tests (`app/src/androidTest/`), and only unavoidable thin OS plugin glue (such as Media3 audio/PiP host bindings)
-- `gpui-native` — consumed as published crates from crates.io (`gpui-native`, `gpui-native-video`, `gpui-native-webview`) and matching Maven Central artifacts (`io.github.namecallfilter.gpui:*`); keep crate and Maven versions matched so wire versions stay aligned, and fix framework bugs upstream in `namecallfilter/gpui-native`
+- `e2e/` — Agentic & deterministic end-to-end tests powered by [`e2e`](https://e2e.com/) (`@e2e-dev/mobile` with `agent-device` overridden to `0.22.5` for APKSim/DroidSim, and `@e2e-dev/acp` using Codex Astra 6.3 `high`)
+- `gpui-native` — consumed as published crates from crates.io (`gpui-native`, `gpui-native-video`, `gpui-native-webview`) and matching Maven Central artifacts (`io.github.namecallfilter.gpui:*`); keep crate and Maven versions matched so wire versions stay aligned
 - `.github/REVIEW.md` — code review policy (always read from `master`)
+
+## Upstream `gpui-native` Policy (No Workarounds)
+
+- Never monkey-patch or work around a `gpui-native` bug in Iris, and never build ad-hoc hacks around missing broad Android UI framework capabilities.
+- If a worker hits a `gpui-native` bug or needs a broad framework feature (not Iris-specific), stop that blocked task and report the exact reproduction, expected behavior, and why it belongs upstream to the Iris orchestrator.
+- The Iris orchestrator forwards upstream bugs and broad framework feature requests to the `gpui-native` orchestrator thread (`mcp:launch:5722e091011d1fd876bf9f071b712558fa80b6580451d380d25742735e0da044`) and waits for the upstream fix/release before resuming the blocked Iris work (while continuing unrelated Iris issues in parallel).
 
 ## App Boundaries & Security
 
@@ -32,8 +39,10 @@ bash .github/scripts/android-checks.sh
 # Equivalent individual command:
 # ./gradlew :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -Pabis=x86_64
 
-# DroidSim E2E instrumentation tests (Linux x86_64 or WSL after building both APKs)
-bash .github/scripts/e2e.sh
+# End-to-end tests (`e2e.com` + DroidSim/APKSim; Linux x86_64 or WSL after building app-debug.apk)
+bash .github/scripts/e2e.sh          # instrumentation + deterministic e2e CI replay (zero model calls)
+bash .github/scripts/e2e.sh --ci     # deterministic e2e replay only (`npm run test:e2e:ci`)
+bash .github/scripts/e2e.sh --agent  # full e2e suite with Codex Astra 6.3 high (records into e2e/.e2e/cache/)
 # On Windows:
 # .\gradlew.bat :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -Pabis=x86_64
 # wsl.exe --exec bash .github/scripts/e2e.sh
