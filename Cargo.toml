@@ -8,11 +8,11 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-gpui = { package = "gpui-native", version = "0.1.0", features = ["components", "material-symbols"] }
+gpui = { package = "gpui-native", version = "0.2.0", features = ["components", "material-symbols"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-native", version = "0.1.0", features = ["components", "material-symbols", "test-support"] }
-gpui-native-wire = "0.1.0"
+gpui = { package = "gpui-native", version = "0.2.0", features = ["components", "material-symbols", "test-support"] }
+gpui-native-wire = "0.2.0"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
