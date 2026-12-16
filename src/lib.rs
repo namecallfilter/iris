@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod browse;
+pub mod channel;
 pub mod chat;
 pub mod following;
 pub mod navigation;

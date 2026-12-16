@@ -1,0 +1,393 @@
+//! The page of a channel.
+
+use std::fmt;
+use std::rc::Rc;
+
+use gpui::components::{AlertDialog, Button, SnackbarHost, SnackbarHostState, SnackbarVisuals};
+use gpui::material_symbols::{CLOSE, FAVORITE, LOGIN, REFRESH};
+use gpui::native::{AccessibleElement, RippleElement, Role, SafeAreaElement, Sides};
+use gpui::prelude::*;
+use gpui::{
+	AnyElement, App, Entity, ListAlignment, ListScrollEvent, ListState, Subscription, Task, Window,
+	div, list, px,
+};
+use jiff::Timestamp;
+
+use super::header::{
+	channel_header, channel_header_skeleton, follow_button_skeleton, name, stream_channel,
+};
+use super::store::{ChannelStore, Problem, Viewer};
+use super::video_card::{video_card, video_card_skeleton};
+use crate::api::{TwitchClient, User, Video};
+use crate::ui::{
+	ListScroll, LoadState, PageHeader, PullToRefresh, PullToRefreshArea, ScrollChrome, SectionBody,
+	SectionHeader, StreamCard, StreamChannel, color_scheme, spacing,
+};
+
+/// The rows of the list that are not videos: the channel above them, and how their last load went
+/// below them.
+const OTHER_ROWS: usize = 2;
+/// How many rows before the end of the list come in sight when the next page is loaded.
+const NEAR_END: usize = 5;
+const PLACEHOLDERS: usize = 5;
+
+type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type StreamHandler = Rc<dyn Fn(&StreamChannel, &mut Window, &mut App)>;
+type VideoHandler = Rc<dyn Fn(&User, &Video, &mut Window, &mut App)>;
+
+/// The page of a channel: who it is, its stream if it is live, and its past broadcasts.
+///
+/// Only what the app gives a handler for can be tapped to open something. The page does not hear
+/// of the user signing in or out, after which the app [refreshes](Self::refresh) it.
+pub struct ChannelScreen {
+	twitch: TwitchClient,
+	store: Entity<ChannelStore>,
+	list: ListState,
+	scroll: Entity<ListScroll>,
+	refresh: Entity<PullToRefresh>,
+	snackbars: Entity<SnackbarHostState>,
+	/// The row after the last one in sight.
+	sight_end: usize,
+	asks_to_unfollow: bool,
+	on_back: Option<Handler>,
+	on_open_login: Option<Handler>,
+	on_open_live_player: Option<StreamHandler>,
+	on_open_vod_player: Option<VideoHandler>,
+	store_changes: [Subscription; 2],
+	_scrolls: Subscription,
+}
+
+impl fmt::Debug for ChannelScreen {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("ChannelScreen").finish_non_exhaustive()
+	}
+}
+
+impl ChannelScreen {
+	/// The page of the channel whose login is `login`, which starts to load.
+	pub fn new(twitch: TwitchClient, login: impl Into<String>, cx: &mut Context<Self>) -> Self {
+		let list = ListState::new(OTHER_ROWS, ListAlignment::Top, px(0.));
+		let scroll = cx.new(|cx| ListScroll::new(&list, cx));
+		let this = cx.weak_entity();
+		let on_refresh = move |cx: &mut App| {
+			let refreshed = this.update(cx, Self::pulled);
+			// The page can go while it is being pulled.
+			refreshed.unwrap_or_else(|_| Task::ready(()))
+		};
+		let (store, store_changes) = Self::open(twitch.clone(), login.into(), cx);
+		Self {
+			twitch,
+			store,
+			list,
+			refresh: cx.new(|cx| PullToRefresh::new(&scroll, on_refresh, cx)),
+			snackbars: cx.new(|_| SnackbarHostState::default()),
+			sight_end: 0,
+			asks_to_unfollow: false,
+			on_back: None,
+			on_open_login: None,
+			on_open_live_player: None,
+			on_open_vod_player: None,
+			store_changes,
+			_scrolls: cx.subscribe(&scroll, |this, _, scrolled: &ListScrollEvent, cx| {
+				this.sight_end = scrolled.visible_range.end;
+				this.load_more_near_end(cx);
+			}),
+			scroll,
+		}
+	}
+
+	/// Called to leave the page, which has no back button without it.
+	#[must_use]
+	pub fn on_back(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+		self.on_back = Some(Rc::new(handler));
+		self
+	}
+
+	/// Called to have a user who is signed out sign in, as they must to follow the channel.
+	#[must_use]
+	pub fn on_open_login(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+		self.on_open_login = Some(Rc::new(handler));
+		self
+	}
+
+	/// Called to open the channel's stream.
+	#[must_use]
+	pub fn on_open_live_player(
+		mut self, handler: impl Fn(&StreamChannel, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.on_open_live_player = Some(Rc::new(handler));
+		self
+	}
+
+	/// Called to open a past broadcast, with the channel's user.
+	#[must_use]
+	pub fn on_open_vod_player(
+		mut self, handler: impl Fn(&User, &Video, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.on_open_vod_player = Some(Rc::new(handler));
+		self
+	}
+
+	/// Shows the channel whose login is `login` in place of the one that is shown, whose requests
+	/// are aborted.
+	pub fn show_channel(&mut self, login: impl Into<String>, cx: &mut Context<Self>) {
+		(self.store, self.store_changes) = Self::open(self.twitch.clone(), login.into(), cx);
+		self.snackbars = cx.new(|_| SnackbarHostState::default());
+		self.asks_to_unfollow = false;
+		self.sight_end = 0;
+		self.list.reset(OTHER_ROWS);
+		self.scroll.update(cx, ListScroll::scroll_to_top);
+		cx.notify();
+	}
+
+	/// Loads the channel and whether the user follows it again, as the app has it do once the user
+	/// has signed in or out. The task ends when the channel is loaded, which dropping the task
+	/// does not stop.
+	pub fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		self.store.update(cx, ChannelStore::load_viewer);
+		self.load_channel(cx)
+	}
+
+	fn pulled(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		self.store.update(cx, ChannelStore::refresh_viewer);
+		self.load_channel(cx)
+	}
+
+	fn load_channel(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		let loaded = self.store.update(cx, ChannelStore::load);
+		cx.foreground_executor().spawn(loaded)
+	}
+
+	fn open(
+		twitch: TwitchClient, login: String, cx: &mut Context<Self>,
+	) -> (Entity<ChannelStore>, [Subscription; 2]) {
+		let store = cx.new(|cx| ChannelStore::new(twitch, login, cx));
+		let changes = [
+			cx.observe(&store, |this, _, cx| this.store_changed(cx)),
+			cx.subscribe(&store, |this, _, Problem(message), cx| {
+				let visuals = SnackbarVisuals::new(message.clone());
+				this.snackbars
+					.update(cx, |snackbars, cx| snackbars.show(visuals, cx))
+					.detach();
+			}),
+		];
+		(store, changes)
+	}
+
+	fn store_changed(&mut self, cx: &mut Context<Self>) {
+		let videos = self.store.read(cx).videos().len();
+		let shown = self.list.item_count() - OTHER_ROWS;
+		let kept = shown.min(videos);
+		self.list.splice(1 + kept..1 + shown, videos - kept);
+		self.load_more_near_end(cx);
+		cx.notify();
+	}
+
+	fn load_more_near_end(&mut self, cx: &mut Context<Self>) {
+		let is_near_end = self.sight_end + NEAR_END >= self.list.item_count();
+		// After a failure, the next try is up to the user.
+		let has_failed = matches!(self.store.read(cx).videos_state(), LoadState::Failed(_));
+		if is_near_end && !has_failed {
+			self.store.update(cx, ChannelStore::load_more_videos);
+		}
+	}
+
+	fn retry(&mut self, cx: &mut Context<Self>) {
+		if self.store.read(cx).channel().is_some() {
+			self.store.update(cx, ChannelStore::load_more_videos);
+		} else {
+			self.refresh(cx).detach();
+		}
+	}
+
+	fn row(&self, row: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+		let videos = self.store.read(cx).videos();
+		match row.checked_sub(1) {
+			None => self.top(window, cx),
+			Some(index) => match videos.get(index) {
+				Some(video) => self.video(video, window, cx),
+				None => self.end(cx),
+			},
+		}
+	}
+
+	/// The channel, its stream and the title of the list of its videos.
+	fn top(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+		let store = self.store.read(cx);
+		let row = div()
+			.flex()
+			.flex_col()
+			.gap(spacing::MD)
+			.px(spacing::LG)
+			.pt(PageHeader::BACK_LAYOUT.content_top)
+			.pb(spacing::SM);
+		let row = match store.channel() {
+			Some(channel) => {
+				let is_subscribed = match store.viewer() {
+					Viewer::SignedIn { is_subscribed, .. } => Some(is_subscribed),
+					Viewer::Loading | Viewer::SignedOut | Viewer::Unknown => None,
+				};
+				let stream = channel.stream.as_ref().map(|stream| {
+					let card = StreamCard::new(stream_channel(stream));
+					match self.on_open_live_player.clone() {
+						Some(open) => card
+							.on_open_stream(move |channel, window, cx| open(channel, window, cx)),
+						None => card,
+					}
+				});
+				let button = self.follow_button(store, cx);
+				row.child(channel_header(channel, is_subscribed, button, window, cx))
+					.children(stream)
+					.child(SectionHeader::new("Past broadcasts"))
+			}
+			None if *store.videos_state() == LoadState::Loading => {
+				row.child(channel_header_skeleton(window, cx))
+			}
+			None => row,
+		};
+		div()
+			.safe_area_padding_at(Sides::TOP)
+			.child(row)
+			.into_any_element()
+	}
+
+	fn follow_button(&self, store: &ChannelStore, cx: &Context<Self>) -> AnyElement {
+		let button = match store.viewer() {
+			Viewer::Loading => return follow_button_skeleton().into_any_element(),
+			Viewer::SignedOut => {
+				let button = Button::tonal("follow", "Sign in to follow").icon(LOGIN.svg());
+				match self.on_open_login.clone() {
+					Some(open) => button.on_click(move |_, window, cx| open(window, cx)),
+					None => button.disabled(true),
+				}
+			}
+			Viewer::Unknown => Button::tonal("follow", "Retry follow status")
+				.icon(REFRESH.svg())
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.store.update(cx, ChannelStore::load_viewer);
+				})),
+			Viewer::SignedIn { follows: true, .. } => Button::tonal("follow", "Following")
+				.icon(FAVORITE.filled())
+				.disabled(store.is_changing_follow())
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.asks_to_unfollow = true;
+					cx.notify();
+				})),
+			Viewer::SignedIn { follows: false, .. } => Button::filled("follow", "Follow")
+				.icon(FAVORITE.svg())
+				.disabled(store.is_changing_follow())
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.store
+						.update(cx, |store, cx| store.set_follows(true, cx));
+				})),
+		};
+		button.into_any_element()
+	}
+
+	fn video(&self, video: &Video, window: &Window, cx: &App) -> AnyElement {
+		let ripple = color_scheme(window, cx).on_surface.alpha(0.1);
+		let user = self.store.read(cx).channel().map(|channel| &channel.user);
+		let opens = self.on_open_vod_player.clone().zip(user);
+		let card = video_card(video, Timestamp::now(), window, cx);
+		let card = card.when_some(opens, |card, (open, user)| {
+			let (user, video) = (user.clone(), video.clone());
+			card.ripple(ripple)
+				.accessibility(|card| card.role(Role::Button).click_label("Play"))
+				.on_click(move |_, window, cx| open(&user, &video, window, cx))
+		});
+		div()
+			.px(spacing::LG)
+			.pb(spacing::MD)
+			.child(card)
+			.into_any_element()
+	}
+
+	/// What comes after the videos: that they load, why they did not, or that there are none.
+	fn end(&self, cx: &Context<Self>) -> AnyElement {
+		let store = self.store.read(cx);
+		let state = store.videos_state().clone();
+		let retry = matches!(state, LoadState::Failed(_)).then(|| {
+			div().flex().justify_center().pt(spacing::SM).child(
+				Button::tonal("retry", "Try again")
+					.icon(REFRESH.svg())
+					.on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+			)
+		});
+		let placeholders = div()
+			.flex()
+			.flex_col()
+			.gap(spacing::MD)
+			.children((0..PLACEHOLDERS).map(|_| video_card_skeleton()));
+		// The rows above have the videos themselves.
+		let content = (!store.videos().is_empty()).then(div);
+		div()
+			.safe_area_padding_at(Sides::BOTTOM)
+			.child(
+				div()
+					.px(spacing::LG)
+					.pb(spacing::XXL)
+					.child(
+						SectionBody::new(state, placeholders, "No past broadcasts.")
+							.content(content),
+					)
+					.children(retry),
+			)
+			.into_any_element()
+	}
+
+	fn unfollow_dialog(&self, cx: &Context<Self>) -> Option<AlertDialog> {
+		let channel = self.store.read(cx).channel();
+		let channel = channel.filter(|_| self.asks_to_unfollow)?;
+		let unfollow = cx.listener(|this, _, _, cx| {
+			this.asks_to_unfollow = false;
+			this.store
+				.update(cx, |store, cx| store.set_follows(false, cx));
+			cx.notify();
+		});
+		let cancel = cx.listener(|this, _, _, cx| {
+			this.asks_to_unfollow = false;
+			cx.notify();
+		});
+		let dismiss = cx.listener(|this, _, _, cx| {
+			this.asks_to_unfollow = false;
+			cx.notify();
+		});
+		Some(
+			AlertDialog::new(
+				dismiss,
+				Button::text("unfollow", "Unfollow").on_click(unfollow),
+			)
+			.dismiss_button(Button::text("cancel", "Cancel").on_click(cancel))
+			.title(format!("Unfollow {}?", name(&channel.user))),
+		)
+	}
+}
+
+impl Render for ChannelScreen {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let header = PageHeader::new("Channel");
+		let header = match self.on_back.clone() {
+			Some(on_back) => header.on_back(move |_, window, cx| on_back(window, cx)),
+			None => header,
+		};
+		let rows = list(
+			self.list.clone(),
+			cx.processor(|this, row, window, cx| this.row(row, window, cx)),
+		);
+		div()
+			.size_full()
+			.bg(color_scheme(window, cx).background)
+			.child(
+				ScrollChrome::new(&self.scroll, header).child(
+					PullToRefreshArea::new(&self.refresh, PageHeader::BACK_LAYOUT)
+						.child(rows.size_full()),
+				),
+			)
+			.children(self.unfollow_dialog(cx))
+			.child(SnackbarHost::new(
+				"snackbars",
+				self.snackbars.clone(),
+				CLOSE.svg(),
+			))
+	}
+}
