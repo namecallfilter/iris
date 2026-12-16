@@ -30,8 +30,10 @@ pub fn pin_banner(
 	let content = if is_expanded {
 		look.row(message).px(px(0.)).into_any_element()
 	} else {
-		let prefix = format!("{}: ", sender_name(message));
-		look.preview("pinned", &prefix, message.reply.as_ref(), &message.body)
+		look.restriction(message).unwrap_or_else(|| {
+			let prefix = format!("{}: ", sender_name(message));
+			look.preview("pinned", &prefix, message.reply.as_ref(), &message.body)
+		})
 	};
 	let (label, icon) = if is_expanded {
 		("Show less of the pinned message", EXPAND_LESS)

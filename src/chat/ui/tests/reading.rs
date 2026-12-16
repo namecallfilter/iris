@@ -138,6 +138,41 @@ fn what_was_deleted_while_the_chat_was_away_does_not_come_back() {
 }
 
 #[test]
+fn a_deleted_message_is_not_readable_in_its_replies() {
+	let mut room = Room::signed_in();
+	room.receive("parent", "a secret");
+	let parent = "reply-parent-msg-id=parent;reply-parent-user-id=5;reply-parent-user-login=bob;\
+		reply-parent-display-name=Bob;reply-parent-msg-body=a\\ssecret";
+	room.send_line("reply", &format!("display-name=Bob;{parent}"), "never mind");
+	room.screen
+		.until(|screen| screen.says("Replying to Bob: a secret"));
+
+	let deletion = "@login=bob;target-msg-id=parent;tmi-sent-ts=2000 \
+		:tmi.twitch.tv CLEARMSG #channel :a secret\r\n";
+	wait(room.irc.send(deletion));
+	room.screen.until(|screen| !screen.says("Bob: a secret"));
+	let shown = room.screen.texts();
+	assert!(!shown.iter().any(|text| text.contains("a secret")));
+	assert!(room.screen.says("Bob: never mind"));
+
+	room.prefer(|chat| chat.show_deleted_messages = true);
+	assert!(room.screen.says("Replying to Bob: a secret"));
+}
+
+#[test]
+fn badges_that_did_not_load_are_loaded_again() {
+	let mut attempts = 0;
+	let mut room = Room::open(/* is_signed_in= */ false, move |request| {
+		(operation(request) == "ChatAssets").then(|| {
+			attempts += 1;
+			(attempts == 1).then_some(Reply::Status(503))
+		})?
+	});
+	room.send_line("1", "display-name=Bob;badges=vip/1", "hello");
+	room.screen.until(|screen| screen.says("VIP Bob: hello"));
+}
+
+#[test]
 fn a_chat_without_messages_says_why() {
 	let (mut screen, mut twitch, _taps, _preferences, _server) =
 		enter(/* is_signed_in= */ true, |_| None);

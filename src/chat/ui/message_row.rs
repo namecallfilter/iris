@@ -15,8 +15,8 @@ use super::super::message::{ChatMessage, Chatter, MessageBody, MessageKind, Priv
 use super::handlers::Handlers;
 use super::name_color::name_color;
 use super::notice_text::{
-	display_name, moderation_event, moderation_label, private_notice, restriction, sender_name,
-	user_notice,
+	DELETED_PARENT, display_name, moderation_event, moderation_label, private_notice, restriction,
+	sender_name, user_notice,
 };
 use super::rich_text::{RichText, Target};
 use super::tokens::{Token, TokenKind, tokens};
@@ -103,6 +103,13 @@ impl MessageLook<'_> {
 			.into_any_element()
 	}
 
+	/// What takes the place of `message` if the user should not read it.
+	pub fn restriction(&self, message: &ChatMessage) -> Option<AnyElement> {
+		let moderation = message.moderation.as_ref()?;
+		let label = || self.label(&restriction(&sender_name(message), moderation.action));
+		(!self.preferences.show_deleted_messages).then(label)
+	}
+
 	fn content(
 		&self, message: &ChatMessage, tokens: &[Token<'_>], background: Rgba,
 	) -> Vec<AnyElement> {
@@ -129,11 +136,10 @@ impl MessageLook<'_> {
 			}
 			MessageKind::Text | MessageKind::Action => {}
 		}
+		if let Some(restriction) = self.restriction(message) {
+			return vec![restriction];
+		}
 		if let Some(moderation) = &message.moderation {
-			if !self.preferences.show_deleted_messages {
-				let text = restriction(&sender_name(message), moderation.action);
-				return vec![self.label(&text)];
-			}
 			content.push(self.label(&moderation_label(moderation)));
 		}
 		if message.is_first && self.preferences.highlight_first_messages {
@@ -148,7 +154,12 @@ impl MessageLook<'_> {
 				|| "Replying to: ".to_owned(),
 				|parent| format!("Replying to {parent}: "),
 			);
-			content.push(self.preview("parent", &prefix, None, &reply.parent_body));
+			let is_hidden = reply.is_parent_moderated && !self.preferences.show_deleted_messages;
+			content.push(if is_hidden {
+				self.label(&format!("{prefix}{DELETED_PARENT}"))
+			} else {
+				self.preview("parent", &prefix, None, &reply.parent_body)
+			});
 		}
 		let text = self.message_text(message, tokens, background);
 		content.push(text.into_element("text", self.handlers).into_any_element());

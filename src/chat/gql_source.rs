@@ -205,6 +205,7 @@ fn into_reply(parent: api::ParentMessage, thread_root: Option<&api::ThreadRoot>)
 		parent_id: parent.id,
 		parent_sender: parent.sender.map(Chatter::from),
 		parent_body: (&parent.content).into(),
+		is_parent_moderated: parent.deleted_at.is_some(),
 		thread_id,
 		thread_login,
 	}

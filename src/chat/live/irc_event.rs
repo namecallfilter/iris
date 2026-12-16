@@ -254,6 +254,7 @@ fn reply(line: &IrcLine<'_>) -> Option<Reply> {
 		parent_id,
 		parent_sender,
 		parent_body: MessageBody::new(parent_text, Vec::new()),
+		is_parent_moderated: false,
 		thread_id,
 		thread_login,
 	})
@@ -433,6 +434,7 @@ mod tests {
 				display_name: "Alice".to_owned(),
 			}),
 			parent_body: MessageBody::new("hello world;".to_owned(), Vec::new()),
+			is_parent_moderated: false,
 			thread_id: "root".to_owned(),
 			thread_login: Some("carol".to_owned()),
 		};

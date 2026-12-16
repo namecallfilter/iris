@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use super::super::ChatStatus;
 use super::super::account::{Channel, ChatAccount};
-use super::super::assets::{ChatAssetStore, ChatAssets, EmoteCategory};
+use super::super::assets::{ChatAssetStore, ChatAssets};
 use super::super::live::{AccountStatus, LiveChat, LiveChatState, Raid, can_be_replied_to};
 use super::super::message::{ChatMessage, Chatter};
 use super::super::source::PinnedMessage;
@@ -198,12 +198,10 @@ impl ChatPanel {
 				if live.raid != state.raid {
 					live.raid.clone_from(&state.raid);
 				}
-				let room = Room::from(&*state);
-				let messages = shown_messages(state.history.iter(), &preferences);
-				drop(state);
 				let composer = &live.composer;
-				composer.update(cx, |composer, cx| composer.set_room(room, cx));
-				(room.status, messages)
+				composer.update(cx, |composer, cx| composer.refresh(&state, cx));
+				let messages = shown_messages(state.history.iter(), &preferences);
+				(state.status, messages)
 			}
 			Source::Replay(state) => {
 				let state = state.borrow();
@@ -212,11 +210,6 @@ impl ChatPanel {
 			}
 		};
 		self.timeline.show(messages);
-		if status == ChatStatus::Connected && self.status != status {
-			// They may have failed to load for the reason that the chat was not connected.
-			self.assets
-				.update(cx, |assets, cx| assets.load(EmoteCategory::Channel, cx));
-		}
 		self.status = status;
 		cx.notify();
 	}

@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui::{Context, Task};
 
 use super::super::account::Channel;
+use super::super::backoff::Backoff;
 use super::super::message::Badge;
 use super::{BadgeImage, ChannelAssets, ChatAssetStore, EmoteSet};
 use crate::api::{ApiError, Emote};
@@ -14,6 +15,8 @@ pub struct ChatAssets {
 	channel: Channel,
 	shared: Load<Rc<ChannelAssets>>,
 	unlocked: Load<EmoteSet>,
+	backoff: Backoff,
+	retry: Option<Task<()>>,
 }
 
 enum Load<T> {
@@ -46,6 +49,8 @@ impl ChatAssets {
 			channel,
 			shared: Load::Idle,
 			unlocked: Load::Idle,
+			backoff: Backoff::default(),
+			retry: None,
 		};
 		assets.load(EmoteCategory::Channel, cx);
 		assets
@@ -61,6 +66,9 @@ impl ChatAssets {
 					self.shared = Load::Loading(cx.spawn(async move |assets, cx| {
 						let loaded = store.channel(&login).await;
 						let _ = assets.update(cx, |assets, cx| {
+							if loaded.as_ref().is_err_and(ApiError::is_transient) {
+								assets.retry_later(cx);
+							}
 							assets.shared = loaded.into();
 							cx.notify();
 						});
@@ -81,6 +89,16 @@ impl ChatAssets {
 			}
 		}
 		cx.notify();
+	}
+
+	/// Loads what anybody can see again after a while. Messages need their badges even if the user
+	/// never opens the emotes, where they could ask for another attempt.
+	fn retry_later(&mut self, cx: &Context<Self>) {
+		let delay = self.backoff.next_delay();
+		self.retry = Some(cx.spawn(async move |assets, cx| {
+			cx.background_executor().timer(delay).await;
+			let _ = assets.update(cx, |assets, cx| assets.load(EmoteCategory::Channel, cx));
+		}));
 	}
 
 	pub fn badge(&self, badge: &Badge) -> Option<&BadgeImage> {

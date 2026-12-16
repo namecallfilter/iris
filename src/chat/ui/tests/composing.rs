@@ -38,14 +38,25 @@ fn a_message_is_sent_once_and_the_composer_is_empty_again() {
 #[test]
 fn the_emotes_that_the_user_sends_are_drawn() {
 	let mut room = Room::signed_in();
-	room.screen.write("hello Kappa");
+	room.screen.write("Kappa subWave");
 	room.screen.submit();
 	confirm(&mut room, "mine");
-	let emote = "https://static-cdn.jtvnw.net/emoticons/v2/id-Kappa/default/light/2.0";
-	let is_drawn = |view: &View| view.images() == [("Kappa".to_owned(), emote)];
+	let is_drawn = |view: &View| {
+		view.images()
+			== [
+				(
+					"Kappa".to_owned(),
+					"https://static-cdn.jtvnw.net/emoticons/v2/id-Kappa/default/light/2.0",
+				),
+				(
+					"subWave".to_owned(),
+					"https://static-cdn.jtvnw.net/emoticons/v2/id-subWave/default/light/2.0",
+				),
+			]
+	};
 	room.screen.until(|screen| {
 		screen
-			.view_that_says("Viewer: hello Kappa")
+			.view_that_says("Viewer: Kappa subWave")
 			.is_some_and(is_drawn)
 	});
 }
@@ -84,6 +95,30 @@ fn a_long_press_answers_a_message() {
 	room.screen.until(|screen| !screen.has("reply"));
 	assert!(room.screen.says("Viewer: an answer"));
 	assert!(room.screen.says("Replying to Bob: a question"));
+}
+
+#[test]
+fn a_hidden_message_is_not_readable_as_the_one_to_answer() {
+	let mut room = Room::signed_in();
+	room.receive("parent", "a secret");
+	room.screen.long_press("Bob: a secret");
+	room.screen.write("an answer");
+	let timeout = "@target-user-id=5;ban-duration=600;tmi-sent-ts=2000 \
+		:tmi.twitch.tv CLEARCHAT #channel :bob\r\n";
+	wait(room.irc.send(timeout));
+	let notice = "Bob was timed out for 10 minutes.";
+	room.screen.until(|screen| screen.says(notice));
+	assert_eq!(room.screen.texts_in("reply"), [
+		"Replying to Bob",
+		"Message deleted"
+	]);
+
+	room.screen.submit();
+	room.screen
+		.until(|screen| screen.says("Not sent: this can't be replied to."));
+	assert_eq!(room.screen.composer().text, "an answer");
+	room.screen.tap("Cancel the reply");
+	assert!(room.screen.ignores_long_press(notice));
 }
 
 #[test]

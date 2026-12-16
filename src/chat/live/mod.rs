@@ -152,7 +152,7 @@ pub(super) fn can_be_replied_to(message: &ChatMessage) -> bool {
 		id.bytes()
 			.all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 	};
-	!is_local && !message.id.is_empty() && is_id(&message.id)
+	!is_local && message.moderation.is_none() && !message.id.is_empty() && is_id(&message.id)
 }
 
 #[cfg(test)]

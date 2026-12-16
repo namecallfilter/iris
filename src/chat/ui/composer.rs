@@ -19,7 +19,7 @@ use super::super::live::{AccountStatus, LiveChat, LiveChatState, RoomModes, Send
 use super::super::message::ChatMessage;
 use super::emote_picker::{EmotePicked, EmotePicker};
 use super::handlers::Handler;
-use super::notice_text::{duration_text, sender_name};
+use super::notice_text::{DELETED_PARENT, duration_text, sender_name};
 use crate::ui::{color_scheme, spacing, typography};
 
 const PICKER_HEIGHT: Pixels = px(280.);
@@ -126,9 +126,18 @@ impl Composer {
 		cx.notify();
 	}
 
-	pub fn set_room(&mut self, room: Room, cx: &mut Context<Self>) {
+	/// Takes in what the chat says now.
+	pub fn refresh(&mut self, state: &LiveChatState, cx: &mut Context<Self>) {
+		let room = Room::from(state);
 		if self.room != room {
 			self.room = room;
+			cx.notify();
+		}
+		if let Some(parent) = &mut self.reply_to
+			&& let Some(latest) = state.history.find(&parent.id)
+			&& !Arc::ptr_eq(parent, latest)
+		{
+			*parent = Arc::clone(latest);
 			cx.notify();
 		}
 	}
@@ -148,6 +157,8 @@ impl Composer {
 		if !self.can_send(&text) {
 			return;
 		}
+		// Twitch doesn't say which words of the user are emotes, and they can be of any channel.
+		self.picker.update(cx, EmotePicker::load);
 		let reply_to = self.reply_to.clone();
 		let sent = self.chat.send(&text, reply_to.clone());
 		self.error = None;
@@ -247,6 +258,10 @@ impl Composer {
 		let scheme = color_scheme(window, cx);
 		let typography = &Theme::global(cx).typography;
 		let title = format!("Replying to {}", sender_name(message));
+		let text = match message.moderation {
+			Some(_) => DELETED_PARENT,
+			None => message.body.text(),
+		};
 		let close = IconButton::standard("cancel-reply", "Cancel the reply", CLOSE.svg());
 		let banner = div()
 			.id("reply")
@@ -270,7 +285,7 @@ impl Composer {
 							.truncate()
 							.type_style(typography.body_small)
 							.text_color(scheme.on_surface_variant)
-							.child(message.body.text().to_owned()),
+							.child(text.to_owned()),
 					),
 			)
 			.child(close.on_click(cx.listener(|composer, _, _, cx| {

@@ -159,17 +159,21 @@ fn a_message_whose_fragments_lack_something_is_plain_text() {
 fn a_reply_belongs_to_its_thread_or_starts_one_at_its_parent() {
 	let content = json!({"text": "Parent", "fragments": [{"text": "Parent", "content": null}]});
 	let mut first = message("first");
-	first["parentMessage"] = json!({"id": "parent", "sender": sender("2"), "content": content});
+	first["parentMessage"] = json!({
+		"id": "parent", "deletedAt": null, "sender": sender("2"), "content": content,
+	});
 	let mut later = first.clone();
 	later["id"] = json!("later");
+	later["parentMessage"]["deletedAt"] = json!("2026-01-01T00:00:09Z");
 	later["threadParentMessage"] = json!({"id": "root", "sender": sender("3")});
 
 	let replies = recent(&[first, later]).into_iter();
 	let replies: Vec<_> = replies.map(|message| message.reply.unwrap()).collect();
-	for (reply, thread_id, login) in [
-		(&replies[0], "parent", "login2"),
-		(&replies[1], "root", "login3"),
+	for (reply, thread_id, login, is_moderated) in [
+		(&replies[0], "parent", "login2", false),
+		(&replies[1], "root", "login3", true),
 	] {
+		assert_eq!(reply.is_parent_moderated, is_moderated);
 		assert_eq!(reply.parent_id, "parent");
 		assert_eq!(reply.parent_sender, Some(chatter("2")));
 		assert_eq!(reply.parent_body.text(), "Parent");

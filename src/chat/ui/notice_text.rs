@@ -69,6 +69,9 @@ pub fn restriction(name: &str, action: ModerationAction) -> String {
 	}
 }
 
+/// Stands for the text of a message that should no longer be read, where somebody answers it.
+pub const DELETED_PARENT: &str = "Message deleted";
+
 /// Why a message that is shown all the same should not be read.
 pub fn moderation_label(moderation: &Moderation) -> String {
 	match moderation.action {
