@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run Iris instrumentation tests on DroidSim (Google's Android CLI APKSim).
+# Run Iris instrumentation tests and e2e.com tests on DroidSim / APKSim.
 # Runs on x86_64 Linux or WSL after building both debug APKs.
 version=1.1.17205650
 sha256=9f1f16d70fb7b760920750161a51d2b91f82af6493b04b8c06c6cad938d7bd3d
-cli="${XDG_CACHE_HOME:-$HOME/.cache}/iris-tools/$version/android"
+cli_dir="${XDG_CACHE_HOME:-$HOME/.cache}/iris-tools/$version"
+cli="$cli_dir/android"
 
 if [[ ! -x "$cli" ]]; then
-	mkdir -p "$(dirname "$cli")"
+	mkdir -p "$cli_dir"
 	curl -fsSL "https://dl.google.com/android/cli/$version/linux_x86_64/android" -o "$cli.$$"
 	echo "$sha256  $cli.$$" | sha256sum -c -
 	chmod +x "$cli.$$"
 	mv "$cli.$$" "$cli"
 fi
 
+export PATH="$cli_dir:$PATH"
 export ANDROID_CLI_APKSIM=1
+export E2E_TELEMETRY_DISABLED=1
+
+# 1. Android instrumentation tests on APKSim
 sim=("$cli" --no-metrics apksim --)
 instance="iris-$$-$RANDOM"
 cleanup() {
@@ -88,3 +93,15 @@ if problems:
 
 print(f"OK ({passed} tests)")
 PY
+
+# 2. e2e.com suite (strict-cache deterministic replay on APKSim)
+if [[ -d e2e ]]; then
+	(
+		cd e2e
+		if [[ ! -d node_modules ]]; then
+			npm ci
+		fi
+		npm run typecheck
+		npm run test:e2e:ci
+	)
+fi

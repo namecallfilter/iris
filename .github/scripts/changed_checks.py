@@ -17,6 +17,7 @@ RUST_SKIP_RE = re.compile(
     r".*\.md"
     r"|LICENSE"
     r"|app/.*"
+    r"|e2e/.*"
     r"|build\.gradle\.kts"
     r"|settings\.gradle\.kts"
     r"|gradle\.properties"
