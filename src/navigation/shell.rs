@@ -6,6 +6,7 @@ use gpui::{Entity, Result, Task, TaskExt, Window, div, px};
 
 use crate::navigation::screen::screen;
 use crate::navigation::{Route, Tab, links};
+use crate::settings::PreferencesStore;
 use crate::ui::color_scheme;
 
 /// The app's tabs, each with its own stack of screens, over the bar that selects them. It follows
@@ -20,10 +21,17 @@ pub struct Shell {
 }
 
 impl Shell {
-	pub fn new(cx: &mut Context<Self>) -> Self {
+	pub fn new(preferences: &Entity<PreferencesStore>, cx: &mut Context<Self>) -> Self {
 		follow_links(cx).detach_and_log_err(cx);
+		let preferences = preferences.clone();
 		Self {
-			tabs: cx.new(|cx| TabNavigator::new(Tab::ALL.map(Route::Tab), screen, cx)),
+			tabs: cx.new(|cx| {
+				TabNavigator::new(
+					Tab::ALL.map(Route::Tab),
+					move |route, cx| screen(route, &preferences, cx),
+					cx,
+				)
+			}),
 		}
 	}
 }
@@ -122,7 +130,8 @@ mod tests {
 			let mut app = TestApp::new();
 			let shell = app.update(|cx| {
 				Theme::set(theme(), cx);
-				let shell = cx.new(Shell::new);
+				let preferences = cx.new(|_| PreferencesStore::default());
+				let shell = cx.new(|cx| Shell::new(&preferences, cx));
 				let root = shell.clone();
 				cx.open_window(WindowOptions::default(), |_, _| root)
 					.expect("the app has no window yet");

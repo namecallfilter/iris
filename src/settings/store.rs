@@ -16,7 +16,7 @@ const AD_PROXY_KEY: &str = "ad_proxy";
 /// The user's preferences, kept as JSON in Android's `SharedPreferences`, apart from the ad proxies:
 /// their addresses can have a password, so they are a secret, which Android encrypts and does not
 /// back up. Views observe the store's entity for changes.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PreferencesStore {
 	preferences: Preferences,
 }
@@ -101,8 +101,9 @@ mod tests {
 
 	use super::*;
 	use crate::settings::{
-		AdProxyPreferences, ChatPreferences, PlaybackPreferences, ThemeMode, TimestampFormat,
+		AdProxyPreferences, ChatPreferences, PlaybackPreferences, TimestampFormat,
 	};
+	use crate::ui::ThemeMode;
 
 	type Stored<'a> = Result<Option<&'a str>, HostError>;
 
@@ -185,8 +186,8 @@ mod tests {
 			};
 			preferences.ad_proxy.enabled = true;
 			preferences.ad_proxy.urls = vec![
-				"http://user:password@b.example:8080".to_owned(),
-				"http://a.example".to_owned(),
+				"http://user:password@b.example:8080".parse().unwrap(),
+				"http://a.example".parse().unwrap(),
 			];
 			preferences.chat.font_size = 18.;
 			preferences.chat.timestamp_format = TimestampFormat::TwelveHour;
@@ -255,7 +256,7 @@ mod tests {
 			},
 			ad_proxy: AdProxyPreferences {
 				enabled: true,
-				urls: vec!["http://a.example".to_owned()],
+				urls: vec!["http://a.example".parse().unwrap()],
 			},
 			..Preferences::default()
 		});

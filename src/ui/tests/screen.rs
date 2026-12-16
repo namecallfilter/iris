@@ -1,15 +1,18 @@
-//! What the host is told to show, for the tests of the widgets.
+//! What the host is told to show, for the tests of the widgets and of the screens.
 
 use std::collections::HashMap;
 use std::{iter, mem};
 
 use gpui::components::Theme;
 use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{Environment, HostRequest, NodeId, Role, TestApp, ValueId};
+use gpui::native::{
+	Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
+};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
 use gpui_native_wire::{
-	Batch, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId, ValueSource,
+	Batch, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId, Toggled,
+	ValueSource,
 };
 
 use crate::ui::theme;
@@ -25,10 +28,12 @@ impl Render for Scene {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct View {
+pub(crate) struct View {
 	pub kind: Option<NodeKind>,
 	children: Vec<NodeId>,
 	rows: Vec<Option<NodeId>>,
+	/// The version of the rows.
+	version: u32,
 	pub text: String,
 	pub label: String,
 	pub role: Option<Role>,
@@ -62,6 +67,10 @@ impl View {
 			PropChange::Set(Prop::Selected(selected)) => {
 				self.turn(PropId::Selected, selected == Some(true));
 			}
+			PropChange::Set(Prop::Checked(checked)) => {
+				self.turn(PropId::Checked, checked == Some(Toggled::True));
+			}
+			PropChange::Set(Prop::Hidden(hidden)) => self.turn(PropId::Hidden, hidden),
 			PropChange::Set(Prop::Clickable(clickable)) => {
 				self.turn(PropId::Clickable, clickable);
 			}
@@ -95,14 +104,17 @@ impl View {
 }
 
 /// A window that shows one element, and the host's side of it.
-pub(super) struct Screen {
+pub(crate) struct Screen {
 	pub app: TestApp,
 	views: HashMap<NodeId, View>,
 	root: Option<NodeId>,
 	/// What moves each value.
 	pub sources: HashMap<ValueId, ValueSource>,
-	/// The targets of the animations that the host was given since they were last taken.
-	animated: Vec<(ValueId, f32)>,
+	/// The animations that the host was given since they were last taken, each with its token and
+	/// its target.
+	animated: Vec<(ValueId, u32, f32)>,
+	/// The icons that the status bar was last given.
+	pub status_bar_icons: Option<SystemBarIcons>,
 }
 
 impl Screen {
@@ -133,12 +145,18 @@ impl Screen {
 			cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Scene(draw)))
 		})
 		.unwrap();
+		Self::of(app)
+	}
+
+	/// Shows what `app` does.
+	pub fn of(app: TestApp) -> Self {
 		let mut screen = Self {
 			app,
 			views: HashMap::new(),
 			root: None,
 			sources: HashMap::new(),
 			animated: Vec::new(),
+			status_bar_icons: None,
 		};
 		screen.sync();
 		screen
@@ -176,15 +194,17 @@ impl Screen {
 			}
 			Op::ListSplice {
 				node,
+				version,
 				start,
 				removed,
 				inserted,
-				..
 			} => {
 				let start = usize::try_from(start).unwrap();
 				let end = start + usize::try_from(removed).unwrap();
 				let inserted = iter::repeat_n(None, usize::try_from(inserted).unwrap());
-				self.view_mut(node).rows.splice(start..end, inserted);
+				let view = self.view_mut(node);
+				view.version = version;
+				view.rows.splice(start..end, inserted);
 			}
 			Op::ListRows { node, start, rows } => {
 				let view = self.view_mut(node);
@@ -195,7 +215,16 @@ impl Screen {
 			Op::CreateValue { value, source, .. } => {
 				self.sources.insert(value, source);
 			}
-			Op::AnimateValue { value, target, .. } => self.animated.push((value, target)),
+			Op::AnimateValue {
+				value,
+				token,
+				target,
+				..
+			} => self.animated.push((value, token, target)),
+			Op::SetText { node, text, .. } => text.clone_into(&mut self.view_mut(node).text),
+			Op::SetSystemBarIcons { status, .. } => {
+				self.status_bar_icons = status.or(self.status_bar_icons);
+			}
 			_ => {}
 		}
 	}
@@ -210,6 +239,9 @@ impl Screen {
 		let mut waiting = vec![(self.root.unwrap(), None)];
 		while let Some((node, takes_taps)) = waiting.pop() {
 			let view = &self.views[&node];
+			if view.is(PropId::Hidden) {
+				continue;
+			}
 			let takes_taps = if view.is(PropId::Clickable) {
 				Some(node)
 			} else {
@@ -267,18 +299,47 @@ impl Screen {
 		spoken
 	}
 
-	/// Taps the view that says `text` or is labelled so.
-	pub fn tap(&mut self, text: &str) {
+	/// The view that takes a tap on the one that says `text` or is labelled so, if one does.
+	pub fn taps(&self, text: &str) -> Option<NodeId> {
 		let node = self.only(|view| view.text == text || view.label == text);
 		let shown = self.shown();
-		let (_, takes_taps) = shown.into_iter().find(|&(at, _)| at == node).unwrap();
+		shown.into_iter().find(|&(at, _)| at == node).unwrap().1
+	}
+
+	/// Taps the view that says `text` or is labelled so.
+	pub fn tap(&mut self, text: &str) {
+		let takes_taps = self.taps(text);
 		self.app.click(takes_taps.expect("the view takes taps"));
 		self.sync();
 	}
 
+	/// Asks for the rows that the host has no view for, as a phone that has room for them all
+	/// does.
+	pub fn fill_lists(&mut self) {
+		while let Some((&node, view)) = self
+			.views
+			.iter()
+			.find(|(_, view)| view.rows.contains(&None))
+		{
+			let rows = 0..u32::try_from(view.rows.len()).unwrap();
+			self.app.list_range(node, view.version, rows);
+			self.sync();
+		}
+	}
+
 	/// The targets of the animations that the host was given since the last call.
 	pub fn take_animated(&mut self) -> Vec<(ValueId, f32)> {
-		mem::take(&mut self.animated)
+		let animated = mem::take(&mut self.animated).into_iter();
+		animated.map(|(value, _, target)| (value, target)).collect()
+	}
+
+	/// Ends each animation that the host was given at its target.
+	pub fn finish_animations(&mut self) {
+		for (value, token, target) in mem::take(&mut self.animated) {
+			let settled = Settled::Completed(target);
+			self.app.value_settled(value, token, settled);
+		}
+		self.sync();
 	}
 
 	/// How often the phone was asked to tap back since the last call.

@@ -3,11 +3,34 @@
 use std::rc::Rc;
 
 use gpui::components::{ColorScheme, Colors, Shapes, Theme};
-use gpui::{App, ReadGlobal, Rgba, Window, WindowAppearance, px, rgb};
+use gpui::{App, Hsla, ReadGlobal, Rgba, Window, px, rgb};
+use serde::{Deserialize, Serialize};
 
 use super::typography;
 
-/// Iris's theme, which the app gives to [`Theme::set`] before it opens its window.
+/// Which of the theme's two color schemes the app is in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+	/// Light or dark, as the system is.
+	#[default]
+	System,
+	Light,
+	Dark,
+}
+
+/// Makes Iris's [`theme`] in `mode` the app's, and renders its window again.
+pub fn set_theme(mode: ThemeMode, cx: &mut App) {
+	let mut theme = theme();
+	match mode {
+		ThemeMode::System => {}
+		ThemeMode::Light => theme.colors = Colors::custom(light(), light()),
+		ThemeMode::Dark => theme.colors = Colors::custom(dark(), dark()),
+	}
+	Theme::set(theme, cx);
+}
+
+/// Iris's theme, which is light or dark as the system is.
 ///
 /// The color roles are Material's tonal spot schemes of Twitch's purple, `0x9146ff`, on a black
 /// background in dark mode.
@@ -34,11 +57,14 @@ pub fn color_scheme(window: &Window, cx: &App) -> Rc<ColorScheme> {
 	Theme::global(cx).colors.scheme(window)
 }
 
-pub(super) fn is_dark(window: &Window) -> bool {
-	matches!(
-		window.appearance(),
-		WindowAppearance::Dark | WindowAppearance::VibrantDark
-	)
+/// Whether the app's theme is dark in `window`, which the user can choose whatever the system is.
+///
+/// # Panics
+///
+/// Panics if the app has not set a [`Theme`].
+#[must_use]
+pub fn is_dark(window: &Window, cx: &App) -> bool {
+	Hsla::from(color_scheme(window, cx).background).l < 0.5
 }
 
 /// The red of everything that says a channel is live.
