@@ -9,7 +9,12 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 gpui = { package = "gpui-native", version = "0.2.0", features = ["components", "material-symbols"] }
+getrandom = { version = "0.4", features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 jiff = { version = "1", default-features = false, features = ["serde", "std"] }
+log = "0.4"
 parking_lot = "0.13"
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
@@ -18,7 +23,7 @@ rustls-graviola = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
-tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 uuid = { version = "1", features = ["v4"] }
 webpki-roots = "1"
@@ -26,6 +31,7 @@ webpki-roots = "1"
 [dev-dependencies]
 gpui = { package = "gpui-native", version = "0.2.0", features = ["components", "material-symbols", "test-support"] }
 gpui-native-wire = "0.2.0"
+tokio = { version = "1", features = ["test-util"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
