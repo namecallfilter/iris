@@ -76,7 +76,7 @@ pub(super) fn feed_list<L: Listing>(
 	let empty_message = empty_message.into();
 	let rows = feed.read(cx).list().clone();
 	let feed = feed.clone();
-	list(rows.clone(), move |index, window, cx| {
+	list(rows, move |index, window, cx| {
 		let retry = {
 			let feed = feed.clone();
 			move |cx: &mut App| feed.update(cx, Feed::retry)
@@ -97,7 +97,7 @@ pub(super) fn feed_list<L: Listing>(
 					is_loading,
 					retry,
 				))
-		} else if index + 1 == rows.item_count() {
+		} else if index + 1 == shown.list().item_count() {
 			let state = shown.next_page();
 			let has_failed = matches!(state, LoadState::Failed(_));
 			let body = SectionBody::new(state.clone(), div(), "").content((!has_failed).then(div));

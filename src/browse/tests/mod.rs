@@ -621,6 +621,25 @@ fn results_of_the_query_before_are_gone_with_it() {
 }
 
 #[test]
+fn the_search_bar_is_back_once_the_query_is_empty() {
+	let mut phone = Phone::search();
+	let slid_by = |phone: &Phone| {
+		let header = phone.screen.only(|view| view.slides.is_some());
+		phone.screen.view(header).slides.map(|(offset, _)| offset)
+	};
+	phone.type_text("chess");
+	let offset_of_results = slid_by(&phone);
+
+	phone.type_text("");
+	assert!(phone.shows("Find channels and categories on Twitch."));
+	assert_ne!(
+		slid_by(&phone),
+		offset_of_results,
+		"the offset of a list that is gone stays where it was"
+	);
+}
+
+#[test]
 fn live_channels_are_found_before_those_that_are_offline() {
 	let mut phone = Phone::search();
 	phone.type_text("a");

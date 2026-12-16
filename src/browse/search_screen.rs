@@ -77,11 +77,15 @@ impl SearchScreen {
 		}
 		self.query = query.clone();
 		let is_blank = query.is_empty();
-		self.categories.update(cx, |categories, cx| {
-			categories.replace(CategorySearch { query }, cx);
+		let client = self.client.clone();
+		// The header slides by the offset of the feed's list, which stands still once the hint is in
+		// the list's place, so each query has a feed that starts at its top.
+		self.categories = cx.new(|cx| {
+			let mut categories = Feed::new(client, CategorySearch { query }, cx);
 			if !is_blank {
 				categories.load(DEBOUNCE, cx);
 			}
+			categories
 		});
 		if is_blank {
 			self.channels = Channels::Found(Rc::default());
@@ -220,8 +224,13 @@ impl Render for SearchScreen {
 		} else {
 			self.results(cx)
 		};
-		let scroll = self.categories.read(cx).scroll().clone();
-		screen(&scroll, header, content, window, cx)
+		screen(
+			self.categories.read(cx).scroll(),
+			header,
+			content,
+			window,
+			cx,
+		)
 	}
 }
 
