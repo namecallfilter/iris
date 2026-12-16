@@ -4,6 +4,7 @@ pub mod api;
 pub mod navigation;
 pub mod player;
 pub mod settings;
+pub mod ui;
 
 use gpui::components::{ColorScheme, Colors, Theme};
 use gpui::material_symbols::MaterialSymbols;
