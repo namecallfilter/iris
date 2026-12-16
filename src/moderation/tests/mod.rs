@@ -8,13 +8,6 @@ mod report;
 )]
 #[path = "../../api/client/tests/server.rs"]
 mod server;
-#[expect(
-	dead_code,
-	clippy::duplicate_mod,
-	reason = "the tests of the widgets have it, and use more of it"
-)]
-#[path = "../../ui/tests/screen.rs"]
-mod view;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,8 +24,8 @@ use gpui_native_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use self::server::{Reply, Request, Server};
-use self::view::Screen;
 use crate::api::{Session, TwitchClient};
+use crate::ui::tests::screen::Screen;
 
 const LOG_IN: &str = "Log in with Twitch";
 const TRY_AGAIN: &str = "Try again";
