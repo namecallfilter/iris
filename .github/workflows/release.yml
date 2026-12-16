@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (e.g. v0.1.0)
+        required: true
+        type: string
+      dry_run:
+        description: Build release APK without publishing a GitHub Release
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Verify tag matches versionName
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if ! grep -qF "versionName = \"$version\"" app/build.gradle.kts; then
+            echo "::error::Tag $TAG does not match versionName in app/build.gradle.kts"
+            exit 1
+          fi
+      - run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-linux-android --target x86_64-linux-android
+          ndk=$(sed -n 's/^ndkVersion=//p' gradle.properties)
+          if [[ ! -d "$ANDROID_HOME/ndk/$ndk" ]]; then
+            sdkmanager "ndk;$ndk"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: iris-release-rust
+      - run: cargo install cargo-ndk --locked --version 4.1.2
+      - run: ./gradlew :app:assembleRelease
+      - name: Publish GitHub Release
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          apk=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          gh release create "$TAG" "$apk" --generate-notes --title "$TAG"

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        run: python3 .github/scripts/changed_checks.py --event "${{ github.event_name }}"
+      - if: steps.changes.outputs.run_rust == 'true'
+        uses: ./.github/actions/check-rust
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        run: python3 .github/scripts/changed_checks.py --event "${{ github.event_name }}"
+      - if: steps.changes.outputs.run_android == 'true'
+        uses: ./.github/actions/check-android
+
+  queue-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        run: python3 .github/scripts/changed_checks.py --event "${{ github.event_name }}"
+      - if: steps.changes.outputs.run_queue_tests == 'true'
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v

@@ -1,0 +1,17 @@
+name: Check Rust
+description: Format, lint, and test Iris Rust code
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal --component clippy --no-self-update --target aarch64-linux-android
+        rustup toolchain install nightly --profile minimal --component rustfmt --no-self-update
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: iris-rust-checks
+        save-if: ${{ github.workflow == 'CI' && github.ref == 'refs/heads/master' }}
+    - shell: bash
+      run: |
+        set -o pipefail
+        bash .github/scripts/rust-checks.sh 2>&1 | tee "$RUNNER_TEMP/rust.log"

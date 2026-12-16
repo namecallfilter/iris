@@ -1,0 +1,46 @@
+name: Feature / Enhancement
+description: Propose a new screen, API integration, playback, chat, or tooling capability
+labels: ["type:feature"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary area
+      options:
+        - area:auth
+        - area:api
+        - area:android
+        - area:browse
+        - area:navigation
+        - area:settings
+        - area:player
+        - area:chat
+        - area:ui
+        - area:accessibility
+        - area:ci
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Why is this needed and what user flow does it enable?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Concrete Rust modules, UI/API behavior, and explicit non-goals.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Measurable conditions and tests required to close this issue.
+      placeholder: |
+        - [ ] Behavior implemented in Rust under `src/`
+        - [ ] Covered by offline unit and/or instrumented tests
+    validations:
+      required: true

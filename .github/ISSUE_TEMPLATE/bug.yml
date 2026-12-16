@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a confirmed bug, crash, or performance regression
+labels: ["type:bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary area
+      options:
+        - area:auth
+        - area:api
+        - area:android
+        - area:browse
+        - area:navigation
+        - area:settings
+        - area:player
+        - area:chat
+        - area:ui
+        - area:accessibility
+        - area:ci
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is broken and how does it show up?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction / Evidence
+      description: Exact steps, test name, or device/emulator behavior (include Android API level).
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: What must be true and tested for this bug to be closed?
+      placeholder: |
+        - [ ] Reproducing test fails before the fix and passes after
+        - [ ] Verified on DroidSim or emulator
+    validations:
+      required: true

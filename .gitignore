@@ -1,0 +1,13 @@
+target/
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore
+.env
+.env.*
+SPEC.md
+__pycache__/
+*.pyc

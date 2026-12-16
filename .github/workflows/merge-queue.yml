@@ -1,0 +1,241 @@
+name: Merge queue
+
+on:
+  # Runs master's copy of the queue regardless of what a pull request branch contains.
+  pull_request_target:
+    types: [auto_merge_enabled, closed]
+  # Wakes the queue as soon as a pull request's CI run finishes, avoiding polling loops.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      bisect_prs:
+        description: Comma-separated PR numbers to test during bisection
+        required: false
+        default: ''
+        type: string
+      bisect_next:
+        description: Comma-separated PR numbers to test next if bisect_prs passes
+        required: false
+        default: ''
+        type: string
+
+# Non-matching events enter `merge-queue-false` so they never replace a pending real queue run.
+concurrency:
+  group: >-
+    merge-queue-${{
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'auto_merge_enabled') ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+    }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  queue-plan:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'auto_merge_enabled') ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # `gh pr merge --disable-auto` needs contents: write; this job runs master's code only.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
+      actions: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      base_sha: ${{ steps.plan.outputs.base_sha }}
+      tree_sha: ${{ steps.plan.outputs.tree_sha }}
+      batch_json: ${{ steps.plan.outputs.batch_json }}
+      run_rust: ${{ steps.plan.outputs.run_rust }}
+      run_android: ${{ steps.plan.outputs.run_android }}
+      run_queue_tests: ${{ steps.plan.outputs.run_queue_tests }}
+      more_waiting: ${{ steps.plan.outputs.more_waiting }}
+      bisect_next: ${{ steps.plan.outputs.bisect_next }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BISECT_PRS: ${{ inputs.bisect_prs }}
+          BISECT_NEXT: ${{ inputs.bisect_next }}
+        run: >-
+          python3 .github/scripts/merge_queue.py plan
+          --bisect-prs "$BISECT_PRS"
+          --bisect-next "$BISECT_NEXT"
+
+  queue-rust:
+    needs: queue-plan
+    if: needs.queue-plan.outputs.action == 'test' && needs.queue-plan.outputs.run_rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reconstruct merged batch tree
+        env:
+          BASE_SHA: ${{ needs.queue-plan.outputs.base_sha }}
+          TREE_SHA: ${{ needs.queue-plan.outputs.tree_sha }}
+          BATCH_JSON: ${{ needs.queue-plan.outputs.batch_json }}
+        run: >-
+          python3 .github/scripts/merge_queue.py prepare-tree
+          --base-sha "$BASE_SHA"
+          --tree-sha "$TREE_SHA"
+          --batch-json "$BATCH_JSON"
+      - uses: ./.github/actions/check-rust
+      - if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/rust.log" ]; then
+            tail -n 60 "$RUNNER_TEMP/rust.log" > "$RUNNER_TEMP/rust-tail.txt"
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-queue-log-rust
+          path: ${{ runner.temp }}/rust-tail.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
+  queue-android:
+    needs: queue-plan
+    if: needs.queue-plan.outputs.action == 'test' && needs.queue-plan.outputs.run_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reconstruct merged batch tree
+        env:
+          BASE_SHA: ${{ needs.queue-plan.outputs.base_sha }}
+          TREE_SHA: ${{ needs.queue-plan.outputs.tree_sha }}
+          BATCH_JSON: ${{ needs.queue-plan.outputs.batch_json }}
+        run: >-
+          python3 .github/scripts/merge_queue.py prepare-tree
+          --base-sha "$BASE_SHA"
+          --tree-sha "$TREE_SHA"
+          --batch-json "$BATCH_JSON"
+      - uses: ./.github/actions/check-android
+      - if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/android.log" ]; then
+            tail -n 60 "$RUNNER_TEMP/android.log" > "$RUNNER_TEMP/android-tail.txt"
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-queue-log-android
+          path: ${{ runner.temp }}/android-tail.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
+  queue-self-tests:
+    needs: queue-plan
+    if: needs.queue-plan.outputs.action == 'test' && needs.queue-plan.outputs.run_queue_tests == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # prepare-tree imports master's changed_checks.py, then merges the batch over it, often within the same second.
+      # A .pyc is checked only against its source's size and whole-second mtime, so master's would shadow the batch's.
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reconstruct merged batch tree
+        env:
+          BASE_SHA: ${{ needs.queue-plan.outputs.base_sha }}
+          TREE_SHA: ${{ needs.queue-plan.outputs.tree_sha }}
+          BATCH_JSON: ${{ needs.queue-plan.outputs.batch_json }}
+        run: >-
+          python3 .github/scripts/merge_queue.py prepare-tree
+          --base-sha "$BASE_SHA"
+          --tree-sha "$TREE_SHA"
+          --batch-json "$BATCH_JSON"
+      - run: |
+          set -o pipefail
+          python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/queue-tests.log"
+      - if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/queue-tests.log" ]; then
+            tail -n 60 "$RUNNER_TEMP/queue-tests.log" > "$RUNNER_TEMP/queue-tests-tail.txt"
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-queue-log-queue-tests
+          path: ${{ runner.temp }}/queue-tests-tail.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
+  queue-land:
+    needs: [queue-plan, queue-rust, queue-android, queue-self-tests]
+    if: always() && needs.queue-plan.result == 'success' && needs.queue-plan.outputs.action != 'noop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 1
+      - if: needs.queue-rust.result == 'failure' || needs.queue-android.result == 'failure' || needs.queue-self-tests.result == 'failure'
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: merge-queue-log-*
+          path: ${{ runner.temp }}/queue-logs
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ needs.queue-plan.outputs.action }}
+          BASE_SHA: ${{ needs.queue-plan.outputs.base_sha }}
+          TREE_SHA: ${{ needs.queue-plan.outputs.tree_sha }}
+          BATCH_JSON: ${{ needs.queue-plan.outputs.batch_json }}
+          RUST_RESULT: ${{ needs.queue-rust.result }}
+          ANDROID_RESULT: ${{ needs.queue-android.result }}
+          QUEUE_TESTS_RESULT: ${{ needs.queue-self-tests.result }}
+          MORE_WAITING: ${{ needs.queue-plan.outputs.more_waiting }}
+          BISECT_NEXT: ${{ needs.queue-plan.outputs.bisect_next }}
+          LOGS_DIR: ${{ runner.temp }}/queue-logs
+        run: >-
+          python3 .github/scripts/merge_queue.py land
+          --action "$ACTION"
+          --base-sha "$BASE_SHA"
+          --tree-sha "$TREE_SHA"
+          --batch-json "$BATCH_JSON"
+          --rust-result "$RUST_RESULT"
+          --android-result "$ANDROID_RESULT"
+          --queue-tests-result "$QUEUE_TESTS_RESULT"
+          --more-waiting "$MORE_WAITING"
+          --bisect-next "$BISECT_NEXT"
+          --logs-dir "$LOGS_DIR"
