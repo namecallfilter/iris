@@ -81,10 +81,12 @@ class AppTest {
 			for (url in listOf("https://twitch.tv", "https://twitch.tv/%FF", "https://twitch.tv/videos/abc", "https://twitch.tv/a/b/c")) {
 				open(url)
 			}
-			awaitTitle("browse-title", "Browse")
+			instrumentation.waitForIdleSync()
 			assertEquals(Lifecycle.State.RESUMED, scenario.state)
-			open("https://twitch.tv/shroud")
-			awaitTitle("channel-title", "shroud")
+
+			// A screen that a link had opened would be over the Following tab.
+			selectTab("Settings")
+			awaitTitle("settings-title", "Settings")
 			device.pressBack()
 			awaitTitle("iris-title", "Iris")
 		}

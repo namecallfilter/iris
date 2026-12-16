@@ -146,16 +146,14 @@ mod tests {
 		}
 
 		fn selected(&mut self) -> Tab {
-			let shell = self.shell.clone();
 			Tab::ALL[self
 				.app
-				.update(|cx| shell.read(cx).tabs.read(cx).selected())]
+				.update(|cx| self.shell.read(cx).tabs.read(cx).selected())]
 		}
 
 		fn routes(&mut self, tab: Tab) -> Vec<Route> {
-			let shell = self.shell.clone();
 			self.app.update(|cx| {
-				shell.read(cx).tabs.read(cx).tabs()[tab as usize]
+				self.shell.read(cx).tabs.read(cx).tabs()[tab as usize]
 					.read(cx)
 					.routes()
 					.cloned()
@@ -164,9 +162,8 @@ mod tests {
 		}
 
 		fn push(&mut self, route: Route) {
-			let shell = self.shell.clone();
 			self.app.update(|cx| {
-				let tabs = shell.read(cx).tabs.read(cx);
+				let tabs = self.shell.read(cx).tabs.read(cx);
 				let navigator = tabs.tabs()[tabs.selected()].clone();
 				navigator.update(cx, |navigator, cx| navigator.push(route, cx));
 			});
