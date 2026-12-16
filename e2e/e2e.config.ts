@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -76,9 +77,13 @@ function apksimProvider(prefix = 'iris'): DeviceProvider {
   };
 }
 
+// Each worker loads this file again, so the run's first load names the session for all of them.
+const session = (process.env.IRIS_E2E_SESSION ??= `iris-${randomUUID()}`);
+
 const android = mobile({
   platform: 'android',
   device: process.env.E2E_DEVICE || apksimProvider(),
+  session,
 });
 
 export default {
