@@ -516,13 +516,10 @@ fn a_follow_that_fails_is_taken_back_with_a_message() {
 
 #[test]
 fn an_unfollow_is_confirmed_first_and_taken_back_if_it_fails() {
-	let (refuse, refused) = mpsc::channel();
+	let (answer, answers) = mpsc::channel();
 	let server = Server::start(move |request| match operation(request) {
 		"ChannelDetails" => details(&channel("ann", &[])),
-		"UnfollowUser" => {
-			refused.recv().unwrap();
-			Reply::Status(503)
-		}
+		"UnfollowUser" => answers.recv().unwrap(),
 		_ => standing(request, &Fan::Follower).unwrap(),
 	});
 	let mut page = Page::signed_in(&server);
@@ -538,10 +535,19 @@ fn an_unfollow_is_confirmed_first_and_taken_back_if_it_fails() {
 	assert!(!page.says("Unfollow ANN?"));
 	assert!(page.says(FOLLOW) && !page.says(FOLLOWING));
 
-	refuse.send(()).unwrap();
+	answer.send(Reply::Status(503)).unwrap();
 	page.until_says("Could not unfollow the channel. Twitch answered with an error.");
 	assert!(page.says(FOLLOWING) && page.says("Not subscribed"));
 	assert!(!page.says(FOLLOW));
+
+	let buttons = page.buttons();
+	page.screen.tap(FOLLOWING);
+	page.screen.tap("Unfollow");
+	assert_eq!(page.buttons(), buttons - 1, "it is not tapped again yet");
+	let unfollowed = json!({"unfollowUser": {"follow": {"user": {"id": "id-ann"}}}});
+	answer.send(Reply::data(&unfollowed)).unwrap();
+	page.until(|screen| screen.all(|view| view.is(PropId::Clickable)).len() == buttons);
+	assert!(page.says(FOLLOW) && !page.says(FOLLOWING));
 }
 
 #[test]
