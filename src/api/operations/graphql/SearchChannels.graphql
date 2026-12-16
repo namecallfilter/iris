@@ -1,0 +1,21 @@
+query SearchChannels($queryFragment: String!, $withOfflineChannelContent: Boolean) {
+  searchSuggestions(
+    queryFragment: $queryFragment
+    withOfflineChannelContent: $withOfflineChannelContent
+  ) {
+    edges {
+      node {
+        content {
+          __typename
+          ... on SearchSuggestionChannel {
+            isLive
+            user {
+              ...UserFields
+              stream { ...StreamFields }
+            }
+          }
+        }
+      }
+    }
+  }
+}

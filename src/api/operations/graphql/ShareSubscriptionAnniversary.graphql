@@ -1,0 +1,3 @@
+mutation ShareSubscriptionAnniversary($input: UseChatNotificationTokenInput!) {
+  useChatNotificationToken(input: $input) { isSuccess }
+}

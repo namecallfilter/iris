@@ -1,0 +1,25 @@
+query ChannelDetails($login: String!, $videosFirst: Int, $videosAfter: Cursor) {
+  user(login: $login) {
+    ...UserFields
+    description
+    broadcastSettings { title }
+    followers { totalCount }
+    stream { ...StreamFields }
+    videos(first: $videosFirst, after: $videosAfter, sort: TIME, type: ARCHIVE) {
+      edges {
+        cursor
+        node {
+          id
+          title
+          game { id displayName }
+          lengthSeconds
+          previewThumbnailURL(width: 320, height: 180)
+          publishedAt
+          createdAt
+          viewCount
+        }
+      }
+      pageInfo { hasNextPage }
+    }
+  }
+}

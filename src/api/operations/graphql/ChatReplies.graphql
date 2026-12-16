@@ -1,0 +1,13 @@
+query ChatReplies($messageID: ID!) {
+  message(id: $messageID) {
+    ...MessageFields
+    senderBadges { setID version }
+    replies {
+      nodes {
+        ...MessageFields
+        senderBadges { setID version }
+      }
+      totalCount
+    }
+  }
+}

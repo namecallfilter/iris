@@ -9,6 +9,19 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 gpui = { package = "gpui-native", version = "0.2.0", features = ["components", "material-symbols"] }
+jiff = { version = "1", default-features = false, features = ["serde", "std"] }
+parking_lot = "0.13"
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+# ring and aws-lc-rs, the usual rustls providers, need a C compiler for each Android target.
+rustls-graviola = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+uuid = { version = "1", features = ["v4"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 gpui = { package = "gpui-native", version = "0.2.0", features = ["components", "material-symbols", "test-support"] }

@@ -1,0 +1,8 @@
+query RecentChat($channelID: ID!) {
+  channel(id: $channelID) {
+    recentChatMessages {
+      ...MessageFields
+      senderBadges(channelID: $channelID) { setID version }
+    }
+  }
+}

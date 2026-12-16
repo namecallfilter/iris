@@ -1,0 +1,34 @@
+fragment MessageFields on Message {
+  id
+  sentAt
+  deletedAt
+  sender { ...SenderFields }
+  senderChatColor
+  sourceChannel { id }
+  content { ...ContentFields }
+  parentMessage {
+    id
+    sender { ...SenderFields }
+    content { ...ContentFields }
+  }
+  threadParentMessage {
+    id
+    sender { ...SenderFields }
+  }
+}
+fragment SenderFields on User {
+  id
+  login
+  displayName
+}
+fragment ContentFields on MessageContent {
+  text
+  fragments {
+    text
+    content {
+      __typename
+      ... on Emote { emoteID: id }
+      ... on GifContent { gifID: id gifURL: url }
+    }
+  }
+}

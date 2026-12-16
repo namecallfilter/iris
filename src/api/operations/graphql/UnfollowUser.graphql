@@ -1,0 +1,5 @@
+mutation UnfollowUser($targetID: ID!) {
+  unfollowUser(input: {targetID: $targetID}) {
+    follow { user { id } }
+  }
+}

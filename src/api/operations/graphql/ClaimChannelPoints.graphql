@@ -1,0 +1,6 @@
+mutation ClaimChannelPoints($channelID: ID!, $claimID: ID!) {
+  claimCommunityPoints(input: {channelID: $channelID, claimID: $claimID}) {
+    claim { pointsEarnedTotal }
+    error { code }
+  }
+}
