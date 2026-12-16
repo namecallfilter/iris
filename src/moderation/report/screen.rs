@@ -2,10 +2,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui::components::{Button, Checkbox, CircularProgressIndicator, ListItem, TextField};
-use gpui::material_symbols::{CHECK_CIRCLE, CHEVRON_RIGHT, LOGIN, REFRESH, SEND};
+use gpui::material_symbols::{CHECK_CIRCLE, LOGIN, REFRESH, SEND};
 use gpui::native::{
-	BackHandlingElement, InputType, KeyboardAvoidingElement, SafeAreaElement, Sides, StyledExt,
-	TextInputState,
+	BackHandlingElement, InputType, KeyboardAvoidingElement, SafeAreaElement, Sides, TextInputState,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -379,6 +378,9 @@ impl ReportScreen {
 			}
 		}));
 		let truthful = div()
+			.flex()
+			.flex_col()
+			.gap(spacing::XS)
 			.child(truthful)
 			.children(problems.truthful.map(ErrorBanner::new));
 		[email.into_any_element(), truthful.into_any_element()]
@@ -515,7 +517,6 @@ fn choice(
 	at: usize, label: String, description: Option<String>, cx: &Context<ReportScreen>,
 ) -> ListItem {
 	let item = ListItem::new(("choice", at), label)
-		.trailing(CHEVRON_RIGHT.svg().auto_mirrored().size(px(24.)))
 		.on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)));
 	match description.filter(|description| !description.is_empty()) {
 		Some(description) => item.supporting(description),

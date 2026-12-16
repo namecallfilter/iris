@@ -2,23 +2,24 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui::components::{
-	Button, CircularProgressIndicator, IconButton, ListItem, ModalBottomSheet, SearchBar,
-	SheetState, Theme, TypeStyleExt,
+	Button, CircularProgressIndicator, IconButton, ModalBottomSheet, SearchBar, SheetState, Theme,
+	TypeStyleExt,
 };
 use gpui::material_symbols::{CLOSE, REFRESH, SEARCH};
-use gpui::native::{AccessibleElement, Role, TextInputEvent, TextInputState};
+use gpui::native::{AccessibleElement, RippleElement, Role, TextInputEvent, TextInputState};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, Hsla, ListAlignment, ListState, ReadGlobal, SharedString,
+	AnyElement, App, Div, Entity, Hsla, ListAlignment, ListState, Pixels, ReadGlobal, SharedString,
 	Subscription, Task, Window, div, list, px,
 };
 
 use super::{Handler, LoginHandler};
 use crate::api::{ApiError, ChatterList, Chatters, TwitchClient};
-use crate::ui::{EmptyMessage, ErrorBanner, LoadState, color_scheme, spacing, typography};
+use crate::ui::{EmptyMessage, ErrorBanner, LoadState, color_scheme, radius, spacing, typography};
 
 /// How much of the window's height the sheet takes, whether or not its list fills it.
 const HEIGHT: f32 = 0.8;
+const CHATTER_HEIGHT: Pixels = px(48.);
 
 /// A sheet that lists who is in the chat of a channel, grouped by what they are there.
 ///
@@ -169,11 +170,16 @@ impl ChattersSheet {
 			.child(refresh)
 	}
 
-	fn search_bar(&self, cx: &Context<Self>) -> SearchBar {
+	fn search_bar(&self, window: &Window, cx: &Context<Self>) -> SearchBar {
 		let bar = SearchBar::docked("search-chatters", &self.search, false, |_, _, _| {})
 			.w_full()
 			.placeholder("Search chatters")
-			.leading_icon(SEARCH.svg());
+			.leading_icon(
+				SEARCH
+					.svg()
+					.size(px(24.))
+					.text_color(color_scheme(window, cx).on_surface),
+			);
 		if self.search.read(cx).text().is_empty() {
 			return bar;
 		}
@@ -236,8 +242,20 @@ impl ChattersSheet {
 			Row::Chatter(login) => {
 				let open = Rc::clone(&self.on_open_user);
 				let user = login.clone();
-				ListItem::new(("chatter", row), login.clone())
+				let on_surface = color_scheme(window, cx).on_surface;
+				div()
+					.id(("chatter", row))
+					.w_full()
+					.flex()
+					.items_center()
+					.h(CHATTER_HEIGHT)
+					.rounded(radius::SM)
+					.ripple(on_surface.alpha(0.1))
+					.accessibility(|chatter| chatter.role(Role::Button))
+					.type_style(Theme::global(cx).typography.body_large)
+					.text_color(on_surface)
 					.on_click(move |_, window, cx| open(&user, window, cx))
+					.child(login.clone())
 					.into_any_element()
 			}
 		}
@@ -258,7 +276,7 @@ impl Render for ChattersSheet {
 					.min_h_0()
 					.px(spacing::LG)
 					.child(self.header(window, cx))
-					.child(self.search_bar(cx))
+					.child(self.search_bar(window, cx))
 					.children(self.failure(cx))
 					.child(div().flex_1().min_h_0().child(self.chatters(cx))),
 			)
