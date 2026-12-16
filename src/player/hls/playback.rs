@@ -234,6 +234,7 @@ impl Playback {
 			.collect();
 		state.assignment = Some(assignment);
 		state.ads = AdSeries::default();
+		state.start_is_set = false;
 		Ok(rendered)
 	}
 

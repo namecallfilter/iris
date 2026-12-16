@@ -3,6 +3,8 @@ use std::future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use tokio::time;
+
 use super::super::fetch::Timeouts;
 use super::super::mock_twitch::{MockTwitch, Reply};
 use super::*;
@@ -395,6 +397,35 @@ async fn a_failed_replacement_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_replacement_that_hangs_is_dropped_before_the_player_gives_up() {
+	let fixture = Fixture::live(1).await;
+	fixture.twitch.answer(|_, path| match path {
+		FRESH_MASTER => Reply::text(fresh_master()),
+		NEW_HIGH => Reply::text(clean("new")),
+		_ => Reply::text(with_ads("old")),
+	});
+	assert!(fixture.load(0).await.contains("/new-1.ts"));
+
+	fixture.twitch.answer(|_, path| match path {
+		NEW_HIGH => Reply::Hang,
+		_ => Reply::text(clean("old")),
+	});
+	time::pause();
+	let loading = timeout(Duration::from_secs(8), async {
+		// The player's time runs before its request arrives.
+		time::sleep(Duration::from_millis(100)).await;
+		fixture.playback.media(0, None).await
+	})
+	.await;
+	time::resume();
+	assert!(matches!(
+		loading,
+		Ok(Err(PlaybackError::Fetch(FetchError::Timeout)))
+	));
+	assert!(fixture.load(0).await.contains("/old-1.ts"));
+}
+
+#[tokio::test]
 async fn simultaneous_loads_share_one_replacement() {
 	let fixture = Fixture::live(1).await;
 	fixture.twitch.answer(|_, path| match path {
@@ -409,15 +440,19 @@ async fn simultaneous_loads_share_one_replacement() {
 }
 
 #[tokio::test]
-async fn a_live_stream_starts_near_the_live_edge_once() {
+async fn each_master_playlist_starts_near_the_live_edge_once() {
 	let fixture = Fixture::live(0).await;
-	fixture
-		.twitch
-		.answer(|_, _| Reply::text(format!("{}#EXT-X-TWITCH-PREFETCH:a-3.ts\n", clean("a"))));
+	fixture.twitch.answer(|_, path| match path {
+		MASTER => Reply::text(master(&[(HIGH, "1280x720")])),
+		_ => Reply::text(format!("{}#EXT-X-TWITCH-PREFETCH:a-3.ts\n", clean("a"))),
+	});
 	let first = fixture.load(0).await;
 	assert!(first.contains("#EXT-X-START:TIME-OFFSET=3.500,PRECISE=YES\n"));
 	assert!(first.contains("#EXTINF:2.000,\nhttp://"));
 	assert!(!fixture.load(0).await.contains("#EXT-X-START:"));
+
+	fixture.load_master().await.unwrap();
+	assert!(fixture.load(2).await.contains("#EXT-X-START:"));
 }
 
 #[tokio::test]

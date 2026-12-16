@@ -17,6 +17,7 @@ const PROXY_COOLDOWN: Duration = Duration::from_secs(60);
 /// How long loading a playlist may take. Media3 gives up on a playlist after 8 seconds.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Timeouts {
+	/// Shorter than the player's, which cancels the request and with it the handling of a failure.
 	pub direct: Duration,
 	pub proxy: Duration,
 	/// The limit for all proxies together, before the playlist is loaded directly.
@@ -26,7 +27,7 @@ pub(super) struct Timeouts {
 impl Default for Timeouts {
 	fn default() -> Self {
 		Self {
-			direct: Duration::from_secs(8),
+			direct: Duration::from_secs(6),
 			proxy: Duration::from_secs(3),
 			all_proxies: Duration::from_secs(6),
 		}
