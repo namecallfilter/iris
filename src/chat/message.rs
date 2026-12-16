@@ -228,6 +228,8 @@ pub struct Reply {
 	pub parent_id: String,
 	pub parent_sender: Option<Chatter>,
 	pub parent_body: MessageBody,
+	/// Whether the parent should no longer be read.
+	pub is_parent_moderated: bool,
 	/// The first message of the thread.
 	pub thread_id: String,
 	pub thread_login: Option<String>,
@@ -247,6 +249,7 @@ impl Reply {
 			parent_id: parent.id.clone(),
 			parent_sender,
 			parent_body: parent.body.clone(),
+			is_parent_moderated: parent.moderation.is_some(),
 			thread_id,
 			thread_login,
 		}

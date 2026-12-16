@@ -25,6 +25,8 @@ mod page;
 mod session;
 
 pub use client::TwitchClient;
+#[cfg(test)]
+pub(crate) use client::tests::server as test_server;
 pub use error::{ApiError, GraphQlError};
 pub use operation::{Auth, Cacheable, Operation};
 pub use operations::*;
