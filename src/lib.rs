@@ -3,6 +3,7 @@
 pub mod api;
 pub mod browse;
 pub mod chat;
+pub mod following;
 pub mod navigation;
 pub mod player;
 pub mod settings;
