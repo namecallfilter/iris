@@ -3,9 +3,10 @@
 use gpui::native::DrivenValue;
 use gpui::{AppContext, Context, Entity, EventEmitter, ListOffset, ListScrollEvent, ListState};
 
-/// How far, in dp, a list scrolls to take the header over it away, which is about as tall as a
-/// header with the status bar.
-pub(super) const HEADER_TRAVEL: f32 = 120.;
+/// How far, in dp, a list scrolls from its top to take the header over it away: as tall as a
+/// header, and shorter than the list's first item, since the host measures the way only while that
+/// item is in sight.
+pub(super) const HEADER_TRAVEL: f32 = 64.;
 /// The first item in sight from which the way back to the top is worth a button.
 const DEEP_ITEM: usize = 6;
 
@@ -17,7 +18,7 @@ const DEEP_ITEM: usize = 6;
 #[derive(Debug)]
 pub struct ListScroll {
 	list: ListState,
-	header: Entity<DrivenValue>,
+	offset: Entity<DrivenValue>,
 	at_top: bool,
 	deep: bool,
 }
@@ -33,7 +34,7 @@ impl ListScroll {
 			let _ = this.update(cx, |this, cx| this.scrolled(event, cx));
 		});
 		Self {
-			header: header(list, cx),
+			offset: cx.new(|cx| DrivenValue::list_offset(list, cx)),
 			list: list.clone(),
 			at_top: true,
 			deep: false,
@@ -52,19 +53,17 @@ impl ListScroll {
 		self.deep
 	}
 
-	/// Jumps to the top of the list, and brings the header over it back.
+	/// Jumps to the top of the list.
 	pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
 		self.list.scroll_to(ListOffset::default());
-		// A jump does not move the header's value, and the app cannot.
-		self.header = header(&self.list, cx);
 		self.at_top = true;
 		self.deep = false;
 		cx.notify();
 	}
 
-	/// How far the header is out of sight, from 0 to [`HEADER_TRAVEL`].
-	pub(super) fn header(&self) -> &Entity<DrivenValue> {
-		&self.header
+	/// How far, in dp, the list is scrolled from its top, while its first item is in sight.
+	pub(super) fn offset(&self) -> &Entity<DrivenValue> {
+		&self.offset
 	}
 
 	fn scrolled(&mut self, event: &ListScrollEvent, cx: &mut Context<Self>) {
@@ -82,8 +81,4 @@ impl ListScroll {
 		}
 		cx.emit(event.clone());
 	}
-}
-
-fn header(list: &ListState, cx: &mut Context<ListScroll>) -> Entity<DrivenValue> {
-	cx.new(|cx| DrivenValue::list_movement(list, 0.0..=HEADER_TRAVEL, cx))
 }

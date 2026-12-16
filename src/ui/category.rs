@@ -3,7 +3,7 @@
 use std::fmt;
 
 use gpui::components::TypeStyleExt;
-use gpui::native::{AccessibleElement, ImageCachePolicy, RippleElement, Role};
+use gpui::native::{Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Hsla, SharedString, Window, div, px, relative, white};
 
@@ -96,7 +96,12 @@ impl RenderOnce for CategoryCard {
 			.ripple(on_surface.alpha(0.1))
 			.accessibility(|tile| tile.role(Role::Button).click_label("Open category"))
 			.on_click(self.on_click)
-			.child(art_frame().overflow_hidden().child(art))
+			.child(
+				art_frame()
+					.overflow_hidden()
+					.accessibility(Accessibility::hidden)
+					.child(art),
+			)
 			.child(
 				label(name)
 					.mt(px(6.))

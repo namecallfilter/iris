@@ -4,7 +4,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui::components::TypeStyleExt;
-use gpui::native::{AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement};
+use gpui::native::{
+	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
+};
 use gpui::prelude::*;
 use gpui::{
 	App, Div, ElementId, Hsla, Pixels, SharedString, Stateful, Window, black, div, px, relative,
@@ -109,7 +111,14 @@ impl RenderOnce for StreamCard {
 			.flex()
 			.items_center()
 			.max_w_full()
-			.child(AvatarRing::new(name.clone(), AVATAR).image_url(channel.avatar_url.clone()))
+			.child(
+				div()
+					.flex_none()
+					.accessibility(Accessibility::hidden)
+					.child(
+						AvatarRing::new(name.clone(), AVATAR).image_url(channel.avatar_url.clone()),
+					),
+			)
 			.child(
 				div()
 					.ml(spacing::SM)

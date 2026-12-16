@@ -143,7 +143,7 @@ impl RenderOnce for PullToRefreshArea {
 		let scheme = color_scheme(window, cx);
 		let ring_color = scheme.primary;
 		let refresh = self.refresh.read(cx);
-		let pull = refresh.pull.clone();
+		let pull = &refresh.pull;
 		let refreshing = refresh.is_refreshing();
 		// The fling of a list moves a drag's value with what is left of it at the list's top, so a
 		// list that is on its way there has no drag for it to move.
@@ -155,7 +155,7 @@ impl RenderOnce for PullToRefreshArea {
 				.into_any_element()
 		} else {
 			driven_canvas(
-				&pull,
+				pull,
 				|_| DrawingStops::new((0., 0.), (1., 1.), CubicBezier::LINEAR),
 				|_, end, _, _| *end.stop,
 				move |bounds, sweep, window, _| {
@@ -181,8 +181,8 @@ impl RenderOnce for PullToRefreshArea {
 						.rounded_full()
 						.bg(scheme.surface)
 						.elevation(px(2.))
-						.bind(&pull, Bound::translate_y([(0., px(0.)), (1., TRAVEL)]))
-						.bind(&pull, Bound::opacity([(0., 0.), (0.1, 1.)]))
+						.bind(pull, Bound::translate_y([(0., px(0.)), (1., TRAVEL)]))
+						.bind(pull, Bound::opacity([(0., 0.), (0.1, 1.)]))
 						.child(ring),
 				),
 			);
@@ -191,7 +191,7 @@ impl RenderOnce for PullToRefreshArea {
 			.size_full()
 			.when(pulls, |area| {
 				area.drag(
-					Drag::new(Axis::Vertical, &pull)
+					Drag::new(Axis::Vertical, pull)
 						.travel(PULL)
 						.scrolls_content_at(DragBound::Start),
 				)

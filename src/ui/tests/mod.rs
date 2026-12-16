@@ -11,7 +11,7 @@ use gpui::{
 	AnyElement, App, Bounds, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance,
 	div, list, point, px, size,
 };
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_native_wire::{Axis, NodeKind, PropId, ValueSource};
 
 use self::screen::Screen;
 use super::{
@@ -247,6 +247,29 @@ fn a_category_card_opens_its_category() {
 }
 
 #[test]
+fn a_name_in_place_of_a_picture_is_not_read_with_the_name_by_it() {
+	let screen = Screen::new(|_, _| StreamCard::new(channel()));
+	assert_eq!(screen.spoken(), [
+		"12.3K",
+		"Ann Lee",
+		"Cooking with fire",
+		"Food"
+	]);
+
+	let screen = Screen::new(|_, _| {
+		let category = BrowseCategory {
+			id: "2".into(),
+			name: "Food".into(),
+			box_art_url: None,
+			viewer_count: 2_000,
+		};
+		CategoryCard::new(category, |_, _, _| {})
+	});
+	assert_eq!(screen.texts(), ["Food", "Food", "2K"]);
+	assert_eq!(screen.spoken(), ["Food", "2K"]);
+}
+
+#[test]
 fn a_section_header_folds_its_section_and_opens_it_again() {
 	let mut screen = Screen::with_state(
 		WindowAppearance::Dark,
@@ -294,7 +317,8 @@ fn headers_call_the_app_from_their_buttons() {
 #[test]
 fn an_error_is_read_out() {
 	let screen = Screen::new(|_, _| ErrorBanner::new("No connection"));
-	assert_eq!(screen.texts(), ["No connection"]);
+	assert_eq!(screen.spoken(), ["No connection"]);
+	assert!(screen.has(|view| view.is(PropId::LiveRegion)));
 }
 
 fn sort_screen() -> Screen {
@@ -412,30 +436,24 @@ fn a_list_far_from_its_top_has_a_button_back() {
 }
 
 #[test]
-fn the_header_slides_out_by_its_height_and_is_back_after_a_jump() {
+fn the_header_slides_out_by_its_height_while_the_list_is_off_its_top() {
 	let (mut screen, _) = list_screen(|_| Task::ready(()));
-	let header = |screen: &Screen| {
-		let slides = screen.all(|view| view.slides.is_some_and(|(_, y)| y <= 0.));
-		screen.view(slides[0]).slides.unwrap()
-	};
 	let measured = screen.only(|view| view.is(PropId::ReportsLayout));
 	screen.app.laid_out(
 		measured,
 		Bounds::new(point(px(0.), px(24.)), size(px(400.), px(64.))),
 	);
 	screen.sync();
-	let (value, hidden) = header(&screen);
+	let header = screen.only(|view| view.slides.is_some_and(|(_, y)| y <= 0.));
+	let (value, hidden) = screen.view(header).slides.unwrap();
 	assert_eq!(hidden, -64.);
-
-	scroll(&mut screen, 20);
-	assert_eq!(header(&screen), (value, -64.));
-	screen.tap("Scroll to top");
-	let (fresh, hidden) = header(&screen);
-	assert_ne!(
-		fresh, value,
-		"the value of the jump's start would keep it hidden"
+	assert_eq!(
+		screen.sources[&value],
+		ValueSource::ScrollOffset {
+			axis: Axis::Vertical
+		},
+		"jumps, and rows that go away, move no other value"
 	);
-	assert_eq!(hidden, -64.);
 }
 
 #[test]

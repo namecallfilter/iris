@@ -8,7 +8,9 @@ use gpui::material_symbols::MaterialSymbols;
 use gpui::native::{Environment, HostRequest, NodeId, Role, TestApp, ValueId};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
-use gpui_native_wire::{Batch, DefiniteLength, Mapping, NodeKind, Op, Prop, PropChange, PropId};
+use gpui_native_wire::{
+	Batch, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId, ValueSource,
+};
 
 use crate::ui::theme;
 
@@ -63,6 +65,12 @@ impl View {
 			PropChange::Set(Prop::Clickable(clickable)) => {
 				self.turn(PropId::Clickable, clickable);
 			}
+			PropChange::Set(Prop::AccessibilityHidden(hidden)) => {
+				self.turn(PropId::AccessibilityHidden, hidden);
+			}
+			PropChange::Set(Prop::LiveRegion(region)) => {
+				self.turn(PropId::LiveRegion, region == LiveRegion::Polite);
+			}
 			PropChange::Set(Prop::ReportsLayout(reports)) => {
 				self.turn(PropId::ReportsLayout, reports);
 			}
@@ -91,6 +99,8 @@ pub(super) struct Screen {
 	pub app: TestApp,
 	views: HashMap<NodeId, View>,
 	root: Option<NodeId>,
+	/// What moves each value.
+	pub sources: HashMap<ValueId, ValueSource>,
 	/// The targets of the animations that the host was given since they were last taken.
 	animated: Vec<(ValueId, f32)>,
 }
@@ -127,6 +137,7 @@ impl Screen {
 			app,
 			views: HashMap::new(),
 			root: None,
+			sources: HashMap::new(),
 			animated: Vec::new(),
 		};
 		screen.sync();
@@ -180,6 +191,9 @@ impl Screen {
 				for (at, row) in (usize::try_from(start).unwrap()..).zip(rows) {
 					view.rows[at] = Some(row);
 				}
+			}
+			Op::CreateValue { value, source, .. } => {
+				self.sources.insert(value, source);
 			}
 			Op::AnimateValue { value, target, .. } => self.animated.push((value, target)),
 			_ => {}
@@ -236,6 +250,21 @@ impl Screen {
 			.map(|(node, _)| self.views[&node].text.as_str())
 			.filter(|text| !text.is_empty())
 			.collect()
+	}
+
+	/// The texts shown that a screen reader reads, from the top.
+	pub fn spoken(&self) -> Vec<&str> {
+		let mut spoken = Vec::new();
+		let mut waiting = vec![self.root.unwrap()];
+		while let Some(node) = waiting.pop() {
+			let view = &self.views[&node];
+			if !view.is(PropId::AccessibilityHidden) {
+				spoken.push(view.text.as_str());
+				waiting.extend(view.children.iter().rev());
+			}
+		}
+		spoken.retain(|text| !text.is_empty());
+		spoken
 	}
 
 	/// Taps the view that says `text` or is labelled so.
