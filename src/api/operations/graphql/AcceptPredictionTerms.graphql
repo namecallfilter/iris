@@ -1,0 +1,6 @@
+mutation AcceptPredictionTerms {
+  updateUserPredictionSettings(input: {hasAcceptedTOS: true}) {
+    error { code }
+    settings { hasAcceptedTOS }
+  }
+}

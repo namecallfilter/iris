@@ -1,0 +1,18 @@
+query PinnedChat($channelID: ID!) {
+  channel(id: $channelID) {
+    pinnedChatMessages(first: 1, messageType: MOD) {
+      edges {
+        node {
+          id
+          startsAt
+          endsAt
+          pinnedBy { ...SenderFields }
+          pinnedMessage {
+            ...MessageFields
+            senderBadges { setID version }
+          }
+        }
+      }
+    }
+  }
+}

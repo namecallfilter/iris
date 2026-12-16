@@ -1,0 +1,6 @@
+fragment BadgeFields on Badge {
+  setID
+  version
+  title
+  imageURL(size: DOUBLE)
+}

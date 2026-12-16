@@ -1,0 +1,9 @@
+query TopStreams($first: Int, $after: Cursor, $options: StreamOptions) {
+  streams(first: $first, after: $after, options: $options) {
+    edges {
+      cursor
+      node { ...StreamFields }
+    }
+    pageInfo { hasNextPage }
+  }
+}

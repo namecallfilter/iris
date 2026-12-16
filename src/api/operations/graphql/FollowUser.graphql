@@ -1,0 +1,6 @@
+mutation FollowUser($targetID: ID!) {
+  followUser(input: {targetID: $targetID, disableNotifications: false}) {
+    follow { followedAt }
+    error { code }
+  }
+}

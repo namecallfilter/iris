@@ -1,0 +1,5 @@
+mutation ShareWatchStreak($input: ShareViewerMilestoneInput!) {
+  shareViewerMilestone(input: $input) {
+    error { code }
+  }
+}

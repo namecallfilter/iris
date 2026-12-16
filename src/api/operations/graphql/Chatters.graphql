@@ -1,0 +1,15 @@
+query Chatters($login: String!) {
+  user(login: $login) {
+    channel {
+      chatters {
+        count
+        broadcasters { login }
+        moderators { login }
+        vips { login }
+        staff { login }
+        chatbots { login }
+        viewers { login }
+      }
+    }
+  }
+}

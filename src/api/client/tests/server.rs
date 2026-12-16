@@ -1,0 +1,146 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+/// An HTTP server on this machine that stands in for Twitch. It serves one request at a time.
+pub struct Server {
+	pub endpoint: String,
+	events: Receiver<Event>,
+}
+
+enum Event {
+	Received(Request),
+	/// The client closed the connection of a request that was not answered.
+	Aborted,
+}
+
+#[derive(Debug, Clone)]
+pub struct Request {
+	headers: HashMap<String, String>,
+	pub body: Value,
+}
+
+impl Request {
+	pub fn header(&self, name: &str) -> Option<&str> {
+		self.headers.get(name).map(String::as_str)
+	}
+}
+
+pub enum Reply {
+	Body(String),
+	Status(u16),
+	/// Asks the client to send the same request to this URL.
+	Redirect(String),
+	/// Leaves the request without an answer until the client closes the connection.
+	Never,
+}
+
+impl Reply {
+	pub fn data(data: &Value) -> Self {
+		Self::Body(json!({"data": data}).to_string())
+	}
+
+	pub fn error(message: &str) -> Self {
+		Self::Body(json!({"data": null, "errors": [{"message": message}]}).to_string())
+	}
+}
+
+impl Server {
+	/// Starts a server that answers each request with what `reply` returns for it.
+	pub fn start(mut reply: impl FnMut(&Request) -> Reply + Send + 'static) -> Self {
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		let endpoint = format!("http://{}/gql", listener.local_addr().unwrap());
+		let (events, received) = mpsc::channel();
+		thread::spawn(move || {
+			for stream in listener.incoming() {
+				let mut stream = stream.unwrap();
+				let request = read_request(&stream);
+				if events.send(Event::Received(request.clone())).is_err() {
+					return;
+				}
+				let (status, body) = match reply(&request) {
+					Reply::Body(body) => ("200 ".to_owned(), body),
+					Reply::Status(status) => (format!("{status} "), String::new()),
+					Reply::Redirect(url) => (format!("307 \r\nlocation: {url}"), String::new()),
+					Reply::Never => {
+						// The read ends once the client closes the connection, with or without
+						// an error.
+						let _ = stream.read(&mut [0]);
+						let _ = events.send(Event::Aborted);
+						continue;
+					}
+				};
+				let length = body.len();
+				write!(
+					stream,
+					"HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+				)
+				.unwrap();
+			}
+		});
+		Self {
+			endpoint,
+			events: received,
+		}
+	}
+
+	/// Starts a server that gives `replies` in order.
+	pub fn script(replies: impl IntoIterator<Item = Reply, IntoIter: Send + 'static>) -> Self {
+		let mut replies = replies.into_iter();
+		Self::start(move |request| {
+			replies
+				.next()
+				.unwrap_or_else(|| panic!("the test expects no request like {request:?}"))
+		})
+	}
+
+	/// Waits for the next request.
+	pub fn received(&self) -> Request {
+		match self.events.recv_timeout(Duration::from_secs(10)) {
+			Ok(Event::Received(request)) => request,
+			Ok(Event::Aborted) => panic!("the client aborted a request instead of sending one"),
+			Err(error) => panic!("the client sent no request: {error}"),
+		}
+	}
+
+	/// Waits until the client aborts the request that it sent last.
+	pub fn aborted(&self) {
+		match self.events.recv_timeout(Duration::from_secs(10)) {
+			Ok(Event::Aborted) => {}
+			Ok(Event::Received(request)) => panic!("the client sent {request:?} instead"),
+			Err(error) => panic!("the client did not abort its request: {error}"),
+		}
+	}
+
+	/// Returns how many requests arrived that the test has not looked at.
+	pub fn unseen(&self) -> usize {
+		self.events.try_iter().count()
+	}
+}
+
+fn read_request(stream: &TcpStream) -> Request {
+	let mut reader = BufReader::new(stream);
+	let mut headers = HashMap::new();
+	let mut line = String::new();
+	reader.read_line(&mut line).unwrap();
+	loop {
+		line.clear();
+		reader.read_line(&mut line).unwrap();
+		let Some((name, value)) = line.trim_end().split_once(": ") else {
+			break;
+		};
+		headers.insert(name.to_ascii_lowercase(), value.to_owned());
+	}
+	let length = headers["content-length"].parse().unwrap();
+	let mut body = vec![0; length];
+	reader.read_exact(&mut body).unwrap();
+	Request {
+		headers,
+		body: serde_json::from_slice(&body).unwrap(),
+	}
+}
