@@ -8,6 +8,7 @@ fragment MessageFields on Message {
   content { ...ContentFields }
   parentMessage {
     id
+    deletedAt
     sender { ...SenderFields }
     content { ...ContentFields }
   }

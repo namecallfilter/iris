@@ -379,4 +379,4 @@ fn http_client() -> reqwest::Result<Client> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
