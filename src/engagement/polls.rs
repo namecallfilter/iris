@@ -67,17 +67,23 @@ impl Polls {
 		self.state = Some(state);
 	}
 
-	/// The poll, if it is open or has just ended and the user has not closed it.
+	/// The channel's own poll, if it is open or has just ended and the user has not closed it.
 	pub fn shown(&self, now: Timestamp) -> Option<&Poll> {
-		let poll = self.state.as_ref()?.poll.as_ref()?;
+		let (state, poll) = self.poll()?;
 		let closes_at = time_frame(poll).closes_at;
 		let ended_at = match &self.ended {
 			Some((id, seen_at)) if *id == poll.id => closes_at.min(*seen_at),
 			_ => closes_at,
 		};
+		// In a shared chat, Twitch can return the poll of another channel, where the user has other
+		// points and can be banned.
+		let is_own = poll
+			.owner_id
+			.as_ref()
+			.is_none_or(|id| *id == state.channel_id);
 		let is_wanted =
 			poll.status != PollStatus::Hidden && self.dismissed.as_ref() != Some(&poll.id);
-		(is_wanted && now < result_leaves_at(ended_at)).then_some(poll)
+		(is_own && is_wanted && now < result_leaves_at(ended_at)).then_some(poll)
 	}
 
 	pub fn is_voting(&self) -> bool {
@@ -430,6 +436,14 @@ mod tests {
 		polls.loaded(ended, ended_at + SECOND * 5);
 		assert!(polls.shown(ended_at + RESULT_TIME - SECOND).is_some());
 		assert_eq!(polls.shown(ended_at + RESULT_TIME), None);
+	}
+
+	#[test]
+	fn a_poll_of_another_channel_in_a_shared_chat_is_not_shown() {
+		for (owner_id, is_shown) in [("1", true), ("3", false)] {
+			let polls = polls(with_poll(|poll| poll.owner_id = Some(owner_id.to_owned())));
+			assert_eq!(polls.shown(start()).is_some(), is_shown);
+		}
 	}
 
 	#[test]

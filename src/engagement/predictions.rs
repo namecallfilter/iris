@@ -85,6 +85,11 @@ impl Predictions {
 		if before.is_none_or(|before| !own(before).eq(own(&state))) {
 			self.error = None;
 		}
+		if let Some(before) = before {
+			// Once Twitch has taken a wager after all, the same one again is a new one.
+			self.unconfirmed
+				.retain(|wager| placed(before, &wager.event_id) == placed(&state, &wager.event_id));
+		}
 		self.state = Some(state);
 	}
 
@@ -274,6 +279,12 @@ fn own(state: &PredictionState) -> impl Iterator<Item = (&String, Option<&Predic
 	predictions.map(|prediction| (&prediction.id, prediction.own.as_ref()))
 }
 
+/// What the user spent on the prediction `id`.
+fn placed<'a>(state: &'a PredictionState, id: &str) -> Option<&'a PlacedPrediction> {
+	let (_, own) = own(state).find(|(event_id, _)| *event_id == id)?;
+	own?.placed.as_ref()
+}
+
 /// Whether a user who has `placed` points can spend more on `outcome_id`.
 pub(super) fn can_choose(placed: Option<&PlacedPrediction>, outcome_id: &str) -> bool {
 	let chosen = placed.and_then(|placed| placed.outcome_id.as_deref());
@@ -336,7 +347,7 @@ mod tests {
 		state
 	}
 
-	fn placed(outcome_id: &str, points: u64) -> PredictionSelf {
+	fn spent(outcome_id: &str, points: u64) -> PredictionSelf {
 		PredictionSelf {
 			restriction: None,
 			placed: Some(PlacedPrediction {
@@ -372,7 +383,7 @@ mod tests {
 			..with_prediction(|prediction| {
 				prediction.outcomes[0].total_points = 350;
 				prediction.outcomes[0].total_users = 2;
-				prediction.own = Some(placed("yes", 250));
+				prediction.own = Some(spent("yes", 250));
 			})
 		};
 		assert_eq!(predictions.state, Some(expected));
@@ -383,7 +394,7 @@ mod tests {
 		predictions.wager("p", "yes", 10, start()).unwrap();
 		let outcome = &predictions.find("p").unwrap().outcomes[0];
 		assert_eq!((outcome.total_points, outcome.total_users), (360, 2));
-		assert_eq!(predictions.find("p").unwrap().own, Some(placed("yes", 260)));
+		assert_eq!(predictions.find("p").unwrap().own, Some(spent("yes", 260)));
 		assert_eq!(predictions.balance(), Some(740));
 	}
 
@@ -408,9 +419,21 @@ mod tests {
 		);
 		predictions.wager_settled(wager, Ok(()));
 		predictions.loaded(with_prediction(|prediction| {
-			prediction.own = Some(placed("yes", 250));
+			prediction.own = Some(spent("yes", 250));
 		}));
 		assert_eq!(predictions.error(), None);
+	}
+
+	#[test]
+	fn a_wager_that_counted_after_all_is_not_the_next_one() {
+		let mut predictions = predictions(state());
+		let lost = predictions.wager("p", "yes", 250, start()).unwrap();
+		predictions.wager_settled(lost.clone(), Err(ApiError::Status(503)));
+		predictions.loaded(with_prediction(|prediction| {
+			prediction.own = Some(spent("yes", 250));
+		}));
+		let added = predictions.wager("p", "yes", 250, start()).unwrap();
+		assert_ne!(added.transaction_id, lost.transaction_id);
 	}
 
 	#[test]
@@ -442,7 +465,7 @@ mod tests {
 	fn a_wager_is_within_what_the_user_has_and_twitch_allows() {
 		let rich = PredictionState {
 			balance: Some(1_000_000),
-			..with_prediction(|prediction| prediction.own = Some(placed("yes", 249_000)))
+			..with_prediction(|prediction| prediction.own = Some(spent("yes", 249_000)))
 		};
 		for (state, max) in [(state(), 1_000), (rich, 1_000)] {
 			let mut predictions = predictions(state);
@@ -509,7 +532,7 @@ mod tests {
 				"Your prediction details are unavailable.",
 			),
 			(
-				with_prediction(|prediction| prediction.own = Some(placed("yes", MAX_POINTS))),
+				with_prediction(|prediction| prediction.own = Some(spent("yes", MAX_POINTS))),
 				"You have spent the most points that Twitch allows.",
 			),
 			(restricted, "Twitch restricts who can predict here."),
