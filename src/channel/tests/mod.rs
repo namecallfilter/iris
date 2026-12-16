@@ -610,9 +610,11 @@ fn a_refresh_does_not_undo_a_follow() {
 
 	page.pull();
 	confirm.send(()).unwrap();
-	page.until(|screen| !refreshes(screen));
+	page.until(|screen| {
+		let tappable = screen.all(|view| view.is(PropId::Clickable)).len();
+		!refreshes(screen) && tappable == buttons
+	});
 	assert!(page.says(FOLLOWING));
-	assert_eq!(page.buttons(), buttons);
 }
 
 #[test]
@@ -767,15 +769,10 @@ fn a_page_that_goes_aborts_its_requests() {
 
 #[test]
 fn a_pull_loads_the_channel_again() {
-	let mut loads = 0;
-	let server = Server::start(move |_| {
-		loads += 1;
-		match loads {
-			1 => details(&channel("ann", &["v1", "v2", "v3"])),
-			2 => details(&live(channel("ann", &["v4"]))),
-			_ => Reply::Status(500),
-		}
-	});
+	let (answer, answers) = mpsc::channel();
+	let server = Server::start(move |_| answers.recv().unwrap());
+	let first = channel("ann", &["v1", "v2", "v3"]);
+	answer.send(details(&first)).unwrap();
 	let mut page = Page::signed_out(&server);
 	page.until_says("Offline");
 	page.ask_for(2, 0..5);
@@ -783,11 +780,14 @@ fn a_pull_loads_the_channel_again() {
 	page.pull();
 	assert!(refreshes(&page.screen));
 	assert_eq!(page.videos().len(), 3, "the videos stay meanwhile");
+	let second = live(channel("ann", &["v4"]));
+	answer.send(details(&second)).unwrap();
 	page.until(|screen| !refreshes(screen));
 	assert!(page.says("Live now"));
 	assert_eq!(page.videos(), ["Video v4"]);
 
 	page.pull();
+	answer.send(Reply::Status(500)).unwrap();
 	page.until_says("Could not load the channel. Twitch answered with an error.");
 	assert!(!refreshes(&page.screen));
 	assert!(page.says("Live now"));
