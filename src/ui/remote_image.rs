@@ -10,7 +10,7 @@ use super::Skeleton;
 
 /// The picture at `url`, covering its parent and kept in `cache`, or `fallback` if there is none or
 /// it does not load.
-pub(super) fn remote_image(
+pub fn remote_image(
 	url: Option<SharedString>, cache: ImageCachePolicy, fallback: impl Fn() -> AnyElement + 'static,
 ) -> AnyElement {
 	let Some(url) = url.filter(|url| !url.is_empty()) else {
@@ -34,7 +34,8 @@ pub(super) fn remote_image(
 ///
 /// Twitch gives either a template with `{width}` and `{height}` in it, or the address of the
 /// picture at some size, as in `33214-52x72.jpg`.
-pub(super) fn sized_url(url: &str, width: u16, height: u16) -> String {
+#[must_use]
+pub fn sized_url(url: &str, width: u16, height: u16) -> String {
 	let templated = url
 		.replace("{width}", &width.to_string())
 		.replace("{height}", &height.to_string());

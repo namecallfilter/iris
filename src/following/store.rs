@@ -1,7 +1,6 @@
 use std::collections::HashSet;
-use std::time::SystemTime;
 
-use gpui::{Context, SharedString, Task};
+use gpui::{Context, Task};
 use tokio::sync::oneshot;
 use tokio::try_join;
 
@@ -138,7 +137,7 @@ impl FollowingStore {
 			Ok((live, followed)) => {
 				if let Some(account) = &mut self.account {
 					account.state = LoadState::Loaded;
-					account.feed = Some(Feed::new(live, followed));
+					account.feed = Some(Feed::new(&live, followed));
 				}
 			}
 			Err(error) => self.failed(&error, |account| {
@@ -181,12 +180,12 @@ impl FollowingStore {
 }
 
 impl Feed {
-	fn new(live: Vec<Stream>, followed: Page<FollowedChannel>) -> Self {
+	fn new(live: &[Stream], followed: Page<FollowedChannel>) -> Self {
 		let mut feed = Self {
 			listed: (live.iter())
 				.map(|stream| stream.broadcaster.id.clone())
 				.collect(),
-			live: live.into_iter().map(stream_channel).collect(),
+			live: live.iter().map(StreamChannel::from).collect(),
 			offline: Vec::new(),
 			rest: Rest::Nothing,
 			cursors: HashSet::new(),
@@ -209,26 +208,5 @@ impl Feed {
 		} else {
 			Rest::Nothing
 		};
-	}
-}
-
-fn stream_channel(stream: Stream) -> StreamChannel {
-	let user = stream.broadcaster;
-	let (category_id, category) = match stream.game {
-		Some(game) => (game.id.into(), game.name.into()),
-		None => (SharedString::default(), SharedString::default()),
-	};
-	StreamChannel {
-		id: user.id.into(),
-		login: user.login.into(),
-		display_name: user.display_name.into(),
-		avatar_url: user.profile_image_url.map(SharedString::from),
-		is_partner: user.is_partner,
-		title: stream.title.unwrap_or_default().into(),
-		category_id,
-		category,
-		viewer_count: u32::try_from(stream.viewers_count.unwrap_or(0)).unwrap_or(u32::MAX),
-		thumbnail_url: stream.preview_image_url.map(SharedString::from),
-		started_at: (stream.started_at).and_then(|started| SystemTime::try_from(started).ok()),
 	}
 }

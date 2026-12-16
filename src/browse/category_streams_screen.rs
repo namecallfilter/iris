@@ -1,8 +1,9 @@
 use std::fmt;
 use std::rc::Rc;
 
+use gpui::native::AccessibleElement;
 use gpui::prelude::*;
-use gpui::{Window, div};
+use gpui::{Entity, Window, div};
 
 use super::BrowseCallbacks;
 use super::feed_list::{
@@ -10,12 +11,14 @@ use super::feed_list::{
 };
 use super::listings::CategoryStreams;
 use crate::api::TwitchClient;
-use crate::ui::{BrowseCategory, PageHeader, StreamCardSkeleton, StreamSort};
+use crate::settings::PreferencesStore;
+use crate::ui::{BrowseCategory, PageHeader, StreamCardSkeleton};
 
 /// The screen of one category: the channels that stream in it.
 pub struct CategoryStreamsScreen {
 	category: BrowseCategory,
 	streams: PulledFeed<CategoryStreams>,
+	preferences: Entity<PreferencesStore>,
 	callbacks: BrowseCallbacks,
 }
 
@@ -29,18 +32,20 @@ impl fmt::Debug for CategoryStreamsScreen {
 
 impl CategoryStreamsScreen {
 	/// The screen of `category`, of which only the id and the name are needed, which starts to load
-	/// its streams.
+	/// its streams in the order that `preferences` has and keeps the one that the user chooses
+	/// there.
 	pub fn new(
-		client: TwitchClient, category: BrowseCategory, callbacks: BrowseCallbacks,
-		cx: &mut Context<Self>,
+		client: TwitchClient, preferences: Entity<PreferencesStore>, category: BrowseCategory,
+		callbacks: BrowseCallbacks, cx: &mut Context<Self>,
 	) -> Self {
 		let streams = CategoryStreams {
 			category_id: category.id.clone(),
-			sort: StreamSort::RecommendedForYou,
+			sort: (preferences.read(cx).preferences().browse).category_stream_sort,
 		};
 		Self {
 			category,
 			streams: PulledFeed::new(client, streams, cx),
+			preferences,
 			callbacks,
 		}
 	}
@@ -52,14 +57,16 @@ impl Render for CategoryStreamsScreen {
 		let name = &self.category.name;
 		let header =
 			PageHeader::new(name.clone()).on_back(move |_, window, cx| on_back(window, cx));
+		let header = div().test_tag("category-title").child(header);
 		let feed = self.streams.feed.clone();
+		let preferences = self.preferences.clone();
 		let callbacks = self.callbacks.clone();
 		let rows = feed_list(
 			&self.streams.feed,
 			move |_, cx| {
 				div()
 					.pt(PageHeader::BACK_LAYOUT.content_top)
-					.child(sort_selector(&feed, cx))
+					.child(sort_selector(&feed, &preferences, cx))
 					.into_any_element()
 			},
 			|| stream_skeletons(|| StreamCardSkeleton::new().without_category()),

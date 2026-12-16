@@ -2,14 +2,13 @@
 
 use gpui::components::TypeStyleExt;
 use gpui::material_symbols::PLAY_ARROW;
-use gpui::native::{ImageCachePolicy, ImageElement};
+use gpui::native::ImageCachePolicy;
 use gpui::prelude::*;
-use gpui::{App, Div, Hsla, ObjectFit, Pixels, Stateful, Window, black, div, img, px, white};
+use gpui::{App, Div, Hsla, Pixels, Stateful, Window, black, div, px, white};
 use jiff::Timestamp;
 
-use super::header::count;
 use crate::api::Video;
-use crate::ui::{Skeleton, color_scheme, radius, spacing, typography};
+use crate::ui::{Skeleton, color_scheme, compact_count, radius, remote_image, spacing, typography};
 
 const THUMBNAIL_WIDTH: Pixels = px(148.);
 
@@ -49,7 +48,7 @@ pub fn video_card(video: &Video, now: Timestamp, window: &Window, cx: &App) -> S
 					details.child(detail(about.join(" · ")))
 				})
 				.when_some(video.view_count, |details, views| {
-					details.child(detail(format!("{} views", count(views))))
+					details.child(detail(format!("{} views", compact_count(views))))
 				}),
 		)
 }
@@ -101,14 +100,11 @@ fn thumbnail(video: &Video, on_surface: Hsla) -> Div {
 			.into_any_element()
 	};
 	thumbnail_frame()
-		.child(
-			img(video.preview_thumbnail_url.clone())
-				.size_full()
-				.cache_policy(ImageCachePolicy::Memory)
-				.object_fit(ObjectFit::Cover)
-				.with_loading(|| Skeleton::new().size_full().into_any_element())
-				.with_fallback(missing),
-		)
+		.child(remote_image(
+			Some(video.preview_thumbnail_url.clone().into()),
+			ImageCachePolicy::Memory,
+			missing,
+		))
 		.when_some(video.length_seconds, |thumbnail, seconds| {
 			thumbnail.child(
 				div()

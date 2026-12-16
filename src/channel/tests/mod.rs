@@ -1,42 +1,24 @@
-#[expect(
-	dead_code,
-	clippy::duplicate_mod,
-	reason = "the tests of the API client have it, and use more of it"
-)]
-#[path = "../../api/client/tests/server.rs"]
-mod server;
-#[expect(
-	dead_code,
-	clippy::duplicate_mod,
-	reason = "the tests of the widgets have it, and use more of it"
-)]
-#[path = "../../ui/tests/screen.rs"]
-mod view;
-
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
 
-use gpui::native::{DragEnded, NodeId};
 use gpui::prelude::*;
 use gpui::{Entity, WindowAppearance, div};
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_native_wire::PropId;
 use serde_json::{Value, json};
 
-use self::server::{Reply, Request, Server};
-use self::view::Screen;
 use super::ChannelScreen;
+use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient};
+use crate::ui::tests::screen::Screen;
 
 const FOLLOW: &str = "Follow";
 const FOLLOWING: &str = "Following";
 const SIGN_IN: &str = "Sign in to follow";
 
 /// A channel as Twitch describes it, which a test changes to what it is about.
-fn channel(login: &str, videos: &[&str]) -> Value {
+pub fn channel(login: &str, videos: &[&str]) -> Value {
 	json!({
 		"id": format!("id-{login}"),
 		"login": login,
@@ -89,7 +71,7 @@ fn live(mut channel: Value) -> Value {
 	channel
 }
 
-fn details(channel: &Value) -> Reply {
+pub fn details(channel: &Value) -> Reply {
 	Reply::data(&json!({"user": channel}))
 }
 
@@ -102,14 +84,14 @@ fn follow_answer(error: &Value) -> Reply {
 
 /// What the user is to a channel.
 #[derive(PartialEq)]
-enum Fan {
+pub enum Fan {
 	No,
 	Follower,
 	Subscriber,
 }
 
 /// The answer to what the user is to a channel, if `request` asks for that.
-fn standing(request: &Request, fan: &Fan) -> Option<Reply> {
+pub fn standing(request: &Request, fan: &Fan) -> Option<Reply> {
 	let own = match operation(request) {
 		"ChannelSubscription" => {
 			let benefit = (*fan == Fan::Subscriber).then(|| json!({"id": "1"}));
@@ -133,7 +115,7 @@ fn standing(request: &Request, fan: &Fan) -> Option<Reply> {
 	}})))
 }
 
-fn operation(request: &Request) -> &str {
+pub fn operation(request: &Request) -> &str {
 	request.body["operationName"].as_str().unwrap()
 }
 
@@ -206,39 +188,17 @@ impl Page {
 		page
 	}
 
-	/// Runs the app until what it shows `is_so`.
-	fn until(&mut self, is_so: impl Fn(&Screen) -> bool) {
-		let started = Instant::now();
-		loop {
-			self.screen.app.run_until_parked();
-			self.screen.sync();
-			if is_so(&self.screen) {
-				return;
-			}
-			assert!(
-				started.elapsed() < Duration::from_secs(10),
-				"the page still shows {:?}",
-				self.screen.texts()
-			);
-			thread::sleep(Duration::from_millis(1));
-		}
-	}
-
 	fn until_says(&mut self, text: &str) {
-		self.until(|screen| screen.texts().contains(&text));
+		self.screen.until(|screen| screen.says(text));
 	}
 
 	/// Runs the app until it has sent `count` requests that the test has not looked at.
 	fn until_asked(&mut self, server: &Server, count: usize) {
 		let asked = Cell::new(0);
-		self.until(|_| {
+		self.screen.until(|_| {
 			asked.set(asked.get() + server.unseen());
 			asked.get() == count
 		});
-	}
-
-	fn says(&self, text: &str) -> bool {
-		self.screen.texts().contains(&text)
 	}
 
 	/// The titles of the videos that are listed.
@@ -250,7 +210,7 @@ impl Page {
 
 	/// Has the host ask for `rows` of the list, whose rows have changed `version - 1` times.
 	fn ask_for(&mut self, version: u32, rows: Range<u32>) {
-		let list = self.list();
+		let list = self.screen.list();
 		self.screen.app.list_range(list, version, rows);
 		self.screen.sync();
 	}
@@ -258,24 +218,8 @@ impl Page {
 	/// Scrolls the list, whose rows have changed `version - 1` times, to its `rows`.
 	fn scroll(&mut self, version: u32, rows: Range<u32>) {
 		self.ask_for(version, rows.clone());
-		let list = self.list();
+		let list = self.screen.list();
 		self.screen.app.list_scroll(list, version, rows, 0.);
-		self.screen.sync();
-	}
-
-	fn list(&self) -> NodeId {
-		self.screen.only(|view| view.kind == Some(NodeKind::List))
-	}
-
-	/// Pulls the list all the way down.
-	fn pull(&mut self) {
-		let area = self.screen.only(|view| view.drags.is_some());
-		let value = self.screen.view(area).drags.unwrap();
-		let ended = DragEnded::Settled {
-			snap: None,
-			number: 1.,
-		};
-		self.screen.app.drag_ended(value, ended);
 		self.screen.sync();
 	}
 
@@ -310,7 +254,8 @@ fn a_live_channel_opens_its_stream_and_its_videos() {
 			.unwrap_or_else(|| details(&live(channel("ann", &["v1", "v2"]))))
 	});
 	let mut page = Page::signed_in(&server);
-	page.until(|screen| screen.texts().contains(&"ANN") && screen.texts().contains(&FOLLOWING));
+	page.screen
+		.until(|screen| screen.texts().contains(&"ANN") && screen.texts().contains(&FOLLOWING));
 
 	for text in [
 		"Live now",
@@ -323,10 +268,14 @@ fn a_live_channel_opens_its_stream_and_its_videos() {
 		"1:02:03",
 		"2K views",
 	] {
-		assert!(page.says(text), "{text:?} in {:?}", page.screen.texts());
+		assert!(
+			page.screen.says(text),
+			"{text:?} in {:?}",
+			page.screen.texts()
+		);
 	}
 	assert!(page.screen.has(|view| view.label == "Verified"));
-	assert!(!page.says("Dinner"), "the title is the stream's");
+	assert!(!page.screen.says("Dinner"), "the title is the stream's");
 	assert_eq!(page.videos(), ["Video v1", "Video v2"]);
 	let age = page.screen.texts();
 	assert!(age.iter().any(|text| text.ends_with("years ago · Food")));
@@ -348,7 +297,8 @@ fn an_offline_channel_has_no_stream_to_open() {
 		})
 	});
 	let mut page = Page::signed_in(&server);
-	page.until(|screen| screen.texts().contains(&"ANN") && screen.texts().contains(&FOLLOW));
+	page.screen
+		.until(|screen| screen.texts().contains(&"ANN") && screen.texts().contains(&FOLLOW));
 
 	assert!(!page.screen.has(|view| view.label == "Verified"));
 	let unspoken = (page.screen).all(|view| view.is(PropId::AccessibilityHidden));
@@ -376,7 +326,8 @@ fn a_channel_shows_placeholders_while_it_loads() {
 	let server = Server::script([Reply::Never]);
 	let mut page = Page::signed_out(&server);
 	server.received();
-	page.until(|screen| screen.has(|view| view.label == "Loading"));
+	page.screen
+		.until(|screen| screen.has(|view| view.label == "Loading"));
 	assert_eq!(page.screen.texts(), ["Channel"]);
 }
 
@@ -388,7 +339,7 @@ fn a_user_who_is_signed_out_is_sent_to_sign_in_first() {
 	});
 	let mut page = Page::signed_out(&server);
 	page.until_says(SIGN_IN);
-	assert!(!page.says("Subscribed") && !page.says("Not subscribed"));
+	assert!(!page.screen.says("Subscribed") && !page.screen.says("Not subscribed"));
 	assert_eq!(operation(&server.received()), "ChannelDetails");
 	assert_eq!(server.unseen(), 0, "nothing else can be asked for");
 
@@ -397,9 +348,9 @@ fn a_user_who_is_signed_out_is_sent_to_sign_in_first() {
 
 	sign_in(&page.twitch);
 	page.refresh();
-	assert!(!page.says(SIGN_IN), "they are signed in now");
+	assert!(!page.screen.says(SIGN_IN), "they are signed in now");
 	page.until_says(FOLLOWING);
-	assert!(page.says("Subscribed"));
+	assert!(page.screen.says("Subscribed"));
 }
 
 #[test]
@@ -422,9 +373,9 @@ fn what_one_user_is_to_the_channel_is_not_shown_to_the_next() {
 
 	sign_in(&page.twitch);
 	page.refresh();
-	assert!(!page.says(FOLLOWING) && !page.says("Subscribed"));
+	assert!(!page.screen.says(FOLLOWING) && !page.screen.says("Subscribed"));
 	page.until_says(FOLLOW);
-	assert!(page.says("Not subscribed"));
+	assert!(page.screen.says("Not subscribed"));
 }
 
 #[test]
@@ -433,11 +384,11 @@ fn a_channel_that_does_not_load_can_be_tried_again() {
 	let server = Server::script(replies);
 	let mut page = Page::signed_out(&server);
 	page.until_says("Could not load the channel. Twitch answered with an error.");
-	assert!(!page.says("Past broadcasts"));
+	assert!(!page.screen.says("Past broadcasts"));
 
 	page.screen.tap("Try again");
 	page.until_says("ANN");
-	assert!(!page.says("Try again"));
+	assert!(!page.screen.says("Try again"));
 	assert_eq!(page.videos(), ["Video v1"]);
 }
 
@@ -528,14 +479,14 @@ fn a_page_of_videos_that_does_not_load_waits_for_the_user() {
 	page.until_says("Video a");
 	page.scroll(2, 3..10);
 	page.until_says("Could not load more broadcasts. Twitch answered with an error.");
-	assert!(page.says("Video h"), "the videos before it stay");
+	assert!(page.screen.says("Video h"), "the videos before it stay");
 
 	page.scroll(2, 2..9);
 	page.scroll(2, 3..10);
-	assert!(page.says("Try again"));
+	assert!(page.screen.says("Try again"));
 	page.screen.tap("Try again");
 	page.until_says("Video i");
-	assert!(!page.says("Try again"));
+	assert!(!page.screen.says("Try again"));
 	assert_eq!(server.unseen(), 3);
 }
 
@@ -555,14 +506,15 @@ fn a_follow_shows_at_once_and_stays_once_twitch_confirms_it() {
 	let buttons = page.buttons();
 
 	page.screen.tap(FOLLOW);
-	assert!(page.says(FOLLOWING));
+	assert!(page.screen.says(FOLLOWING));
 	assert_eq!(page.buttons(), buttons - 1, "it is not tapped again yet");
 	page.refresh();
-	assert!(page.says(FOLLOWING));
+	assert!(page.screen.says(FOLLOWING));
 
 	confirm.send(()).unwrap();
-	page.until(|screen| screen.all(|view| view.is(PropId::Clickable)).len() == buttons);
-	assert!(page.says(FOLLOWING));
+	page.screen
+		.until(|screen| screen.all(|view| view.is(PropId::Clickable)).len() == buttons);
+	assert!(page.screen.says(FOLLOWING));
 	for _ in 0..3 {
 		server.received();
 	}
@@ -596,7 +548,7 @@ fn a_refresh_does_not_undo_a_follow() {
 		server.received();
 	}
 
-	page.pull();
+	page.screen.pull();
 	let mut viewer_requests = 0;
 	while viewer_requests < 2 {
 		if operation(&server.received()) != "ChannelDetails" {
@@ -605,16 +557,16 @@ fn a_refresh_does_not_undo_a_follow() {
 	}
 	page.screen.tap(FOLLOW);
 	server.aborted();
-	page.until(|screen| !refreshes(screen));
-	assert!(page.says(FOLLOWING));
+	page.screen.until(|screen| !refreshes(screen));
+	assert!(page.screen.says(FOLLOWING));
 
-	page.pull();
+	page.screen.pull();
 	confirm.send(()).unwrap();
-	page.until(|screen| {
+	page.screen.until(|screen| {
 		let tappable = screen.all(|view| view.is(PropId::Clickable)).len();
 		!refreshes(screen) && tappable == buttons
 	});
-	assert!(page.says(FOLLOWING));
+	assert!(page.screen.says(FOLLOWING));
 }
 
 #[test]
@@ -631,11 +583,11 @@ fn a_follow_that_fails_is_taken_back_with_a_message() {
 	let mut page = Page::signed_in(&server);
 	page.until_says(FOLLOW);
 	page.screen.tap(FOLLOW);
-	assert!(page.says(FOLLOWING));
+	assert!(page.screen.says(FOLLOWING));
 
 	refuse.send(()).unwrap();
 	page.until_says("Could not follow the channel. Twitch answered with an error.");
-	assert!(page.says(FOLLOW) && !page.says(FOLLOWING));
+	assert!(page.screen.says(FOLLOW) && !page.screen.says(FOLLOWING));
 }
 
 #[test]
@@ -650,19 +602,19 @@ fn an_unfollow_is_confirmed_first_and_taken_back_if_it_fails() {
 	page.until_says(FOLLOWING);
 
 	page.screen.tap(FOLLOWING);
-	assert!(page.says("Unfollow ANN?"));
+	assert!(page.screen.says("Unfollow ANN?"));
 	page.screen.tap("Cancel");
-	assert!(!page.says("Unfollow ANN?") && page.says(FOLLOWING));
+	assert!(!page.screen.says("Unfollow ANN?") && page.screen.says(FOLLOWING));
 
 	page.screen.tap(FOLLOWING);
 	page.screen.tap("Unfollow");
-	assert!(!page.says("Unfollow ANN?"));
-	assert!(page.says(FOLLOW) && !page.says(FOLLOWING));
+	assert!(!page.screen.says("Unfollow ANN?"));
+	assert!(page.screen.says(FOLLOW) && !page.screen.says(FOLLOWING));
 
 	answer.send(Reply::Status(503)).unwrap();
 	page.until_says("Could not unfollow the channel. Twitch answered with an error.");
-	assert!(page.says(FOLLOWING) && page.says("Not subscribed"));
-	assert!(!page.says(FOLLOW));
+	assert!(page.screen.says(FOLLOWING) && page.screen.says("Not subscribed"));
+	assert!(!page.screen.says(FOLLOW));
 
 	let buttons = page.buttons();
 	page.screen.tap(FOLLOWING);
@@ -670,8 +622,9 @@ fn an_unfollow_is_confirmed_first_and_taken_back_if_it_fails() {
 	assert_eq!(page.buttons(), buttons - 1, "it is not tapped again yet");
 	let unfollowed = json!({"unfollowUser": {"follow": {"user": {"id": "id-ann"}}}});
 	answer.send(Reply::data(&unfollowed)).unwrap();
-	page.until(|screen| screen.all(|view| view.is(PropId::Clickable)).len() == buttons);
-	assert!(page.says(FOLLOW) && !page.says(FOLLOWING));
+	page.screen
+		.until(|screen| screen.all(|view| view.is(PropId::Clickable)).len() == buttons);
+	assert!(page.screen.says(FOLLOW) && !page.screen.says(FOLLOWING));
 }
 
 #[test]
@@ -748,7 +701,7 @@ fn a_page_of_videos_is_dropped_with_its_channel() {
 	});
 	server.aborted();
 	page.until_says("BOB");
-	assert!(page.says("Video a"));
+	assert!(page.screen.says("Video a"));
 }
 
 #[test]
@@ -777,19 +730,19 @@ fn a_pull_loads_the_channel_again() {
 	page.until_says("Offline");
 	page.ask_for(2, 0..5);
 
-	page.pull();
+	page.screen.pull();
 	assert!(refreshes(&page.screen));
 	assert_eq!(page.videos().len(), 3, "the videos stay meanwhile");
 	let second = live(channel("ann", &["v4"]));
 	answer.send(details(&second)).unwrap();
-	page.until(|screen| !refreshes(screen));
-	assert!(page.says("Live now"));
+	page.screen.until(|screen| !refreshes(screen));
+	assert!(page.screen.says("Live now"));
 	assert_eq!(page.videos(), ["Video v4"]);
 
-	page.pull();
+	page.screen.pull();
 	answer.send(Reply::Status(500)).unwrap();
 	page.until_says("Could not load the channel. Twitch answered with an error.");
 	assert!(!refreshes(&page.screen));
-	assert!(page.says("Live now"));
+	assert!(page.screen.says("Live now"));
 	assert_eq!(page.videos(), ["Video v4"]);
 }

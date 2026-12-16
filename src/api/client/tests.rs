@@ -1,4 +1,4 @@
-mod server;
+pub mod server;
 
 use std::pin::pin;
 use std::sync::atomic::{AtomicUsize, Ordering};

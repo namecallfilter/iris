@@ -7,7 +7,7 @@ use super::live_red;
 
 /// `count` in at most four digits and a letter, as in `1.2K` and `34M`.
 #[must_use]
-pub fn compact_count(count: u32) -> String {
+pub fn compact_count(count: u64) -> String {
 	let (unit, letter) = match count {
 		0..1_000 => return count.to_string(),
 		1_000..999_950 => (1_000, 'K'),
@@ -20,8 +20,9 @@ pub fn compact_count(count: u32) -> String {
 	}
 }
 
-/// The dot beside a number of viewers.
-pub(super) fn live_dot(size: Pixels) -> Div {
+/// The dot that says that something is live, `size` across.
+#[must_use]
+pub fn live_dot(size: Pixels) -> Div {
 	div().flex_none().size(size).rounded_full().bg(live_red())
 }
 

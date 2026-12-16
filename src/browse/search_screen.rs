@@ -3,9 +3,12 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::components::{IconButton, SearchBar, Theme, TypeStyleExt};
-use gpui::material_symbols::{ARROW_BACK, CLOSE, SEARCH};
-use gpui::native::{SafeAreaElement, Sides, StyledExt, TextInputEvent, TextInputState};
+use gpui::components::{Button, IconButton, SearchBar, Theme, TypeStyleExt};
+use gpui::material_symbols::{ARROW_BACK, CLOSE, HISTORY, SEARCH};
+use gpui::native::{
+	AccessibleElement, KeyboardAvoidingElement, RippleElement, Role, SafeAreaElement, Sides,
+	StyledExt, TextInputEvent, TextInputState,
+};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Div, Entity, Pixels, ReadGlobal, SharedString, Subscription, Task, Window,
@@ -19,7 +22,8 @@ use super::listings::CategorySearch;
 use super::mappers::{FoundChannel, found_channel};
 use super::search_results::{CategoryRow, ChannelRow, category_skeleton, channel_skeleton};
 use crate::api::{SearchChannels, TwitchClient};
-use crate::ui::{LoadState, SectionBody, SectionHeader, color_scheme, spacing};
+use crate::settings::{PreferencesStore, SearchHistory};
+use crate::ui::{LoadState, SectionBody, SectionHeader, color_scheme, radius, spacing};
 
 /// How long the query has to stay the same before it is sent.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -31,6 +35,7 @@ const CATEGORY_SKELETONS: usize = 3;
 /// The screen that finds channels and categories as the user types.
 pub struct SearchScreen {
 	client: TwitchClient,
+	preferences: Entity<PreferencesStore>,
 	callbacks: BrowseCallbacks,
 	input: Entity<TextInputState>,
 	/// What the results are of, which is blank if there are none to show.
@@ -55,11 +60,21 @@ impl fmt::Debug for SearchScreen {
 }
 
 impl SearchScreen {
-	/// The screen with an empty query.
-	pub fn new(client: TwitchClient, callbacks: BrowseCallbacks, cx: &mut Context<Self>) -> Self {
+	/// The screen with an empty query. It offers the recent searches that `preferences` has, and
+	/// adds each query there that the user submits or opens a result of.
+	pub fn new(
+		client: TwitchClient, preferences: Entity<PreferencesStore>, callbacks: BrowseCallbacks,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let this = cx.weak_entity();
+		let callbacks = callbacks.after(move |cx| {
+			// A tap comes from the screen, so it is there.
+			let _ = this.update(cx, |this, cx| this.remember_query(cx));
+		});
 		let categories = cx.new(|cx| Feed::new(client.clone(), CategorySearch::default(), cx));
 		Self {
 			client,
+			preferences,
 			callbacks,
 			input: cx.new(TextInputState::new),
 			query: SharedString::default(),
@@ -121,6 +136,12 @@ impl SearchScreen {
 		cx.notify();
 	}
 
+	fn remember_query(&self, cx: &mut Context<Self>) {
+		self.preferences.update(cx, |preferences, cx| {
+			preferences.update(|kept| kept.recent_searches.add(&self.query), cx);
+		});
+	}
+
 	fn header(&self, cx: &Context<Self>) -> impl IntoElement {
 		let on_back = Rc::clone(&self.callbacks.on_back);
 		let back = IconButton::standard("back", "Back", ARROW_BACK.svg().auto_mirrored())
@@ -147,6 +168,86 @@ impl SearchScreen {
 			} else {
 				bar.trailing_icon(clear)
 			})
+	}
+
+	/// What the user searched for before, if anything, to search for it again.
+	fn recent_searches(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+		let recent = self
+			.preferences
+			.read(cx)
+			.preferences()
+			.recent_searches
+			.queries();
+		if recent.is_empty() {
+			return None;
+		}
+		let scheme = color_scheme(window, cx);
+		let clear = cx.listener(|this, _, _, cx| {
+			this.preferences.update(cx, |preferences, cx| {
+				preferences.update(|kept| kept.recent_searches = SearchHistory::default(), cx);
+			});
+			cx.notify();
+		});
+		let rows = recent.iter().map(|query| {
+			let query = SharedString::from(query);
+			let searched = query.clone();
+			div()
+				.id(query.clone())
+				.flex()
+				.items_center()
+				.gap(spacing::MD)
+				.min_h(px(48.))
+				.rounded(radius::SM)
+				.ripple(scheme.on_surface.alpha(0.1))
+				.accessibility(|row| row.role(Role::Button).click_label("Search again"))
+				.on_click(cx.listener(move |this, _, _, cx| {
+					this.input
+						.update(cx, |input, cx| input.replace_text(&searched, cx));
+					this.search(cx);
+				}))
+				.child(
+					HISTORY
+						.svg()
+						.flex_none()
+						.size(px(24.))
+						.text_color(scheme.on_surface_variant),
+				)
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.type_style(Theme::global(cx).typography.title_medium)
+						.text_color(scheme.on_surface)
+						.truncate()
+						.child(query),
+				)
+		});
+		let header = div()
+			.flex()
+			.items_center()
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.child(SectionHeader::new("Recent searches")),
+			)
+			.child(Button::text("clear-recent", "Clear").on_click(clear));
+		Some(
+			div()
+				.id("recent")
+				.size_full()
+				.overflow_y_scroll()
+				.safe_area_padding_at(Sides::TOP)
+				.avoid_keyboard()
+				.child(
+					div()
+						.px(spacing::LG)
+						.pt(CONTENT_TOP)
+						.child(header)
+						.children(rows),
+				)
+				.into_any_element(),
+		)
 	}
 
 	fn results(&self, cx: &Context<Self>) -> AnyElement {
@@ -213,14 +314,18 @@ impl Render for SearchScreen {
 				window,
 				|this, _, event, window, cx| match event {
 					TextInputEvent::Changed => this.search(cx),
-					TextInputEvent::Submit { .. } => window.blur(cx),
+					TextInputEvent::Submit { .. } => {
+						this.remember_query(cx);
+						window.blur(cx);
+					}
 					_ => {}
 				},
 			));
 		}
 		let header = self.header(cx);
 		let content = if self.query.is_empty() {
-			hint(window, cx).into_any_element()
+			self.recent_searches(window, cx)
+				.unwrap_or_else(|| hint(window, cx).into_any_element())
 		} else {
 			self.results(cx)
 		};
@@ -234,7 +339,7 @@ impl Render for SearchScreen {
 	}
 }
 
-/// What is shown before there is a query.
+/// What is shown before there is a query, or any recent search.
 fn hint(window: &Window, cx: &App) -> Div {
 	let color = color_scheme(window, cx).on_surface_variant;
 	div().size_full().safe_area_padding_at(Sides::TOP).child(

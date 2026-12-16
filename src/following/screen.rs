@@ -2,7 +2,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui::components::{Button, CircularProgressIndicator};
-use gpui::native::{SafeAreaElement, Sides};
+use gpui::native::{AccessibleElement, SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ClickEvent, Div, Entity, ListAlignment, ListScrollEvent, ListState,
@@ -11,13 +11,12 @@ use gpui::{
 
 use super::LoginOfferView;
 use super::channel_row::{ChannelHandler, ChannelRow};
-use super::live_card::{LiveCard, LiveHandler};
 use super::store::{Account, FollowingStore, Rest};
 use crate::api::FollowedChannel;
 use crate::ui::{
 	EmptyMessage, ErrorBanner, ListScroll, LoadState, PageHeader, PullToRefresh, PullToRefreshArea,
-	ScrollChrome, SectionBody, SectionHeader, StreamCardSkeleton, StreamChannel, color_scheme,
-	spacing,
+	ScrollChrome, SectionBody, SectionHeader, StreamCard, StreamCardSkeleton, StreamChannel,
+	color_scheme, spacing,
 };
 
 /// How many rows before the end of the list comes into sight the next page loads.
@@ -25,6 +24,7 @@ const ROWS_AHEAD: usize = 12;
 const SKELETONS: usize = 6;
 
 type LoginHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type LiveHandler = Rc<dyn Fn(&StreamChannel, &mut Window, &mut App)>;
 
 /// The screen of the Following tab, which shows a [`FollowingStore`].
 pub struct FollowingScreen {
@@ -225,11 +225,13 @@ impl FollowingScreen {
 			Row::NobodyLive => {
 				EmptyMessage::new("None of the channels you follow are live.").into_any_element()
 			}
-			Row::Live(channel) => LiveCard {
-				channel: feed?.live.get(channel)?.clone(),
-				on_open: Rc::clone(&self.on_open_live_player),
+			Row::Live(channel) => {
+				let on_open = Rc::clone(&self.on_open_live_player);
+				StreamCard::new(feed?.live.get(channel)?.clone())
+					.with_uptime()
+					.on_open_stream(move |channel, window, cx| on_open(channel, window, cx))
+					.into_any_element()
 			}
-			.into_any_element(),
 			Row::OfflineTitle => SectionHeader::new("Offline").into_any_element(),
 			Row::Offline(channel) => ChannelRow {
 				channel: feed?.offline.get(channel)?.clone(),
@@ -269,11 +271,14 @@ impl Render for FollowingScreen {
 		});
 		let list = PullToRefreshArea::new(&self.pull, PageHeader::MAIN_LAYOUT)
 			.child(list(self.list.clone(), rows).size_full());
+		let header = div()
+			.test_tag("following-title")
+			.child(PageHeader::new("Following"));
 		div()
 			.size_full()
 			.bg(color_scheme(window, cx).background)
 			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
-			.child(ScrollChrome::new(&self.scroll, PageHeader::new("Following")).child(list))
+			.child(ScrollChrome::new(&self.scroll, header).child(list))
 			.into_any_element()
 	}
 }

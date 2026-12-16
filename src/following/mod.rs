@@ -5,12 +5,11 @@
 //! [`FollowingScreen`], whose handlers open the app's other screens.
 
 mod channel_row;
-mod live_card;
 mod login_offer;
 mod screen;
 mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use login_offer::LoginOfferView;
 pub use screen::FollowingScreen;

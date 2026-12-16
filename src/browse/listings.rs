@@ -3,10 +3,11 @@
 use gpui::SharedString;
 
 use super::feed::{Listing, SortedListing};
-use super::mappers::{browse_category, stream_channel};
+use super::mappers::browse_category;
 use crate::api::{
 	self, Category, CategorySort, GameStreams, SearchCategories, Stream, TopGames, TopStreams,
 };
+use crate::settings::BrowsePreferences;
 use crate::ui::{BrowseCategory, StreamChannel, StreamSort};
 
 const STREAM_SORTS: &[StreamSort] = &[
@@ -26,7 +27,7 @@ fn api_sort(sort: StreamSort) -> api::StreamSort {
 }
 
 /// The categories with live streams.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Categories {
 	pub sort: CategorySort,
 }
@@ -57,6 +58,10 @@ impl Listing for Categories {
 impl SortedListing for Categories {
 	const SORTS: &'static [StreamSort] =
 		&[StreamSort::RecommendedForYou, StreamSort::ViewersHighToLow];
+
+	fn preference(preferences: &mut BrowsePreferences) -> &mut StreamSort {
+		&mut preferences.category_sort
+	}
 
 	fn sort(&self) -> StreamSort {
 		match self.sort {
@@ -95,7 +100,7 @@ impl Listing for LiveStreams {
 	}
 
 	fn item(stream: &Stream) -> StreamChannel {
-		stream_channel(stream)
+		stream.into()
 	}
 
 	fn key(channel: &StreamChannel) -> &SharedString {
@@ -109,6 +114,10 @@ impl Listing for LiveStreams {
 
 impl SortedListing for LiveStreams {
 	const SORTS: &'static [StreamSort] = STREAM_SORTS;
+
+	fn preference(preferences: &mut BrowsePreferences) -> &mut StreamSort {
+		&mut preferences.live_channel_sort
+	}
 
 	fn sort(&self) -> StreamSort {
 		self.sort
@@ -140,7 +149,7 @@ impl Listing for CategoryStreams {
 	}
 
 	fn item(stream: &Stream) -> StreamChannel {
-		stream_channel(stream)
+		stream.into()
 	}
 
 	fn key(channel: &StreamChannel) -> &SharedString {
@@ -154,6 +163,10 @@ impl Listing for CategoryStreams {
 
 impl SortedListing for CategoryStreams {
 	const SORTS: &'static [StreamSort] = STREAM_SORTS;
+
+	fn preference(preferences: &mut BrowsePreferences) -> &mut StreamSort {
+		&mut preferences.category_stream_sort
+	}
 
 	fn sort(&self) -> StreamSort {
 		self.sort

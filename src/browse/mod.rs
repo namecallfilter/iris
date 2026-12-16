@@ -15,10 +15,9 @@ mod mappers;
 mod search_results;
 mod search_screen;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use browse_screen::BrowseScreen;
 pub use callbacks::BrowseCallbacks;
 pub use category_streams_screen::CategoryStreamsScreen;
-pub use mappers::{browse_category, stream_channel};
 pub use search_screen::SearchScreen;

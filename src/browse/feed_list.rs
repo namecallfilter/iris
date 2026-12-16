@@ -12,6 +12,7 @@ use gpui::{AnyElement, App, Div, Entity, List, SharedString, Window, div, list};
 use super::BrowseCallbacks;
 use super::feed::{Feed, Listing, SortedListing};
 use crate::api::TwitchClient;
+use crate::settings::PreferencesStore;
 use crate::ui::{
 	ListScroll, LoadState, PageHeaderLayout, PullToRefresh, PullToRefreshArea, ScrollChrome,
 	SectionBody, StreamCard, StreamCardSkeleton, StreamChannel, StreamSortSelector, color_scheme,
@@ -129,16 +130,19 @@ pub(super) fn with_retry(
 		})
 }
 
-/// The button that says what order `feed` is in and changes it.
+/// The button that says what order `feed` is in, and changes it there and in `preferences`.
 pub(super) fn sort_selector<L: SortedListing>(
-	feed: &Entity<Feed<L>>, cx: &App,
+	feed: &Entity<Feed<L>>, preferences: &Entity<PreferencesStore>, cx: &App,
 ) -> StreamSortSelector {
 	let sort = feed.read(cx).listing().sort();
-	let feed = feed.clone();
+	let (feed, preferences) = (feed.clone(), preferences.clone());
 	StreamSortSelector::new("sort", sort, L::SORTS, move |sort, _, cx| {
 		feed.update(cx, |feed, cx| {
 			feed.replace(feed.listing().sorted(sort), cx);
 			feed.load(Duration::ZERO, cx);
+		});
+		preferences.update(cx, |preferences, cx| {
+			preferences.update(|kept| *L::preference(&mut kept.browse) = sort, cx);
 		});
 	})
 }

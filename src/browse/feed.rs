@@ -13,6 +13,7 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use crate::api::{ApiError, Cacheable, Page, TwitchClient};
+use crate::settings::BrowsePreferences;
 use crate::ui::{ListScroll, LoadState, StreamSort};
 
 /// The rows of a feed's [`ListState`] above and below those of its items.
@@ -48,6 +49,9 @@ pub(super) trait Listing: 'static {
 /// A [`Listing`] that Twitch gives in several orders.
 pub(super) trait SortedListing: Listing {
 	const SORTS: &'static [StreamSort];
+
+	/// Where the user's preferences have the order of this list.
+	fn preference(preferences: &mut BrowsePreferences) -> &mut StreamSort;
 
 	fn sort(&self) -> StreamSort;
 

@@ -12,6 +12,8 @@ pub enum Route {
 		id: SharedString,
 		name: SharedString,
 	},
+	/// Finds channels and categories.
+	Search,
 	Player(Playback),
 	Login,
 	/// Reports the channel to Twitch.
@@ -45,7 +47,9 @@ impl Route {
 	pub const fn fills_window(&self) -> bool {
 		match self {
 			Self::Player(_) | Self::Login | Self::Report { .. } => true,
-			Self::Tab(_) | Self::Channel { .. } | Self::CategoryStreams { .. } => false,
+			Self::Tab(_) | Self::Channel { .. } | Self::CategoryStreams { .. } | Self::Search => {
+				false
+			}
 		}
 	}
 }
@@ -55,7 +59,7 @@ impl components::Route for Route {
 		match self {
 			Self::Tab(_) => None,
 			Self::Channel { .. } | Self::Player(_) | Self::Login => Some(Self::Tab(Tab::Following)),
-			Self::CategoryStreams { .. } => Some(Self::Tab(Tab::Browse)),
+			Self::CategoryStreams { .. } | Self::Search => Some(Self::Tab(Tab::Browse)),
 			Self::Report { login } => Some(Self::Channel {
 				login: login.clone(),
 			}),

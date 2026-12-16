@@ -1,74 +1,231 @@
-use gpui::components::{Navigator, Theme, TypeStyleExt};
-use gpui::native::{AccessibleElement, SafeAreaElement, Sides};
-use gpui::prelude::*;
-use gpui::{AnyView, Entity, ReadGlobal, SharedString, Window, div};
+use std::rc::Rc;
 
+use gpui::components::{Navigator, Theme, TypeStyleExt};
+use gpui::native::{AccessibleElement, SafeAreaElement};
+use gpui::prelude::*;
+use gpui::{AnyView, App, Entity, ReadGlobal, SharedString, Window, div};
+
+use crate::api::{FollowedChannel, TwitchClient, User, Video};
+use crate::browse::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
+use crate::channel::ChannelScreen;
+use crate::following::{FollowingScreen, FollowingStore};
 use crate::navigation::{Playback, Route, Tab};
 use crate::settings::{PreferencesStore, SettingsEvent, SettingsScreen};
-use crate::ui::color_scheme;
+use crate::ui::{BrowseCategory, StreamChannel, color_scheme};
 
-/// The view of `route`, where the user can change `preferences`.
-pub(super) fn screen(
-	route: &Route, preferences: &Entity<PreferencesStore>, cx: &mut Context<Navigator<Route>>,
-) -> AnyView {
-	match route {
-		Route::Tab(Tab::Settings) => settings_screen(preferences, cx).into(),
-		route => {
-			let route = route.clone();
-			cx.new(|_| TitleScreen { route }).into()
+/// Makes the app's screens from what they share.
+pub(super) struct Screens {
+	twitch: TwitchClient,
+	preferences: Entity<PreferencesStore>,
+	/// Who is signed in, which each screen that depends on it observes.
+	account: Entity<Option<User>>,
+	following: Entity<FollowingStore>,
+}
+
+impl Screens {
+	pub fn new(
+		twitch: TwitchClient, preferences: Entity<PreferencesStore>, account: Entity<Option<User>>,
+		cx: &mut App,
+	) -> Self {
+		let following = cx.new(|cx| {
+			cx.observe(&account, |following: &mut FollowingStore, account, cx| {
+				if account.read(cx).is_some() {
+					following.signed_in(cx);
+				} else {
+					following.signed_out(cx);
+				}
+			})
+			.detach();
+			FollowingStore::new(twitch.clone())
+		});
+		Self {
+			twitch,
+			preferences,
+			account,
+			following,
 		}
+	}
+
+	/// The view of `route`, which goes to other screens on the navigator of `cx`.
+	pub fn view(&self, route: &Route, cx: &mut Context<Navigator<Route>>) -> AnyView {
+		match route {
+			Route::Tab(Tab::Following) => self.following(cx).into(),
+			Route::Tab(Tab::Browse) => {
+				let callbacks = browse_callbacks(cx);
+				cx.new(|cx| {
+					BrowseScreen::new(self.twitch.clone(), self.preferences.clone(), callbacks, cx)
+				})
+				.into()
+			}
+			Route::Tab(Tab::Settings) => self.settings(cx).into(),
+			Route::Search => {
+				let callbacks = browse_callbacks(cx);
+				cx.new(|cx| {
+					SearchScreen::new(self.twitch.clone(), self.preferences.clone(), callbacks, cx)
+				})
+				.into()
+			}
+			Route::CategoryStreams { id, name } => {
+				let callbacks = browse_callbacks(cx);
+				let category = BrowseCategory {
+					id: id.clone(),
+					name: name.clone(),
+					..BrowseCategory::default()
+				};
+				cx.new(|cx| {
+					CategoryStreamsScreen::new(
+						self.twitch.clone(),
+						self.preferences.clone(),
+						category,
+						callbacks,
+						cx,
+					)
+				})
+				.into()
+			}
+			Route::Channel { login } => self.channel(login, cx).into(),
+			Route::Player(Playback::Live { login }) => {
+				title_screen("live-title", login.clone(), cx)
+			}
+			Route::Player(Playback::Vod { id }) => {
+				title_screen("vod-title", format!("Video {id}"), cx)
+			}
+			Route::Login => title_screen("login-title", "Sign in", cx),
+			Route::Report { login } => title_screen("report-title", format!("Report {login}"), cx),
+		}
+	}
+
+	fn following(&self, cx: &mut Context<Navigator<Route>>) -> Entity<FollowingScreen> {
+		let on_open_login = goes(|navigator, cx| navigator.push(Route::Login, cx), cx);
+		let on_open_live_player = opens(live_player, cx);
+		let on_open_channel = opens(
+			|channel: &FollowedChannel| Route::Channel {
+				login: SharedString::from(&channel.user.login),
+			},
+			cx,
+		);
+		cx.new(|cx| {
+			FollowingScreen::new(&self.following, cx)
+				.on_open_login(on_open_login)
+				.on_open_live_player(on_open_live_player)
+				.on_open_channel(on_open_channel)
+		})
+	}
+
+	fn channel(
+		&self, login: &SharedString, cx: &mut Context<Navigator<Route>>,
+	) -> Entity<ChannelScreen> {
+		let on_back = goes(Navigator::pop, cx);
+		let on_open_login = goes(|navigator, cx| navigator.push(Route::Login, cx), cx);
+		let on_open_live_player = opens(live_player, cx);
+		let on_open_video = opens(
+			|video: &Video| {
+				Route::Player(Playback::Vod {
+					id: SharedString::from(&video.id),
+				})
+			},
+			cx,
+		);
+		cx.new(|cx| {
+			cx.observe(&self.account, |channel: &mut ChannelScreen, _, cx| {
+				channel.refresh(cx).detach();
+			})
+			.detach();
+			ChannelScreen::new(self.twitch.clone(), login.to_string(), cx)
+				.on_back(on_back)
+				.on_open_login(on_open_login)
+				.on_open_live_player(on_open_live_player)
+				.on_open_vod_player(move |_, video, window, cx| on_open_video(video, window, cx))
+		})
+	}
+
+	fn settings(&self, cx: &mut Context<Navigator<Route>>) -> Entity<SettingsScreen> {
+		let settings = cx.new(|cx| {
+			cx.observe(
+				&self.account,
+				|settings: &mut SettingsScreen, account, cx| {
+					settings.set_account(account.read(cx).clone(), cx);
+				},
+			)
+			.detach();
+			SettingsScreen::new(&self.preferences, cx)
+		});
+		let (twitch, account) = (self.twitch.clone(), self.account.clone());
+		cx.subscribe(&settings, move |navigator, _, event, cx| match event {
+			SettingsEvent::SignIn => navigator.push(Route::Login, cx),
+			SettingsEvent::SignOut => {
+				twitch.sign_out();
+				account.write(cx, None);
+			}
+		})
+		.detach();
+		settings
 	}
 }
 
-fn settings_screen(
-	preferences: &Entity<PreferencesStore>, cx: &mut Context<Navigator<Route>>,
-) -> Entity<SettingsScreen> {
-	let settings = cx.new(|cx| SettingsScreen::new(preferences, cx));
-	cx.subscribe(&settings, |navigator, settings, event, cx| match event {
-		SettingsEvent::SignIn => navigator.push(Route::Login, cx),
-		SettingsEvent::SignOut => {
-			settings.update(cx, |settings, cx| settings.set_account(None, cx));
-		}
+fn browse_callbacks(cx: &Context<Navigator<Route>>) -> BrowseCallbacks {
+	let channel = |login: &SharedString| Route::Channel {
+		login: login.clone(),
+	};
+	let category = |category: &BrowseCategory| Route::CategoryStreams {
+		id: category.id.clone(),
+		name: category.name.clone(),
+	};
+	BrowseCallbacks {
+		on_open_channel: Rc::new(opens(channel, cx)),
+		on_open_live_stream: Rc::new(opens(live_player, cx)),
+		on_open_category: Rc::new(opens(category, cx)),
+		on_open_search: Rc::new(goes(|navigator, cx| navigator.push(Route::Search, cx), cx)),
+		on_back: Rc::new(goes(Navigator::pop, cx)),
+	}
+}
+
+fn live_player(channel: &StreamChannel) -> Route {
+	Route::Player(Playback::Live {
+		login: channel.login.clone(),
 	})
-	.detach();
-	settings
 }
 
-/// A screen that shows only what it is.
+/// A handler that opens the screen that `route` names for what the user tapped.
+fn opens<T: 'static>(
+	route: impl Fn(&T) -> Route + 'static, cx: &Context<Navigator<Route>>,
+) -> impl Fn(&T, &mut Window, &mut App) + 'static {
+	cx.listener(move |navigator, tapped: &T, _, cx| navigator.push(route(tapped), cx))
+}
+
+/// A handler that makes `change` to the stack.
+fn goes(
+	change: impl Fn(&mut Navigator<Route>, &mut Context<Navigator<Route>>) + 'static,
+	cx: &Context<Navigator<Route>>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+	let go = cx.listener(move |navigator, (): &(), _, cx| change(navigator, cx));
+	move |window, cx| go(&(), window, cx)
+}
+
+/// A screen that shows only what it is, in place of one that the app does not have yet.
 struct TitleScreen {
-	route: Route,
+	tag: &'static str,
+	title: SharedString,
 }
 
-impl TitleScreen {
-	fn title(&self) -> (&'static str, SharedString) {
-		match &self.route {
-			Route::Tab(Tab::Following) => ("iris-title", "Iris".into()),
-			Route::Tab(Tab::Browse) => ("browse-title", "Browse".into()),
-			Route::Tab(Tab::Settings) => ("settings-title", "Settings".into()),
-			Route::Channel { login } => ("channel-title", login.clone()),
-			Route::CategoryStreams { name, .. } => ("category-title", name.clone()),
-			Route::Player(Playback::Live { login }) => ("live-title", login.clone()),
-			Route::Player(Playback::Vod { id }) => ("vod-title", format!("Video {id}").into()),
-			Route::Login => ("login-title", "Sign in".into()),
-			Route::Report { login } => ("report-title", format!("Report {login}").into()),
-		}
-	}
+fn title_screen(tag: &'static str, title: impl Into<SharedString>, cx: &mut App) -> AnyView {
+	let title = title.into();
+	cx.new(|_| TitleScreen { tag, title }).into()
 }
 
 impl Render for TitleScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let type_style = Theme::global(cx).typography.headline_small;
-		let (tag, title) = self.title();
-		let sides = Sides::TOP | Sides::LEFT | Sides::RIGHT;
 		div()
 			.size_full()
 			.bg(color_scheme(window, cx).background)
-			.safe_area_padding_at(if self.route.fills_window() {
-				sides | Sides::BOTTOM
-			} else {
-				sides
-			})
+			.safe_area_padding()
 			.p_4()
-			.child(div().test_tag(tag).type_style(type_style).child(title))
+			.child(
+				div()
+					.test_tag(self.tag)
+					.type_style(type_style)
+					.child(self.title.clone()),
+			)
 	}
 }

@@ -46,6 +46,7 @@ impl RenderOnce for LoginOfferView {
 			.text_center()
 			.child(
 				div()
+					.test_tag("welcome-title")
 					.type_style(typography.headline_medium)
 					.font_weight(FontWeight::BLACK)
 					.text_color(scheme.on_surface)
