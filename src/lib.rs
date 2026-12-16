@@ -6,22 +6,21 @@ pub mod player;
 pub mod settings;
 pub mod ui;
 
-use gpui::components::{ColorScheme, Colors, Theme};
+use gpui::components::Theme;
 use gpui::material_symbols::MaterialSymbols;
 use gpui::native::{SystemBarIcons, WindowExt};
 use gpui::prelude::*;
 use gpui::{
-	App, Application, Entity, Result, Subscription, Task, TaskExt, Window, WindowAppearance,
-	WindowHandle, WindowOptions,
+	App, Application, Entity, Result, Subscription, Window, WindowAppearance, WindowHandle,
+	WindowOptions,
 };
 
 use crate::navigation::Shell;
-use crate::settings::{PreferencesStore, ThemeMode};
 
 #[gpui::native::main]
 fn main() {
 	Application::new().with_assets(MaterialSymbols).run(|cx| {
-		open(cx).detach_and_log_err(cx);
+		open(cx).expect("the app has no window yet");
 	});
 }
 
@@ -29,56 +28,29 @@ fn main() {
 #[derive(Debug)]
 pub struct IrisApp {
 	shell: Entity<Shell>,
-	preferences: Entity<PreferencesStore>,
-	/// The appearance that the theme was last set for.
-	appearance: Option<WindowAppearance>,
-	_subscriptions: [Subscription; 2],
+	_appearance: Subscription,
 }
 
 impl IrisApp {
-	fn new(store: PreferencesStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let preferences = cx.new(|_| store);
-		let mut app = Self {
+	fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+		show_system_bar_icons(window);
+		Self {
 			shell: cx.new(Shell::new),
-			_subscriptions: [
-				cx.observe_in(&preferences, window, |app, _, window, cx| {
-					app.show_theme(window, cx);
-				}),
-				cx.observe_window_appearance(window, Self::show_theme),
-			],
-			preferences,
-			appearance: None,
-		};
-		app.show_theme(window, cx);
-		app
-	}
-
-	/// Gives the app and the system bars the colors of the theme that the user picked.
-	fn show_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let appearance = match self.preferences.read(cx).preferences().theme {
-			ThemeMode::System => window.appearance(),
-			ThemeMode::Light => WindowAppearance::Light,
-			ThemeMode::Dark => WindowAppearance::Dark,
-		};
-		if self.appearance.replace(appearance) == Some(appearance) {
-			return;
+			_appearance: cx.observe_window_appearance(window, |_, window, _| {
+				show_system_bar_icons(window);
+			}),
 		}
-		let (scheme, icons) = match appearance {
-			WindowAppearance::Light | WindowAppearance::VibrantLight => {
-				(ColorScheme::expressive_light(), SystemBarIcons::Dark)
-			}
-			WindowAppearance::Dark | WindowAppearance::VibrantDark => {
-				(ColorScheme::dark(), SystemBarIcons::Light)
-			}
-		};
-		let theme = Theme {
-			colors: Colors::custom(scheme.clone(), scheme),
-			..Theme::default()
-		};
-		Theme::set(theme, cx);
-		window.set_status_bar_icons(icons);
-		window.set_navigation_bar_icons(icons);
 	}
+}
+
+/// Gives the system bars the icons that show on the theme's background.
+fn show_system_bar_icons(window: &mut Window) {
+	let icons = match window.appearance() {
+		WindowAppearance::Light | WindowAppearance::VibrantLight => SystemBarIcons::Dark,
+		WindowAppearance::Dark | WindowAppearance::VibrantDark => SystemBarIcons::Light,
+	};
+	window.set_status_bar_icons(icons);
+	window.set_navigation_bar_icons(icons);
 }
 
 impl Render for IrisApp {
@@ -87,70 +59,29 @@ impl Render for IrisApp {
 	}
 }
 
-/// Opens the Iris application window once the user's preferences are read, so that its first frame
-/// has their theme.
+/// Opens the Iris application window.
 ///
 /// # Errors
 ///
-/// The task returns an error if the app already has a window.
-pub fn open(cx: &mut App) -> Task<Result<WindowHandle<IrisApp>>> {
-	let store = PreferencesStore::load(cx);
-	cx.spawn(async move |cx| {
-		let store = store.await;
-		cx.update(|cx| {
-			cx.open_window(WindowOptions::default(), |window, cx| {
-				cx.new(|cx| IrisApp::new(store, window, cx))
-			})
-		})
+/// Returns an error if the app already has a window.
+pub fn open(cx: &mut App) -> Result<WindowHandle<IrisApp>> {
+	Theme::set(ui::theme(), cx);
+	cx.open_window(WindowOptions::default(), |window, cx| {
+		cx.new(|cx| IrisApp::new(window, cx))
 	})
 }
 
 #[cfg(test)]
 mod tests {
-	use gpui::native::{Environment, HostEvent, HostRequest, TestApp};
-	use gpui::{Entity, WindowAppearance};
+	use gpui::native::{Environment, TestApp};
 	use gpui_native_wire::{Batch, Op, Prop, PropChange};
-	use serde_json::json;
 
 	use super::*;
 
-	/// Answers what the app reads before it opens its window, with `stored` as its preferences.
-	fn answer_preferences(app: &mut TestApp, stored: Option<&str>) {
-		for request in app.take_host_requests() {
-			let (request, stored) = match request {
-				HostRequest::Call {
-					request,
-					name: "gpui.read_preference",
-					..
-				} => (request, stored),
-				HostRequest::Call {
-					request,
-					name: "gpui.read_secret",
-					..
-				} => (request, None),
-				_ => panic!("the app reads its preferences first, not {request:?}"),
-			};
-			app.send(HostEvent::Reply {
-				request,
-				value: json!(stored).to_string(),
-			});
-		}
-	}
-
-	fn launch(stored: &str) -> (TestApp, Entity<IrisApp>) {
+	fn launch() -> TestApp {
 		let mut app = TestApp::with_assets(MaterialSymbols);
-		let store = app.update(|cx| PreferencesStore::load(cx));
-		answer_preferences(&mut app, Some(stored));
-		let store = app.block_on(store);
-		let mut root = None;
-		app.update(|cx| {
-			cx.open_window(WindowOptions::default(), |window, cx| {
-				let app = cx.new(|cx| IrisApp::new(store, window, cx));
-				root.insert(app).clone()
-			})
-		})
-		.unwrap();
-		(app, root.unwrap())
+		app.update(open).expect("the app has no window yet");
+		app
 	}
 
 	/// The icons of the status bar and of the navigation bar, as the app last gave them.
@@ -171,11 +102,7 @@ mod tests {
 
 	#[test]
 	fn launches_iris_root_screen() {
-		let mut app = TestApp::with_assets(MaterialSymbols);
-		let opened = app.update(open);
-		assert!(app.find_tag("iris-title").is_none());
-		answer_preferences(&mut app, None);
-		app.block_on(opened).unwrap();
+		let mut app = launch();
 		assert!(app.find_tag("iris-title").is_some());
 		let batches = app.take_batches();
 		let has_text = batches.iter().any(|bytes| {
@@ -191,8 +118,8 @@ mod tests {
 	}
 
 	#[test]
-	fn the_app_has_the_theme_that_the_user_picked_and_the_systems_until_then() {
-		let (mut app, _root) = launch("{}");
+	fn the_system_bars_icons_show_on_the_systems_light_and_dark_themes() {
+		let mut app = launch();
 		assert_eq!(
 			system_bar_icons(&mut app),
 			Some((SystemBarIcons::Dark, SystemBarIcons::Dark))
@@ -204,22 +131,6 @@ mod tests {
 		assert_eq!(
 			system_bar_icons(&mut app),
 			Some((SystemBarIcons::Light, SystemBarIcons::Light))
-		);
-
-		let (mut app, root) = launch(r#"{"theme":"dark"}"#);
-		assert_eq!(
-			system_bar_icons(&mut app),
-			Some((SystemBarIcons::Light, SystemBarIcons::Light))
-		);
-		app.update(|cx| {
-			let preferences = root.read(cx).preferences.clone();
-			preferences.update(cx, |store, cx| {
-				store.update(|preferences| preferences.theme = ThemeMode::Light, cx);
-			});
-		});
-		assert_eq!(
-			system_bar_icons(&mut app),
-			Some((SystemBarIcons::Dark, SystemBarIcons::Dark))
 		);
 	}
 }

@@ -1,11 +1,12 @@
-use gpui::components::{ShortNavigationBar, ShortNavigationBarItem, TabNavigator, Theme};
+use gpui::components::{ShortNavigationBar, ShortNavigationBarItem, TabNavigator};
 use gpui::material_symbols::{APPS, FAVORITE, SETTINGS};
 use gpui::native::{AppExt, Intents};
 use gpui::prelude::*;
-use gpui::{Entity, ReadGlobal, Result, Task, TaskExt, Window, div, px};
+use gpui::{Entity, Result, Task, TaskExt, Window, div, px};
 
 use crate::navigation::screen::screen;
 use crate::navigation::{Route, Tab, links};
+use crate::ui::color_scheme;
 
 /// The app's tabs, each with its own stack of screens, over the bar that selects them. It follows
 /// the links that open the app.
@@ -65,7 +66,7 @@ fn follow_links(cx: &Context<Shell>) -> Task<Result<()>> {
 
 impl Render for Shell {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let scheme = Theme::global(cx).colors.scheme(window);
+		let scheme = color_scheme(window, cx);
 		let tabs = self.tabs.read(cx);
 		let selected = tabs.selected();
 		let fills_window = tabs.tabs()[selected]
@@ -91,11 +92,13 @@ mod tests {
 	use std::collections::HashMap;
 
 	use gpui::WindowOptions;
+	use gpui::components::Theme;
 	use gpui::native::{HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
 	use gpui_native_wire::{Batch, Op, Prop, PropChange, PropId};
 
 	use super::*;
 	use crate::navigation::Playback;
+	use crate::ui::theme;
 
 	#[derive(Default)]
 	struct Node {
@@ -118,7 +121,7 @@ mod tests {
 		fn new() -> Self {
 			let mut app = TestApp::new();
 			let shell = app.update(|cx| {
-				Theme::set(Theme::default(), cx);
+				Theme::set(theme(), cx);
 				let shell = cx.new(Shell::new);
 				let root = shell.clone();
 				cx.open_window(WindowOptions::default(), |_, _| root)

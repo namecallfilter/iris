@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyView, ReadGlobal, SharedString, Window, div};
 
 use crate::navigation::{Playback, Route, Tab};
+use crate::ui::color_scheme;
 
 /// The view of `route`.
 pub(super) fn screen(route: &Route, cx: &mut Context<Navigator<Route>>) -> AnyView {
@@ -34,23 +35,18 @@ impl TitleScreen {
 
 impl Render for TitleScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let theme = Theme::global(cx);
+		let type_style = Theme::global(cx).typography.headline_small;
 		let (tag, title) = self.title();
 		let sides = Sides::TOP | Sides::LEFT | Sides::RIGHT;
 		div()
 			.size_full()
-			.bg(theme.colors.scheme(window).background)
+			.bg(color_scheme(window, cx).background)
 			.safe_area_padding_at(if self.route.fills_window() {
 				sides | Sides::BOTTOM
 			} else {
 				sides
 			})
 			.p_4()
-			.child(
-				div()
-					.test_tag(tag)
-					.type_style(theme.typography.headline_small)
-					.child(title),
-			)
+			.child(div().test_tag(tag).type_style(type_style).child(title))
 	}
 }
