@@ -5,6 +5,7 @@ pub mod browse;
 pub mod channel;
 pub mod chat;
 pub mod following;
+pub mod moderation;
 pub mod navigation;
 pub mod player;
 pub mod settings;
