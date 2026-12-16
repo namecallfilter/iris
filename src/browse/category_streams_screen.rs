@@ -1,0 +1,78 @@
+use std::fmt;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{Window, div};
+
+use super::BrowseCallbacks;
+use super::feed_list::{
+	PulledFeed, card_row, feed_list, sort_selector, stream_card, stream_skeletons,
+};
+use super::listings::CategoryStreams;
+use crate::api::TwitchClient;
+use crate::ui::{BrowseCategory, PageHeader, StreamCardSkeleton, StreamSort};
+
+/// The screen of one category: the channels that stream in it.
+pub struct CategoryStreamsScreen {
+	category: BrowseCategory,
+	streams: PulledFeed<CategoryStreams>,
+	callbacks: BrowseCallbacks,
+}
+
+impl fmt::Debug for CategoryStreamsScreen {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("CategoryStreamsScreen")
+			.field("category", &self.category)
+			.finish_non_exhaustive()
+	}
+}
+
+impl CategoryStreamsScreen {
+	/// The screen of `category`, of which only the id and the name are needed, which starts to load
+	/// its streams.
+	pub fn new(
+		client: TwitchClient, category: BrowseCategory, callbacks: BrowseCallbacks,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let streams = CategoryStreams {
+			category_id: category.id.clone(),
+			sort: StreamSort::RecommendedForYou,
+		};
+		Self {
+			category,
+			streams: PulledFeed::new(client, streams, cx),
+			callbacks,
+		}
+	}
+}
+
+impl Render for CategoryStreamsScreen {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let on_back = Rc::clone(&self.callbacks.on_back);
+		let name = &self.category.name;
+		let header =
+			PageHeader::new(name.clone()).on_back(move |_, window, cx| on_back(window, cx));
+		let feed = self.streams.feed.clone();
+		let callbacks = self.callbacks.clone();
+		let rows = feed_list(
+			&self.streams.feed,
+			move |_, cx| {
+				div()
+					.pt(PageHeader::BACK_LAYOUT.content_top)
+					.child(sort_selector(&feed, cx))
+					.into_any_element()
+			},
+			|| stream_skeletons(|| StreamCardSkeleton::new().without_category()),
+			format!("No live channels streaming {name}."),
+			move |channels| {
+				let cards = channels
+					.iter()
+					.map(|channel| card_row(stream_card(channel, &callbacks).without_category()));
+				div().children(cards).into_any_element()
+			},
+			cx,
+		);
+		self.streams
+			.screen(header, PageHeader::BACK_LAYOUT, rows, window, cx)
+	}
+}

@@ -1,8 +1,10 @@
 //! Iris — a Twitch client for Android built in Rust with `gpui-native`.
 
 pub mod api;
+pub mod browse;
 pub mod channel;
 pub mod chat;
+pub mod following;
 pub mod navigation;
 pub mod player;
 pub mod settings;
