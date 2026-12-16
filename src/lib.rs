@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod player;
+pub mod ui;
 
 use gpui::native::{AccessibleElement, SafeAreaElement};
 use gpui::prelude::*;

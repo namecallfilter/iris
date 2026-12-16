@@ -1,0 +1,293 @@
+//! What the host is told to show, for the tests of the widgets.
+
+use std::collections::HashMap;
+use std::{iter, mem};
+
+use gpui::components::Theme;
+use gpui::material_symbols::MaterialSymbols;
+use gpui::native::{Environment, HostRequest, NodeId, Role, TestApp, ValueId};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
+use gpui_native_wire::{
+	Batch, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId, ValueSource,
+};
+
+use crate::ui::theme;
+
+type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+struct Scene(Draw);
+
+impl Render for Scene {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		(self.0)(window, cx)
+	}
+}
+
+#[derive(Debug, Default)]
+pub(super) struct View {
+	pub kind: Option<NodeKind>,
+	children: Vec<NodeId>,
+	rows: Vec<Option<NodeId>>,
+	pub text: String,
+	pub label: String,
+	pub role: Option<Role>,
+	pub image: String,
+	on: Vec<PropId>,
+	pub text_color: u32,
+	pub drags: Option<ValueId>,
+	/// The value that slides it up and down, and how far down it is, in dp, at the last stop.
+	pub slides: Option<(ValueId, f32)>,
+}
+
+impl View {
+	/// Whether `prop`, such as `Clickable`, is set to something else than off.
+	pub fn is(&self, prop: PropId) -> bool {
+		self.on.contains(&prop)
+	}
+
+	fn turn(&mut self, prop: PropId, on: bool) {
+		self.on.retain(|&other| other != prop);
+		if on {
+			self.on.push(prop);
+		}
+	}
+
+	fn set(&mut self, change: PropChange<'_>) {
+		match change {
+			PropChange::Set(Prop::Text(text)) => text.clone_into(&mut self.text),
+			PropChange::Set(Prop::AccessibilityLabel(label)) => label.clone_into(&mut self.label),
+			PropChange::Set(Prop::AccessibilityRole(role)) => self.role = role,
+			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
+			PropChange::Set(Prop::Selected(selected)) => {
+				self.turn(PropId::Selected, selected == Some(true));
+			}
+			PropChange::Set(Prop::Clickable(clickable)) => {
+				self.turn(PropId::Clickable, clickable);
+			}
+			PropChange::Set(Prop::AccessibilityHidden(hidden)) => {
+				self.turn(PropId::AccessibilityHidden, hidden);
+			}
+			PropChange::Set(Prop::LiveRegion(region)) => {
+				self.turn(PropId::LiveRegion, region == LiveRegion::Polite);
+			}
+			PropChange::Set(Prop::ReportsLayout(reports)) => {
+				self.turn(PropId::ReportsLayout, reports);
+			}
+			PropChange::Set(Prop::BackgroundGradient(gradient)) => {
+				self.turn(PropId::BackgroundGradient, gradient.is_some());
+			}
+			PropChange::Set(Prop::TextColor(color)) => self.text_color = color.0,
+			PropChange::Set(Prop::Drag(drag)) => self.drags = drag.map(|drag| drag.value),
+			PropChange::Bind(binding) => {
+				if let Mapping::Stops(stops) = binding.mapping
+					&& let Some((_, Prop::TranslateY(DefiniteLength::Dp(y)))) = stops.iter().last()
+				{
+					self.slides = Some((binding.value, y));
+				}
+			}
+			PropChange::Reset(PropId::Drag) => self.drags = None,
+			PropChange::Reset(PropId::Text) => self.text.clear(),
+			PropChange::Reset(prop) => self.turn(prop, false),
+			PropChange::Set(_) => {}
+		}
+	}
+}
+
+/// A window that shows one element, and the host's side of it.
+pub(super) struct Screen {
+	pub app: TestApp,
+	views: HashMap<NodeId, View>,
+	root: Option<NodeId>,
+	/// What moves each value.
+	pub sources: HashMap<ValueId, ValueSource>,
+	/// The targets of the animations that the host was given since they were last taken.
+	animated: Vec<(ValueId, f32)>,
+}
+
+impl Screen {
+	/// Shows what `draw` gives, in dark mode.
+	pub fn new<E: IntoElement>(draw: impl Fn(&mut Window, &mut App) -> E + 'static) -> Self {
+		Self::with_state(
+			WindowAppearance::Dark,
+			|_| (),
+			move |(), window, cx| draw(window, cx),
+		)
+	}
+
+	/// Shows what `draw` gives for the state that `init` makes, in `appearance`.
+	pub fn with_state<S: 'static, E: IntoElement>(
+		appearance: WindowAppearance, init: impl FnOnce(&mut App) -> S,
+		draw: impl Fn(&S, &mut Window, &mut App) -> E + 'static,
+	) -> Self {
+		let mut app = TestApp::with_assets(MaterialSymbols);
+		app.environment_changed(Environment {
+			appearance,
+			..Environment::default()
+		});
+		app.update(|cx| {
+			Theme::set(theme(), cx);
+			let state = init(cx);
+			let draw: Draw =
+				Box::new(move |window, cx| draw(&state, window, cx).into_any_element());
+			cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Scene(draw)))
+		})
+		.unwrap();
+		let mut screen = Self {
+			app,
+			views: HashMap::new(),
+			root: None,
+			sources: HashMap::new(),
+			animated: Vec::new(),
+		};
+		screen.sync();
+		screen
+	}
+
+	/// Takes in what the app has told the host since the last call.
+	pub fn sync(&mut self) {
+		for bytes in self.app.take_batches() {
+			for op in Batch::parse(&bytes).unwrap().ops() {
+				self.apply(op);
+			}
+		}
+	}
+
+	fn apply(&mut self, op: Op<'_>) {
+		match op {
+			Op::Create { node, kind } => {
+				self.views.insert(node, View {
+					kind: Some(kind),
+					..View::default()
+				});
+			}
+			Op::Delete { node } => {
+				self.views.remove(&node);
+			}
+			Op::SetRoot { node } => self.root = Some(node),
+			Op::SetChildren { node, children } => {
+				self.view_mut(node).children = children.collect();
+			}
+			Op::SetProps { node, props } => {
+				let view = self.view_mut(node);
+				for change in props {
+					view.set(change);
+				}
+			}
+			Op::ListSplice {
+				node,
+				start,
+				removed,
+				inserted,
+				..
+			} => {
+				let start = usize::try_from(start).unwrap();
+				let end = start + usize::try_from(removed).unwrap();
+				let inserted = iter::repeat_n(None, usize::try_from(inserted).unwrap());
+				self.view_mut(node).rows.splice(start..end, inserted);
+			}
+			Op::ListRows { node, start, rows } => {
+				let view = self.view_mut(node);
+				for (at, row) in (usize::try_from(start).unwrap()..).zip(rows) {
+					view.rows[at] = Some(row);
+				}
+			}
+			Op::CreateValue { value, source, .. } => {
+				self.sources.insert(value, source);
+			}
+			Op::AnimateValue { value, target, .. } => self.animated.push((value, target)),
+			_ => {}
+		}
+	}
+
+	fn view_mut(&mut self, node: NodeId) -> &mut View {
+		self.views.get_mut(&node).unwrap()
+	}
+
+	/// The views shown, each before those in it, with the innermost that takes a tap on it.
+	fn shown(&self) -> Vec<(NodeId, Option<NodeId>)> {
+		let mut shown = Vec::new();
+		let mut waiting = vec![(self.root.unwrap(), None)];
+		while let Some((node, takes_taps)) = waiting.pop() {
+			let view = &self.views[&node];
+			let takes_taps = if view.is(PropId::Clickable) {
+				Some(node)
+			} else {
+				takes_taps
+			};
+			shown.push((node, takes_taps));
+			let inside = view.children.iter().chain(view.rows.iter().flatten());
+			waiting.extend(inside.rev().map(|&child| (child, takes_taps)));
+		}
+		shown
+	}
+
+	/// The views shown that `matches`, from the top.
+	pub fn all(&self, matches: impl Fn(&View) -> bool) -> Vec<NodeId> {
+		let shown = self.shown().into_iter().map(|(node, _)| node);
+		shown.filter(|node| matches(&self.views[node])).collect()
+	}
+
+	/// The one view shown that `matches`.
+	pub fn only(&self, matches: impl Fn(&View) -> bool) -> NodeId {
+		let found = self.all(matches);
+		assert_eq!(found.len(), 1, "one view matches");
+		found[0]
+	}
+
+	pub fn has(&self, matches: impl Fn(&View) -> bool) -> bool {
+		!self.all(matches).is_empty()
+	}
+
+	pub fn view(&self, node: NodeId) -> &View {
+		&self.views[&node]
+	}
+
+	/// The texts shown, from the top.
+	pub fn texts(&self) -> Vec<&str> {
+		let shown = self.shown().into_iter();
+		shown
+			.map(|(node, _)| self.views[&node].text.as_str())
+			.filter(|text| !text.is_empty())
+			.collect()
+	}
+
+	/// The texts shown that a screen reader reads, from the top.
+	pub fn spoken(&self) -> Vec<&str> {
+		let mut spoken = Vec::new();
+		let mut waiting = vec![self.root.unwrap()];
+		while let Some(node) = waiting.pop() {
+			let view = &self.views[&node];
+			if !view.is(PropId::AccessibilityHidden) {
+				spoken.push(view.text.as_str());
+				waiting.extend(view.children.iter().rev());
+			}
+		}
+		spoken.retain(|text| !text.is_empty());
+		spoken
+	}
+
+	/// Taps the view that says `text` or is labelled so.
+	pub fn tap(&mut self, text: &str) {
+		let node = self.only(|view| view.text == text || view.label == text);
+		let shown = self.shown();
+		let (_, takes_taps) = shown.into_iter().find(|&(at, _)| at == node).unwrap();
+		self.app.click(takes_taps.expect("the view takes taps"));
+		self.sync();
+	}
+
+	/// The targets of the animations that the host was given since the last call.
+	pub fn take_animated(&mut self) -> Vec<(ValueId, f32)> {
+		mem::take(&mut self.animated)
+	}
+
+	/// How often the phone was asked to tap back since the last call.
+	pub fn take_haptics(&mut self) -> usize {
+		let requests = self.app.take_host_requests().into_iter();
+		requests
+			.filter(
+				|request| matches!(request, HostRequest::Call { name, .. } if name.contains("haptic")),
+			)
+			.count()
+	}
+}
