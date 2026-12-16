@@ -1,0 +1,249 @@
+use std::cmp::Reverse;
+use std::fmt;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::components::{IconButton, SearchBar, Theme, TypeStyleExt};
+use gpui::material_symbols::{ARROW_BACK, CLOSE, SEARCH};
+use gpui::native::{SafeAreaElement, Sides, StyledExt, TextInputEvent, TextInputState};
+use gpui::prelude::*;
+use gpui::{
+	AnyElement, App, Div, Entity, Pixels, ReadGlobal, SharedString, Subscription, Task, Window,
+	div, px,
+};
+
+use super::BrowseCallbacks;
+use super::feed::Feed;
+use super::feed_list::{feed_list, screen, with_retry};
+use super::listings::CategorySearch;
+use super::mappers::{FoundChannel, found_channel};
+use super::search_results::{CategoryRow, ChannelRow, category_skeleton, channel_skeleton};
+use crate::api::{SearchChannels, TwitchClient};
+use crate::ui::{LoadState, SectionBody, SectionHeader, color_scheme, spacing};
+
+/// How long the query has to stay the same before it is sent.
+const DEBOUNCE: Duration = Duration::from_millis(300);
+/// Where the results start under the search bar.
+const CONTENT_TOP: Pixels = px(80.);
+const CHANNEL_SKELETONS: usize = 4;
+const CATEGORY_SKELETONS: usize = 3;
+
+/// The screen that finds channels and categories as the user types.
+pub struct SearchScreen {
+	client: TwitchClient,
+	callbacks: BrowseCallbacks,
+	input: Entity<TextInputState>,
+	/// What the results are of, which is blank if there are none to show.
+	query: SharedString,
+	channels: Channels,
+	categories: Entity<Feed<CategorySearch>>,
+	/// Hears of what the user types, from when the screen is first shown.
+	typed: Option<Subscription>,
+}
+
+/// The channels that match the query. The request is aborted as another state takes its place.
+enum Channels {
+	Searching { _request: Task<()> },
+	Found(Rc<[FoundChannel]>),
+	Failed(SharedString),
+}
+
+impl fmt::Debug for SearchScreen {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("SearchScreen").finish_non_exhaustive()
+	}
+}
+
+impl SearchScreen {
+	/// The screen with an empty query.
+	pub fn new(client: TwitchClient, callbacks: BrowseCallbacks, cx: &mut Context<Self>) -> Self {
+		let categories = cx.new(|cx| Feed::new(client.clone(), CategorySearch::default(), cx));
+		Self {
+			client,
+			callbacks,
+			input: cx.new(TextInputState::new),
+			query: SharedString::default(),
+			channels: Channels::Found(Rc::default()),
+			categories,
+			typed: None,
+		}
+	}
+
+	/// Searches for what is in the field, in place of the query before it.
+	fn search(&mut self, cx: &mut Context<Self>) {
+		let query = SharedString::new(self.input.read(cx).text().trim());
+		if query == self.query {
+			return;
+		}
+		self.query = query.clone();
+		let is_blank = query.is_empty();
+		self.categories.update(cx, |categories, cx| {
+			categories.replace(CategorySearch { query }, cx);
+			if !is_blank {
+				categories.load(DEBOUNCE, cx);
+			}
+		});
+		if is_blank {
+			self.channels = Channels::Found(Rc::default());
+		} else {
+			self.search_channels(DEBOUNCE, cx);
+		}
+		cx.notify();
+	}
+
+	fn search_channels(&mut self, delay: Duration, cx: &mut Context<Self>) {
+		let client = self.client.clone();
+		let operation = SearchChannels {
+			query: self.query.to_string(),
+			live_only: false,
+		};
+		let request = cx.spawn(async move |this, cx| {
+			cx.background_executor().timer(delay).await;
+			let channels = match client.cached(operation).await {
+				Ok(matches) => {
+					let mut found: Vec<_> = matches.iter().map(found_channel).collect();
+					found.sort_by_key(|found| Reverse((found.is_live, found.channel.viewer_count)));
+					Channels::Found(found.into())
+				}
+				Err(error) => Channels::Failed(error.to_string().into()),
+			};
+			// The request is aborted when the screen goes, so the screen is there.
+			let _ = this.update(cx, |this, cx| {
+				this.channels = channels;
+				cx.notify();
+			});
+		});
+		self.channels = Channels::Searching { _request: request };
+		cx.notify();
+	}
+
+	fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+		let on_back = Rc::clone(&self.callbacks.on_back);
+		let back = IconButton::standard("back", "Back", ARROW_BACK.svg().auto_mirrored())
+			.on_click(move |_, window, cx| on_back(window, cx));
+		let clear = IconButton::standard("clear", "Clear", CLOSE.svg()).on_click(cx.listener(
+			|this, _, _, cx| {
+				this.input
+					.update(cx, |input, cx| input.replace_text("", cx));
+				this.search(cx);
+			},
+		));
+		let bar = SearchBar::docked("search", &self.input, false, |_, _, _| {})
+			.w_full()
+			.placeholder("Search channels or categories")
+			.leading_icon(back);
+		let is_empty = self.input.read(cx).text().is_empty();
+		div()
+			.flex()
+			.justify_center()
+			.px(spacing::LG)
+			.pt(spacing::SM)
+			.child(if is_empty {
+				bar
+			} else {
+				bar.trailing_icon(clear)
+			})
+	}
+
+	fn results(&self, cx: &Context<Self>) -> AnyElement {
+		let (state, channels) = match &self.channels {
+			Channels::Searching { .. } => (LoadState::Loading, Rc::default()),
+			Channels::Found(channels) => (LoadState::Loaded, Rc::clone(channels)),
+			Channels::Failed(message) => (LoadState::Failed(message.clone()), Rc::default()),
+		};
+		let this = cx.weak_entity();
+		let callbacks = self.callbacks.clone();
+		let top = move |_: &mut Window, _: &mut App| {
+			let rows = channels
+				.iter()
+				.map(|found| ChannelRow::new(found.clone(), callbacks.clone()));
+			let content = (!channels.is_empty()).then(|| div().children(rows));
+			let body = SectionBody::new(
+				state.clone(),
+				skeletons(CHANNEL_SKELETONS, channel_skeleton),
+				"No matching channels.",
+			);
+			let this = this.clone();
+			let retry = move |cx: &mut App| {
+				// A tap comes from the screen, so it is there.
+				let _ = this.update(cx, |this, cx| this.search_channels(Duration::ZERO, cx));
+			};
+			div()
+				.pt(CONTENT_TOP)
+				.child(SectionHeader::new("Channels"))
+				.child(with_retry(
+					body.content(content),
+					"retry-channels",
+					&state,
+					false,
+					retry,
+				))
+				.child(SectionHeader::new("Categories"))
+				.into_any_element()
+		};
+		let callbacks = self.callbacks.clone();
+		feed_list(
+			&self.categories,
+			top,
+			|| skeletons(CATEGORY_SKELETONS, category_skeleton).into_any_element(),
+			"No matching categories.",
+			move |categories| {
+				let rows = categories
+					.iter()
+					.map(|category| CategoryRow::new(category.clone(), callbacks.clone()));
+				div().children(rows).into_any_element()
+			},
+			cx,
+		)
+		.size_full()
+		.into_any_element()
+	}
+}
+
+impl Render for SearchScreen {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.typed.is_none() {
+			window.focus(&self.input.read(cx).focus_handle().clone(), cx);
+			self.typed = Some(cx.subscribe_in(
+				&self.input,
+				window,
+				|this, _, event, window, cx| match event {
+					TextInputEvent::Changed => this.search(cx),
+					TextInputEvent::Submit { .. } => window.blur(cx),
+					_ => {}
+				},
+			));
+		}
+		let header = self.header(cx);
+		let content = if self.query.is_empty() {
+			hint(window, cx).into_any_element()
+		} else {
+			self.results(cx)
+		};
+		let scroll = self.categories.read(cx).scroll().clone();
+		screen(&scroll, header, content, window, cx)
+	}
+}
+
+/// What is shown before there is a query.
+fn hint(window: &Window, cx: &App) -> Div {
+	let color = color_scheme(window, cx).on_surface_variant;
+	div().size_full().safe_area_padding_at(Sides::TOP).child(
+		div()
+			.flex()
+			.flex_col()
+			.items_center()
+			.gap(spacing::MD)
+			.pt(CONTENT_TOP + spacing::XXXL)
+			.px(spacing::XXL)
+			.type_style(Theme::global(cx).typography.body_large)
+			.text_center()
+			.text_color(color)
+			.child(SEARCH.svg().size(px(40.)).text_color(color))
+			.child("Find channels and categories on Twitch."),
+	)
+}
+
+fn skeletons(count: usize, row: fn() -> Div) -> Div {
+	div().children((0..count).map(|_| row()))
+}

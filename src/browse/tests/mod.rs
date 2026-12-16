@@ -1,0 +1,697 @@
+#[path = "../../ui/tests/screen.rs"]
+#[expect(
+	dead_code,
+	clippy::duplicate_mod,
+	reason = "it is private to the tests of the widgets, which use the rest of it"
+)]
+mod screen;
+mod twitch;
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::native::{DragEnded, NodeId};
+use gpui::prelude::*;
+use gpui::{App, Entity, WindowAppearance};
+use gpui_native_wire::{Batch, NodeKind, Op};
+use serde_json::{Value, json};
+
+use self::screen::Screen;
+use self::twitch::{Request, Twitch};
+use super::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
+use crate::api::TwitchClient;
+use crate::ui::BrowseCategory;
+
+/// Stands for the version of a list after its last splice.
+const LATEST: u32 = u32::MAX;
+
+const RECOMMENDED: &str = "Recommended For You";
+const MOST_VIEWERS: &str = "Viewers: High to Low";
+const UNAVAILABLE: &str = "Twitch answered with HTTP status 503";
+
+/// A phone that shows one screen of Browse, and the Twitch that it talks to.
+struct Phone {
+	screen: Screen,
+	twitch: Twitch,
+	/// The requests that no test has looked at.
+	waiting: Vec<Request>,
+	/// Where the screen asked the app to go.
+	opened: Rc<RefCell<Vec<String>>>,
+	/// How often the user has edited the search field.
+	edits: u32,
+}
+
+impl Phone {
+	fn open<V: Render>(
+		new: impl FnOnce(TwitchClient, BrowseCallbacks, &mut App) -> Entity<V>,
+	) -> Self {
+		let twitch = Twitch::start();
+		let client = TwitchClient::with_endpoint(&twitch.endpoint).unwrap();
+		let opened = Rc::default();
+		let callbacks = callbacks(&opened);
+		let screen = Screen::with_state(
+			WindowAppearance::Dark,
+			|cx| new(client, callbacks, cx),
+			|view, _, _| view.clone(),
+		);
+		Self {
+			screen,
+			twitch,
+			waiting: Vec::new(),
+			opened,
+			edits: 0,
+		}
+	}
+
+	fn browse() -> Self {
+		let mut phone = Self::open(|client, callbacks, cx| {
+			cx.new(|cx| BrowseScreen::new(client, callbacks, cx))
+		});
+		phone.look_at(0..2);
+		phone
+	}
+
+	fn category() -> Self {
+		let chess = BrowseCategory {
+			id: "chess".into(),
+			name: "Chess".into(),
+			..BrowseCategory::default()
+		};
+		let mut phone = Self::open(|client, callbacks, cx| {
+			cx.new(|cx| CategoryStreamsScreen::new(client, chess, callbacks, cx))
+		});
+		phone.look_at(0..2);
+		phone
+	}
+
+	fn search() -> Self {
+		Self::open(|client, callbacks, cx| cx.new(|cx| SearchScreen::new(client, callbacks, cx)))
+	}
+
+	fn list(&self) -> NodeId {
+		self.screen.only(|view| view.kind == Some(NodeKind::List))
+	}
+
+	/// Has the host show the rows `rows` of the list.
+	fn look_at(&mut self, rows: Range<u32>) {
+		let list = self.list();
+		self.screen.app.list_range(list, LATEST, rows);
+		self.screen.sync();
+	}
+
+	/// Runs the app for a moment.
+	fn run(&mut self) {
+		let moment = self.screen.app.update(|cx| {
+			let executor = cx.background_executor();
+			executor.timer(Duration::from_millis(5))
+		});
+		self.screen.app.block_on(moment);
+		self.screen.sync();
+		self.waiting.extend(self.twitch.take_requests());
+	}
+
+	/// Runs the app until it has asked Twitch for `operation`.
+	fn request(&mut self, operation: &str) -> Request {
+		let start = Instant::now();
+		loop {
+			let mut waiting = self.waiting.iter();
+			if let Some(at) = waiting.position(|request| request.operation == operation) {
+				return self.waiting.remove(at);
+			}
+			assert!(
+				start.elapsed() < Duration::from_secs(10),
+				"the app asks for {operation}"
+			);
+			self.run();
+		}
+	}
+
+	/// Runs the app until it shows `text`.
+	fn wait_for(&mut self, text: &str) {
+		let start = Instant::now();
+		while !self.shows(text) {
+			let shown = self.screen.texts();
+			assert!(
+				start.elapsed() < Duration::from_secs(10),
+				"{shown:?} has {text:?}"
+			);
+			self.run();
+		}
+	}
+
+	/// Runs the app for long enough that it would have sent what it has to send.
+	fn assert_sends_nothing(&mut self) {
+		for _ in 0..20 {
+			self.run();
+		}
+		let sent: Vec<_> = self.waiting.iter().map(|sent| &sent.operation).collect();
+		assert!(sent.is_empty(), "the app asks for {sent:?}");
+	}
+
+	fn shows(&self, text: &str) -> bool {
+		self.screen.has(|view| view.text == text)
+	}
+
+	fn is_loading(&self) -> bool {
+		self.screen.has(|view| view.label == "Loading")
+	}
+
+	/// Those of the texts shown that `names` gives, in the order they are shown in.
+	fn shown_of(&self, names: &[&str]) -> Vec<&str> {
+		let mut shown = self.screen.texts();
+		shown.retain(|text| names.contains(text));
+		shown
+	}
+
+	fn type_text(&mut self, text: &str) {
+		let field = self
+			.screen
+			.only(|view| view.kind == Some(NodeKind::TextInput));
+		self.edits += 1;
+		self.screen.app.edit_text(field, self.edits, text);
+		self.screen.sync();
+	}
+
+	fn pull_to_refresh(&mut self) {
+		let area = self.screen.only(|view| view.drags.is_some());
+		let value = self.screen.view(area).drags.unwrap();
+		let all_the_way = DragEnded::Settled {
+			snap: None,
+			number: 1.,
+		};
+		self.screen.app.drag_ended(value, all_the_way);
+		self.screen.sync();
+	}
+
+	fn choose_sort(&mut self, from: &str, to: &str) {
+		self.screen.tap(from);
+		self.screen.tap(to);
+	}
+
+	fn take_opened(&self) -> Vec<String> {
+		self.opened.take()
+	}
+}
+
+fn callbacks(opened: &Rc<RefCell<Vec<String>>>) -> BrowseCallbacks {
+	let log = |what: &'static str| {
+		let opened = Rc::clone(opened);
+		move |name: &str| opened.borrow_mut().push(format!("{what} {name}"))
+	};
+	let (channel, stream, category) = (log("channel"), log("stream"), log("category"));
+	let (search, back) = (log("search"), log("back"));
+	BrowseCallbacks {
+		on_open_channel: Rc::new(move |login, _, _| channel(login)),
+		on_open_live_stream: Rc::new(move |stream_of, _, _| stream(&stream_of.login)),
+		on_open_category: Rc::new(move |opened, _, _| {
+			category(&format!("{} {}", opened.id, opened.name));
+		}),
+		on_open_search: Rc::new(move |_, _| search("")),
+		on_back: Rc::new(move |_, _| back("")),
+	}
+}
+
+/// A page of `nodes`, the cursor of each of which is its id.
+fn page(nodes: &[Value], has_next_page: bool) -> Value {
+	let edges = nodes
+		.iter()
+		.map(|node| json!({"cursor": node["id"], "node": node}));
+	json!({
+		"edges": edges.collect::<Vec<_>>(),
+		"pageInfo": {"hasNextPage": has_next_page},
+	})
+}
+
+fn categories(ids: Range<u32>) -> Vec<Value> {
+	ids.map(|id| category(&id.to_string())).collect()
+}
+
+fn category(name: &str) -> Value {
+	json!({
+		"id": name.to_lowercase(),
+		"displayName": name,
+		"boxArtURL": "https://cdn/{width}x{height}.jpg",
+		"viewersCount": 5000,
+	})
+}
+
+fn user(name: &str) -> Value {
+	json!({
+		"id": name.to_lowercase(),
+		"login": name.to_lowercase(),
+		"displayName": name,
+		"isPartner": true,
+		"profileImageURL": null,
+	})
+}
+
+fn stream(name: &str, viewers: u32) -> Value {
+	let mut broadcaster = user(name);
+	broadcaster["broadcastSettings"] = json!({"title": format!("{name} plays")});
+	json!({
+		"id": name.to_lowercase(),
+		"createdAt": "2026-01-01T00:00:00Z",
+		"viewersCount": viewers,
+		"previewImageURL": null,
+		"freeformTags": [],
+		"game": {"id": "chess", "displayName": "Chess"},
+		"broadcaster": broadcaster,
+	})
+}
+
+fn streams_of_category(streams: &[Value], has_next_page: bool) -> Value {
+	json!({"game": {"streams": page(streams, has_next_page)}})
+}
+
+/// The channels that a search finds, each with its stream if it is live.
+fn channels(found: &[(&str, Option<u32>)]) -> Value {
+	let edges = found.iter().map(|&(name, viewers)| {
+		let mut user = user(name);
+		user["stream"] = viewers.map_or(Value::Null, |viewers| stream(name, viewers));
+		json!({"node": {"content": {
+			"__typename": "SearchSuggestionChannel",
+			"isLive": viewers.is_some(),
+			"user": user,
+		}}})
+	});
+	json!({"searchSuggestions": {"edges": edges.collect::<Vec<_>>()}})
+}
+
+fn found_categories(names: &[&str], has_next_page: bool) -> Value {
+	let found: Vec<_> = names.iter().map(|name| category(name)).collect();
+	json!({"searchCategories": page(&found, has_next_page)})
+}
+
+#[test]
+fn pages_of_recommended_categories_that_overlap_show_each_category_once() {
+	let mut phone = Phone::browse();
+	assert!(phone.is_loading());
+	let first = phone.request("TopGames");
+	assert_eq!(first.variables["after"], Value::Null);
+	first.answer(&json!({"games": page(&categories(1..13), true)}));
+	phone.wait_for("1");
+	assert!(!phone.is_loading());
+
+	phone.look_at(0..6);
+	let list = phone.list();
+	phone.screen.app.list_at_start(list, LATEST, 0..4);
+	let second = phone.request("TopGames");
+	assert_eq!(second.variables["after"], "8");
+	second.answer(&json!({"games": page(&categories(9..21), false)}));
+	phone.wait_for("13");
+	phone.look_at(0..9);
+
+	let names: Vec<_> = (1..21).map(|id| id.to_string()).collect();
+	let names: Vec<_> = names.iter().map(String::as_str).collect();
+	assert_eq!(phone.shown_of(&names), names);
+}
+
+#[test]
+fn the_next_page_loads_once_the_user_nears_the_end() {
+	let mut phone = Phone::category();
+	let names: Vec<_> = (0..30).map(|at| format!("Ann{at}")).collect();
+	let streams: Vec<_> = names.iter().map(|name| stream(name, 1)).collect();
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&streams, true));
+	phone.wait_for("Ann0");
+	phone.look_at(0..32);
+	phone.assert_sends_nothing();
+
+	let list = phone.list();
+	phone.screen.app.list_scroll(list, LATEST, 20..28, 0.);
+	phone.screen.sync();
+	assert!(phone.is_loading());
+	let next = phone.request("GameStreams");
+	assert_eq!(next.variables["after"], "ann29");
+	next.answer(&streams_of_category(
+		&[stream("Ann29", 1), stream("Zoe", 1)],
+		false,
+	));
+	phone.wait_for("Zoe");
+	assert!(!phone.is_loading());
+	assert_eq!(phone.shown_of(&["Ann29", "Zoe"]), ["Ann29", "Zoe"]);
+	phone.assert_sends_nothing();
+}
+
+#[test]
+fn a_cursor_that_leads_back_ends_the_list() {
+	let mut phone = Phone::category();
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&[stream("Ann", 1)], true));
+	phone.request("GameStreams").answer(&streams_of_category(
+		&[stream("Bob", 1), stream("Ann", 1)],
+		true,
+	));
+	phone.wait_for("Bob");
+	phone.assert_sends_nothing();
+	assert_eq!(phone.shown_of(&["Ann", "Bob"]), ["Ann", "Bob"]);
+}
+
+#[test]
+fn another_order_takes_the_place_of_the_one_that_loads() {
+	let mut phone = Phone::category();
+	let recommended = phone.request("GameStreams");
+	assert_eq!(recommended.variables["id"], "chess");
+	assert_eq!(recommended.variables["options"]["sort"], "RELEVANCE");
+
+	phone.choose_sort(RECOMMENDED, MOST_VIEWERS);
+	recommended.assert_aborted();
+	assert!(phone.is_loading());
+	let sorted = phone.request("GameStreams");
+	assert_eq!(sorted.variables["options"]["sort"], "VIEWER_COUNT");
+	sorted.answer(&streams_of_category(
+		&[stream("Ann", 1), stream("Bob", 3), stream("Cat", 2)],
+		false,
+	));
+	phone.wait_for("Bob");
+	phone.look_at(0..5);
+	assert_eq!(phone.shown_of(&["Ann", "Bob", "Cat"]), [
+		"Bob", "Cat", "Ann"
+	]);
+	assert!(phone.shows(MOST_VIEWERS));
+}
+
+#[test]
+fn every_order_of_a_category_is_one_that_twitch_has() {
+	let mut phone = Phone::category();
+	phone.request("GameStreams").assert_still_runs();
+	let mut last = RECOMMENDED;
+	for (sort, value) in [
+		(MOST_VIEWERS, "VIEWER_COUNT"),
+		("Viewers: Low to High", "VIEWER_COUNT_ASC"),
+		("Recently Started", "RECENT"),
+		(RECOMMENDED, "RELEVANCE"),
+	] {
+		phone.choose_sort(last, sort);
+		last = sort;
+		let sorted = phone.request("GameStreams");
+		assert_eq!(sorted.variables["options"]["sort"], value);
+	}
+}
+
+#[test]
+fn a_pull_loads_again_and_keeps_what_is_shown_until_then() {
+	let mut phone = Phone::category();
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&[stream("Ann", 1)], true));
+	let next = phone.request("GameStreams");
+	phone.wait_for("Ann");
+
+	phone.pull_to_refresh();
+	next.assert_aborted();
+	let failing = phone.request("GameStreams");
+	assert_eq!(failing.variables["after"], Value::Null);
+	assert!(phone.shows("Ann"));
+	failing.fail();
+	phone.wait_for(UNAVAILABLE);
+
+	let next = phone.request("GameStreams");
+	assert_eq!(next.variables["after"], "ann");
+	next.answer(&streams_of_category(&[stream("Bob", 1)], false));
+	phone.look_at(0..3);
+	phone.wait_for("Bob");
+	assert!(phone.shows("Ann"));
+	assert!(phone.shows(UNAVAILABLE));
+
+	phone.pull_to_refresh();
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&[stream("Cat", 1)], false));
+	phone.wait_for("Cat");
+	assert_eq!(phone.shown_of(&["Ann", "Bob", "Cat"]), ["Cat"]);
+	assert!(!phone.shows(UNAVAILABLE));
+}
+
+#[test]
+fn a_page_that_does_not_load_waits_for_the_user_to_try_again() {
+	let mut phone = Phone::category();
+	phone.request("GameStreams").fail();
+	phone.wait_for(UNAVAILABLE);
+	assert!(!phone.is_loading());
+	phone.assert_sends_nothing();
+
+	phone.screen.tap("Try again");
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&[stream("Ann", 1)], true));
+	phone.wait_for("Ann");
+	assert!(!phone.shows(UNAVAILABLE));
+
+	let next = phone.request("GameStreams");
+	assert_eq!(next.variables["after"], "ann");
+	next.fail();
+	phone.wait_for(UNAVAILABLE);
+	phone.assert_sends_nothing();
+	assert!(phone.shows("Ann"));
+
+	phone.screen.tap("Try again");
+	let next = phone.request("GameStreams");
+	assert_eq!(next.variables["after"], "ann");
+	next.answer(&streams_of_category(&[stream("Bob", 1)], false));
+	phone.wait_for("Bob");
+	assert_eq!(phone.shown_of(&["Ann", "Bob"]), ["Ann", "Bob"]);
+	assert!(!phone.shows(UNAVAILABLE));
+}
+
+#[test]
+fn a_list_without_items_says_so() {
+	let mut phone = Phone::category();
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&[], false));
+	phone.wait_for("No live channels streaming Chess.");
+
+	let mut phone = Phone::browse();
+	phone
+		.request("TopGames")
+		.answer(&json!({"games": page(&[], false)}));
+	phone.wait_for("No categories found.");
+	phone
+		.request("TopStreams")
+		.answer(&json!({"streams": page(&[], false)}));
+	phone.screen.tap("Live Channels");
+	phone.look_at(0..2);
+	phone.wait_for("No live channels found.");
+}
+
+#[test]
+fn browse_keeps_both_of_its_lists() {
+	let mut phone = Phone::browse();
+	phone
+		.request("TopGames")
+		.answer(&json!({"games": page(&[category("Chess")], false)}));
+	phone
+		.request("TopStreams")
+		.answer(&json!({"streams": page(&[stream("Ann", 1)], false)}));
+	phone.wait_for("Chess");
+	assert!(!phone.shows("Ann"));
+
+	phone.screen.tap("Live Channels");
+	phone.look_at(0..2);
+	phone.wait_for("Ann");
+	phone.choose_sort(RECOMMENDED, MOST_VIEWERS);
+	let sorted = phone.request("TopStreams");
+	assert_eq!(sorted.variables["options"]["sort"], "VIEWER_COUNT");
+
+	phone.screen.tap("Categories");
+	phone.look_at(0..3);
+	assert!(phone.shows(RECOMMENDED));
+	assert!(phone.shows("Chess"));
+	phone.assert_sends_nothing();
+}
+
+#[test]
+fn browse_opens_what_is_tapped() {
+	let mut phone = Phone::browse();
+	phone
+		.request("TopGames")
+		.answer(&json!({"games": page(&[category("Chess")], false)}));
+	phone
+		.request("TopStreams")
+		.answer(&json!({"streams": page(&[stream("Ann", 1)], false)}));
+	phone.wait_for("Chess");
+	phone.screen.tap("Chess");
+	phone.screen.tap("Search Twitch");
+	assert_eq!(phone.take_opened(), ["category chess Chess", "search "]);
+
+	phone.screen.tap("Live Channels");
+	phone.look_at(0..2);
+	phone.wait_for("Ann");
+	phone.screen.tap("Ann");
+	phone.screen.tap("Ann plays");
+	phone.screen.tap("Chess");
+	assert_eq!(phone.take_opened(), [
+		"channel ann",
+		"stream ann",
+		"category chess Chess"
+	]);
+}
+
+#[test]
+fn a_category_goes_back_and_opens_its_streams() {
+	let mut phone = Phone::category();
+	phone
+		.request("GameStreams")
+		.answer(&streams_of_category(&[stream("Ann", 1)], false));
+	phone.wait_for("Ann");
+	phone.screen.tap("Ann plays");
+	phone.screen.tap("Back");
+	assert_eq!(phone.take_opened(), ["stream ann", "back "]);
+}
+
+#[test]
+fn a_screen_that_goes_aborts_its_requests() {
+	let mut phone = Phone::browse();
+	let requests = [phone.request("TopGames"), phone.request("TopStreams")];
+	drop(phone.screen);
+	for request in requests {
+		request.assert_aborted();
+	}
+}
+
+#[test]
+fn only_the_query_that_the_user_stops_at_is_sent() {
+	let mut phone = Phone::search();
+	for query in ["c", "ch", "che", "chess"] {
+		phone.type_text(query);
+	}
+	phone.look_at(0..2);
+	assert!(phone.is_loading());
+	let categories = phone.request("SearchCategories");
+	assert_eq!(categories.variables["query"], "chess");
+	let channels = phone.request("SearchChannels");
+	assert_eq!(channels.variables["queryFragment"], "chess");
+
+	phone.type_text("chess ");
+	phone.assert_sends_nothing();
+	categories.assert_still_runs();
+	channels.assert_still_runs();
+}
+
+#[test]
+fn a_new_query_aborts_the_requests_of_the_one_before_it() {
+	let mut phone = Phone::search();
+	phone.type_text("chess");
+	let old_categories = phone.request("SearchCategories");
+	let old_channels = phone.request("SearchChannels");
+
+	phone.type_text("go");
+	old_categories.assert_aborted();
+	old_channels.assert_aborted();
+	let categories = phone.request("SearchCategories");
+	assert_eq!(categories.variables["query"], "go");
+	categories.answer(&found_categories(&["Go"], false));
+	phone
+		.request("SearchChannels")
+		.answer(&channels(&[("Gopher", None)]));
+	phone.look_at(0..2);
+	phone.wait_for("Go");
+	phone.wait_for("Gopher");
+}
+
+#[test]
+fn results_of_the_query_before_are_gone_with_it() {
+	let mut phone = Phone::search();
+	phone.type_text("chess");
+	phone
+		.request("SearchCategories")
+		.answer(&found_categories(&["Chess"], false));
+	phone
+		.request("SearchChannels")
+		.answer(&channels(&[("Chesster", None)]));
+	phone.look_at(0..2);
+	phone.wait_for("Chess");
+	phone.wait_for("Chesster");
+	let box_art = "https://cdn/300x400.jpg";
+	assert!(phone.screen.has(|view| view.image == box_art));
+
+	phone.type_text("go");
+	assert_eq!(phone.shown_of(&["Chess", "Chesster"]), [""; 0]);
+	phone.look_at(0..2);
+	assert!(phone.is_loading());
+
+	phone.screen.tap("Clear");
+	assert!(phone.shows("Find channels and categories on Twitch."));
+	phone.assert_sends_nothing();
+}
+
+#[test]
+fn live_channels_are_found_before_those_that_are_offline() {
+	let mut phone = Phone::search();
+	phone.type_text("a");
+	phone.look_at(0..2);
+	phone
+		.request("SearchCategories")
+		.answer(&found_categories(&[], false));
+	phone.request("SearchChannels").answer(&channels(&[
+		("Ann", None),
+		("Abe", Some(2)),
+		("Amy", Some(3)),
+		("Ada", None),
+	]));
+	phone.wait_for("Ann");
+	assert_eq!(phone.shown_of(&["Ann", "Abe", "Amy", "Ada", "Offline"]), [
+		"Amy", "Abe", "Ann", "Offline", "Ada", "Offline"
+	]);
+	phone.wait_for("No matching categories.");
+
+	phone.screen.tap("Amy");
+	phone.screen.tap("Ann");
+	phone.screen.tap("Abe's channel");
+	phone.screen.tap("Back");
+	assert_eq!(phone.take_opened(), [
+		"stream amy",
+		"channel ann",
+		"channel abe",
+		"back "
+	]);
+}
+
+#[test]
+fn each_half_of_a_search_loads_on_its_own() {
+	let mut phone = Phone::search();
+	phone.type_text("chess");
+	phone.look_at(0..2);
+	phone.request("SearchChannels").fail();
+	phone.wait_for(UNAVAILABLE);
+	assert!(phone.is_loading());
+	phone
+		.request("SearchCategories")
+		.answer(&found_categories(&["Chess"], true));
+	phone.wait_for("Chess");
+	assert!(phone.shows(UNAVAILABLE));
+
+	let next = phone.request("SearchCategories");
+	assert_eq!(next.variables["after"], "chess");
+	next.answer(&found_categories(&["Chess", "Chessboxing"], false));
+	phone.wait_for("Chessboxing");
+	let found = ["Chess", "Chessboxing"];
+	assert_eq!(phone.shown_of(&found), found);
+
+	phone.screen.tap("Try again");
+	phone.request("SearchChannels").answer(&channels(&[]));
+	phone.wait_for("No matching channels.");
+	assert!(!phone.shows(UNAVAILABLE));
+	assert_eq!(phone.shown_of(&found), found);
+
+	phone.screen.tap("Chess");
+	assert_eq!(phone.take_opened(), ["category chess Chess"]);
+}
+
+#[test]
+fn the_keyboard_s_search_key_hides_the_keyboard() {
+	let mut phone = Phone::search();
+	let field = phone
+		.screen
+		.only(|view| view.kind == Some(NodeKind::TextInput));
+	phone.type_text("chess");
+	phone.screen.app.submit_text(field, phone.edits, "chess");
+	let batches = phone.screen.app.take_batches();
+	let mut batches = batches.iter().map(|bytes| Batch::parse(bytes).unwrap());
+	assert!(batches.any(|batch| batch.ops().any(|op| matches!(op, Op::Blur { .. }))));
+}
