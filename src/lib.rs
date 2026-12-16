@@ -11,48 +11,62 @@ pub mod player;
 pub mod settings;
 pub mod ui;
 
-use gpui::components::Theme;
 use gpui::material_symbols::MaterialSymbols;
 use gpui::native::{SystemBarIcons, WindowExt};
 use gpui::prelude::*;
 use gpui::{
-	App, Application, Entity, Result, Subscription, Window, WindowAppearance, WindowHandle,
+	App, Application, Entity, Result, Subscription, Task, TaskExt, Window, WindowHandle,
 	WindowOptions,
 };
 
 use crate::navigation::Shell;
+use crate::settings::PreferencesStore;
 
 #[gpui::native::main]
 fn main() {
-	Application::new().with_assets(MaterialSymbols).run(|cx| {
-		open(cx).expect("the app has no window yet");
-	});
+	Application::new()
+		.with_assets(MaterialSymbols)
+		.run(|cx| open(cx).detach_and_log_err(cx));
 }
 
 /// Root view of the Iris application.
 #[derive(Debug)]
 pub struct IrisApp {
 	shell: Entity<Shell>,
-	_appearance: Subscription,
+	_subscriptions: [Subscription; 2],
 }
 
 impl IrisApp {
-	fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-		show_system_bar_icons(window);
+	fn new(
+		preferences: &Entity<PreferencesStore>, window: &mut Window, cx: &mut Context<Self>,
+	) -> Self {
+		show_system_bar_icons(window, cx);
+		let mut theme = preferences.read(cx).preferences().theme;
 		Self {
-			shell: cx.new(Shell::new),
-			_appearance: cx.observe_window_appearance(window, |_, window, _| {
-				show_system_bar_icons(window);
-			}),
+			shell: cx.new(|cx| Shell::new(preferences, cx)),
+			_subscriptions: [
+				cx.observe_window_appearance(window, |_, window, cx| {
+					show_system_bar_icons(window, cx);
+				}),
+				cx.observe_in(preferences, window, move |_, preferences, window, cx| {
+					let chosen = preferences.read(cx).preferences().theme;
+					if chosen != theme {
+						theme = chosen;
+						ui::set_theme(theme, cx);
+						show_system_bar_icons(window, cx);
+					}
+				}),
+			],
 		}
 	}
 }
 
 /// Gives the system bars the icons that show on the theme's background.
-fn show_system_bar_icons(window: &mut Window) {
-	let icons = match window.appearance() {
-		WindowAppearance::Light | WindowAppearance::VibrantLight => SystemBarIcons::Dark,
-		WindowAppearance::Dark | WindowAppearance::VibrantDark => SystemBarIcons::Light,
+fn show_system_bar_icons(window: &mut Window, cx: &App) {
+	let icons = if ui::is_dark(window, cx) {
+		SystemBarIcons::Light
+	} else {
+		SystemBarIcons::Dark
 	};
 	window.set_status_bar_icons(icons);
 	window.set_navigation_bar_icons(icons);
@@ -64,28 +78,54 @@ impl Render for IrisApp {
 	}
 }
 
-/// Opens the Iris application window.
+/// Opens the Iris application window once it has read the user's preferences, so that the window
+/// shows in the theme that they chose from the start.
 ///
 /// # Errors
 ///
-/// Returns an error if the app already has a window.
-pub fn open(cx: &mut App) -> Result<WindowHandle<IrisApp>> {
-	Theme::set(ui::theme(), cx);
-	cx.open_window(WindowOptions::default(), |window, cx| {
-		cx.new(|cx| IrisApp::new(window, cx))
+/// The task returns an error if the app already has a window.
+pub fn open(cx: &App) -> Task<Result<WindowHandle<IrisApp>>> {
+	let preferences = PreferencesStore::load(cx);
+	cx.spawn(async move |cx| {
+		let preferences = preferences.await;
+		cx.update(|cx| {
+			ui::set_theme(preferences.preferences().theme, cx);
+			let preferences = cx.new(|_| preferences);
+			cx.open_window(WindowOptions::default(), |window, cx| {
+				cx.new(|cx| IrisApp::new(&preferences, window, cx))
+			})
+		})
 	})
 }
 
 #[cfg(test)]
 mod tests {
-	use gpui::native::{Environment, TestApp};
+	use gpui::WindowAppearance;
+	use gpui::native::{Environment, HostEvent, HostRequest, TestApp};
 	use gpui_native_wire::{Batch, Op, Prop, PropChange};
+	use serde_json::json;
 
 	use super::*;
 
-	fn launch() -> TestApp {
+	/// Launches the app on a phone in `appearance` that keeps `preferences`.
+	fn launch(appearance: WindowAppearance, preferences: Option<&str>) -> TestApp {
 		let mut app = TestApp::with_assets(MaterialSymbols);
-		app.update(open).expect("the app has no window yet");
+		app.environment_changed(Environment {
+			appearance,
+			..Environment::default()
+		});
+		let opened = app.update(|cx| open(cx));
+		for request in app.take_host_requests() {
+			let HostRequest::Call { request, name, .. } = request else {
+				panic!("the app reads its preferences before it opens, not {request:?}");
+			};
+			let stored = preferences.filter(|_| name == "gpui.read_preference");
+			app.send(HostEvent::Reply {
+				request,
+				value: json!(stored).to_string(),
+			});
+		}
+		app.block_on(opened).expect("the app has no window yet");
 		app
 	}
 
@@ -107,7 +147,7 @@ mod tests {
 
 	#[test]
 	fn launches_iris_root_screen() {
-		let mut app = launch();
+		let mut app = launch(WindowAppearance::Light, None);
 		assert!(app.find_tag("iris-title").is_some());
 		let batches = app.take_batches();
 		let has_text = batches.iter().any(|bytes| {
@@ -124,7 +164,7 @@ mod tests {
 
 	#[test]
 	fn the_system_bars_icons_show_on_the_systems_light_and_dark_themes() {
-		let mut app = launch();
+		let mut app = launch(WindowAppearance::Light, None);
 		assert_eq!(
 			system_bar_icons(&mut app),
 			Some((SystemBarIcons::Dark, SystemBarIcons::Dark))
@@ -137,5 +177,17 @@ mod tests {
 			system_bar_icons(&mut app),
 			Some((SystemBarIcons::Light, SystemBarIcons::Light))
 		);
+	}
+
+	#[test]
+	fn the_app_opens_in_the_theme_that_the_user_chose() {
+		for (theme, appearance, icons) in [
+			("light", WindowAppearance::Dark, SystemBarIcons::Dark),
+			("dark", WindowAppearance::Light, SystemBarIcons::Light),
+		] {
+			let preferences = json!({ "theme": theme }).to_string();
+			let mut app = launch(appearance, Some(&preferences));
+			assert_eq!(system_bar_icons(&mut app), Some((icons, icons)), "{theme}");
+		}
 	}
 }

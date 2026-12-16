@@ -1,7 +1,7 @@
 //! Iris's look: its theme, the measures and text styles of its layouts, and the widgets that its
 //! screens share.
 //!
-//! The app gives [`theme`] to [`Theme::set`](gpui::components::Theme::set) and serves
+//! The app calls [`set_theme`] and serves
 //! [`MaterialSymbols`](gpui::material_symbols::MaterialSymbols) as its assets before it opens its
 //! window. Every widget panics without the one, and has no icons without the other.
 
@@ -18,7 +18,7 @@ mod skeleton;
 pub mod spacing;
 mod stream;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod theme;
 pub mod typography;
 mod viewers;
@@ -32,5 +32,5 @@ pub use scroll_chrome::ScrollChrome;
 pub use section_body::{EmptyMessage, ErrorBanner, LoadState, SectionBody};
 pub use skeleton::Skeleton;
 pub use stream::{StreamCard, StreamCardSkeleton, StreamChannel, StreamSort, StreamSortSelector};
-pub use theme::{color_scheme, live_red, theme};
+pub use theme::{ThemeMode, color_scheme, is_dark, live_red, set_theme, theme};
 pub use viewers::compact_count;

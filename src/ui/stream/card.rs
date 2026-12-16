@@ -238,7 +238,7 @@ impl RenderOnce for StreamCardSkeleton {
 /// The card itself, which a stream and its placeholder fill alike.
 fn shell(id: impl Into<ElementId>, window: &Window, cx: &App) -> Stateful<Div> {
 	let scheme = color_scheme(window, cx);
-	let outline = if is_dark(window) { 0.14 } else { 0.34 };
+	let outline = if is_dark(window, cx) { 0.14 } else { 0.34 };
 	div()
 		.id(id)
 		.flex()

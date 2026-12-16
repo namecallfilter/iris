@@ -1,4 +1,4 @@
-mod screen;
+pub(crate) mod screen;
 
 use std::cell::{Cell, RefCell};
 use std::future;

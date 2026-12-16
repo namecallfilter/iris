@@ -2,19 +2,23 @@ package io.github.namecallfilter.iris
 
 import android.content.Intent
 import android.net.Uri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.github.namecallfilter.gpui.GpuiActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.regex.Pattern
 
 // The tests share the app's process, which keeps its tabs when an activity finishes, so each ends with the app as it starts.
 @RunWith(AndroidJUnit4::class)
@@ -92,6 +96,70 @@ class AppTest {
 		}
 	}
 
+	@Test
+	fun theChosenThemeAppliesAtOnceOverTheSystemOne() {
+		ActivityScenario.launch(GpuiActivity::class.java).use { scenario ->
+			selectTab("Settings")
+			for ((theme, hasDarkIcons) in listOf("Light" to true, "Dark" to false)) {
+				click(By.text(theme))
+				await(By.checked(true).hasDescendant(By.text(theme)))
+				instrumentation.waitForIdleSync()
+				scenario.onActivity {
+					val bars = WindowCompat.getInsetsController(it.window, it.window.decorView)
+					assertEquals("$theme has dark status bar icons", hasDarkIcons, bars.isAppearanceLightStatusBars)
+				}
+			}
+			click(By.text("System"))
+			await(By.checked(true).hasDescendant(By.text("System")))
+			selectTab("Following")
+		}
+	}
+
+	@Test
+	fun theAdProxiesAreValidatedReorderedAndRemoved() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			selectTab("Settings")
+			awaitTitle("settings-title", "Settings")
+			scroll(Direction.DOWN)
+
+			click(By.desc("Add proxy"))
+			enterProxy("http://one.example:8080/path")
+			await(By.text("Enter an HTTP proxy URL without a path."))
+			enterProxy("http://one.example:8080")
+			awaitGone(By.text("Save"))
+			click(By.desc("Add proxy"))
+			enterProxy("http://two.example:8080")
+			awaitGone(By.text("Save"))
+			scroll(Direction.DOWN)
+			assertEquals(listOf("one.example:8080", "two.example:8080"), proxies())
+
+			click(By.desc("Fallback 1 proxy options"))
+			click(By.text("Move up"))
+			awaitGone(By.text("Move up"))
+			assertEquals(listOf("two.example:8080", "one.example:8080"), proxies())
+
+			repeat(2) {
+				click(By.desc("Main proxy options"))
+				click(By.text("Remove"))
+				awaitGone(By.text("Remove"))
+			}
+			await(By.text("Add at least one HTTP proxy."))
+			scroll(Direction.UP)
+			selectTab("Following")
+		}
+	}
+
+	// `scrollUntil` would stop as soon as a part of the last section shows, since UiAutomator takes that for the end.
+	private fun scroll(direction: Direction) = repeat(3) { await(By.scrollable(true)).scroll(direction, 1f) }
+
+	private fun enterProxy(url: String) {
+		await(By.clazz("android.widget.EditText")).text = url
+		click(By.text("Save"))
+	}
+
+	/** The addresses in the list of proxies, from the top. */
+	private fun proxies() = device.findObjects(By.text(Pattern.compile("\\w+\\.example:8080"))).sortedBy { it.visibleBounds.top }.map { it.text }
+
 	private fun link(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 		.addCategory(Intent.CATEGORY_BROWSABLE)
 		.setPackage(instrumentation.targetContext.packageName)
@@ -101,15 +169,14 @@ class AppTest {
 	// The host makes the selected tab unclickable, as Compose does.
 	private fun tab(name: String): BySelector = By.clickable(true).hasDescendant(By.text(name))
 
-	private fun selectTab(name: String) {
-		val item = device.wait(Until.findObject(tab(name)), TIMEOUT)
-		checkNotNull(item) { "the navigation bar has a $name tab to select" }.click()
-	}
+	private fun selectTab(name: String) = click(tab(name))
 
-	private fun awaitTitle(tag: String, title: String) {
-		val shown = By.res(tag).hasDescendant(By.text(title))
-		assertTrue("$title is shown", device.wait(Until.hasObject(shown), TIMEOUT))
-	}
+	private fun click(selector: BySelector) = await(selector).click()
+
+	private fun await(selector: BySelector): UiObject2 =
+		checkNotNull(device.wait(Until.findObject(selector), TIMEOUT)) { "$selector is shown" }
+
+	private fun awaitTitle(tag: String, title: String) = await(By.res(tag).hasDescendant(By.text(title)))
 
 	private fun awaitGone(tag: String) = awaitGone(By.res(tag))
 

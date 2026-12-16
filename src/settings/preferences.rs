@@ -4,6 +4,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::settings::ProxyUrl;
+use crate::ui::ThemeMode;
+
 /// Everything the user can set. Each section falls back to its defaults on its own, so one that
 /// cannot be read leaves the others as the user set them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -48,16 +51,6 @@ impl Preferences {
 	}
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeMode {
-	/// Light or dark, as the system is.
-	#[default]
-	System,
-	Light,
-	Dark,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackPreferences {
@@ -85,9 +78,8 @@ impl Default for PlaybackPreferences {
 #[serde(default)]
 pub struct AdProxyPreferences {
 	pub enabled: bool,
-	/// The proxies' addresses as the user typed them, such as
-	/// `http://user:password@proxy.example:8080`, in the order in which they are tried.
-	pub urls: Vec<String>,
+	/// In the order in which they are tried.
+	pub urls: Vec<ProxyUrl>,
 }
 
 impl fmt::Debug for AdProxyPreferences {

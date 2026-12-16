@@ -1,15 +1,37 @@
 use gpui::components::{Navigator, Theme, TypeStyleExt};
 use gpui::native::{AccessibleElement, SafeAreaElement, Sides};
 use gpui::prelude::*;
-use gpui::{AnyView, ReadGlobal, SharedString, Window, div};
+use gpui::{AnyView, Entity, ReadGlobal, SharedString, Window, div};
 
 use crate::navigation::{Playback, Route, Tab};
+use crate::settings::{PreferencesStore, SettingsEvent, SettingsScreen};
 use crate::ui::color_scheme;
 
-/// The view of `route`.
-pub(super) fn screen(route: &Route, cx: &mut Context<Navigator<Route>>) -> AnyView {
-	let route = route.clone();
-	cx.new(|_| TitleScreen { route }).into()
+/// The view of `route`, where the user can change `preferences`.
+pub(super) fn screen(
+	route: &Route, preferences: &Entity<PreferencesStore>, cx: &mut Context<Navigator<Route>>,
+) -> AnyView {
+	match route {
+		Route::Tab(Tab::Settings) => settings_screen(preferences, cx).into(),
+		route => {
+			let route = route.clone();
+			cx.new(|_| TitleScreen { route }).into()
+		}
+	}
+}
+
+fn settings_screen(
+	preferences: &Entity<PreferencesStore>, cx: &mut Context<Navigator<Route>>,
+) -> Entity<SettingsScreen> {
+	let settings = cx.new(|cx| SettingsScreen::new(preferences, cx));
+	cx.subscribe(&settings, |navigator, settings, event, cx| match event {
+		SettingsEvent::SignIn => navigator.push(Route::Login, cx),
+		SettingsEvent::SignOut => {
+			settings.update(cx, |settings, cx| settings.set_account(None, cx));
+		}
+	})
+	.detach();
+	settings
 }
 
 /// A screen that shows only what it is.

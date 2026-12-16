@@ -60,7 +60,7 @@ impl ParentElement for ScrollChrome {
 impl RenderOnce for ScrollChrome {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let veil = Hsla::from(if is_dark(window) {
+		let veil = Hsla::from(if is_dark(window, cx) {
 			rgb(0x08_080a)
 		} else {
 			scheme.background
