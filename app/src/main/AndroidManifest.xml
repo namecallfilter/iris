@@ -12,10 +12,20 @@
 			android:value="iris" />
 		<activity
 			android:name="io.github.namecallfilter.gpui.GpuiActivity"
-			android:exported="true">
+			android:exported="true"
+			android:launchMode="singleTask">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
 				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+				<data android:scheme="https" />
+				<data android:host="twitch.tv" />
+				<data android:host="www.twitch.tv" />
+				<data android:host="m.twitch.tv" />
 			</intent-filter>
 		</activity>
 	</application>
