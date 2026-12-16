@@ -4,7 +4,7 @@ use std::fmt;
 use gpui::{Context, EventEmitter, Task};
 
 use crate::api::{ApiError, BlockUser, TwitchClient, User};
-use crate::chat::ChatMessage;
+use crate::chat::{ChatMessage, Reply};
 
 /// The users that the signed-in user has blocked since the app started.
 ///
@@ -52,6 +52,14 @@ impl BlockedUsersSet {
 	pub fn hides(&self, message: &ChatMessage) -> bool {
 		let sender = message.sender.as_ref();
 		sender.is_some_and(|sender| self.is_blocked(&sender.chatter.id))
+	}
+
+	/// Whether a blocked user sent the message that `reply` quotes, so that the quote is not to be
+	/// shown although the reply is.
+	#[must_use]
+	pub fn hides_parent(&self, reply: &Reply) -> bool {
+		let parent = reply.parent_sender.as_ref();
+		parent.is_some_and(|parent| self.is_blocked(&parent.id))
 	}
 
 	/// Blocks `user` here at once and on Twitch as soon as it answers.

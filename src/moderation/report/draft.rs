@@ -32,12 +32,28 @@ pub enum Step<'a> {
 	DeadEnd(DeadEnd),
 }
 
+/// A question that is answered by choosing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Question {
+	Content,
+	Reason,
+	Detail,
+}
+
 /// All answers that a report needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Answers<'a> {
 	pub content: &'a Content,
 	pub reason: &'a Reason,
 	pub detail: Option<&'a Reason>,
+}
+
+impl Answers<'_> {
+	/// Whether Twitch takes a report with these answers without an email address, where it wants
+	/// one.
+	pub fn can_be_anonymous(self) -> bool {
+		self.detail.is_some_and(|detail| detail.id == "csam")
+	}
 }
 
 /// What the user writes in a report.
@@ -116,14 +132,14 @@ impl Draft {
 		&self.choices.reasons[at]
 	}
 
-	/// Answers the question of the current [step](Self::step) with the choice at `at`, if it has
-	/// choices.
-	pub fn choose(&mut self, at: usize) {
-		let answer = match self.step() {
-			Step::Content(_) => &mut self.content,
-			Step::Reason(_) => &mut self.reason,
-			Step::Detail(_) => &mut self.detail,
-			Step::Statement(_) | Step::DeadEnd(_) => return,
+	/// Answers `question` with the choice at `at`, if that is what the current
+	/// [step](Self::step) asks.
+	pub fn choose(&mut self, question: Question, at: usize) {
+		let answer = match (question, self.step()) {
+			(Question::Content, Step::Content(_)) => &mut self.content,
+			(Question::Reason, Step::Reason(_)) => &mut self.reason,
+			(Question::Detail, Step::Detail(_)) => &mut self.detail,
+			_ => return,
 		};
 		*answer = Some(at);
 	}
@@ -148,37 +164,37 @@ impl Draft {
 		self.choices.needs_declaration
 	}
 
-	/// The report with `answers` and `statement`, or what is wrong with the statement.
-	pub fn report(
-		&self, answers: Answers<'_>, statement: Statement<'_>,
-	) -> Result<CreateReport, Problems> {
-		let detailed_reason = answers.detail.map(|detail| detail.id.clone());
-		let description = statement.description.trim();
-		let email = statement.email.trim();
+	/// What is wrong with `statement` in a report with `answers`.
+	pub fn problems(&self, answers: Answers<'_>, statement: Statement<'_>) -> Problems {
 		let mut problems = Problems {
-			description: description_problem(description),
+			description: description_problem(statement.description),
 			..Problems::default()
 		};
 		if self.needs_declaration() {
-			// Twitch lets nobody but them stay anonymous.
-			let can_be_anonymous = detailed_reason.as_deref() == Some("csam");
-			if !(is_email(email) || email.is_empty() && can_be_anonymous) {
+			let email = statement.email.trim();
+			if !(is_email(email) || email.is_empty() && answers.can_be_anonymous()) {
 				problems.email = Some("Enter a valid email address.");
 			}
 			if !statement.is_truthful {
 				problems.truthful = Some("Confirm this to send the report.");
 			}
 		}
-		if problems != Problems::default() {
-			return Err(problems);
+		problems
+	}
+
+	/// The report with `answers` and `statement`, unless the statement has problems.
+	pub fn report(&self, answers: Answers<'_>, statement: Statement<'_>) -> Option<CreateReport> {
+		if self.problems(answers, statement) != Problems::default() {
+			return None;
 		}
-		Ok(CreateReport {
+		let email = statement.email.trim();
+		Some(CreateReport {
 			user_id: self.user.id.clone(),
 			session_id: self.session_id.clone(),
 			content: answers.content.kind.clone(),
 			reason: answers.reason.id.clone(),
-			detailed_reason,
-			description: description.to_owned(),
+			detailed_reason: answers.detail.map(|detail| detail.id.clone()),
+			description: statement.description.trim().to_owned(),
 			declaration: self.needs_declaration().then(|| Declaration {
 				reporter_email: (!email.is_empty()).then(|| email.to_owned()),
 			}),
@@ -245,7 +261,7 @@ mod tests {
 			reasons: vec![reason("harassment", details)],
 			needs_declaration,
 		});
-		draft.choose(0);
+		draft.choose(Question::Reason, 0);
 		draft
 	}
 
@@ -253,13 +269,13 @@ mod tests {
 		let Step::Statement(answers) = draft.step() else {
 			panic!("the draft has all answers");
 		};
-		draft.report(answers, statement).err().unwrap_or_default()
+		draft.problems(answers, statement)
 	}
 
 	#[test]
 	fn a_question_with_one_answer_is_not_asked() {
 		let mut draft = draft(false);
-		draft.choose(1);
+		draft.choose(Question::Detail, 1);
 		assert!(matches!(draft.step(), Step::Statement(_)));
 		assert!(draft.undo());
 		assert!(matches!(draft.step(), Step::Detail(_)));
@@ -272,7 +288,7 @@ mod tests {
 	#[test]
 	fn a_description_is_as_long_as_twitch_counts() {
 		let mut draft = draft(false);
-		draft.choose(0);
+		draft.choose(Question::Detail, 0);
 		let longest = "\u{1F600}".repeat(MAX_DESCRIPTION / 2);
 		for (description, is_valid) in [
 			(" \n\t".to_owned(), false),
@@ -301,7 +317,7 @@ mod tests {
 			problems.email.is_none()
 		};
 		let mut draft = draft(true);
-		draft.choose(0);
+		draft.choose(Question::Detail, 0);
 		for email in ["me@example.com", " a.b+c@mail.example.org "] {
 			assert!(takes(&draft, email), "{email:?}");
 		}
@@ -320,7 +336,7 @@ mod tests {
 		}
 
 		draft.undo();
-		draft.choose(1);
+		draft.choose(Question::Detail, 1);
 		assert!(takes(&draft, ""), "these reports can be anonymous");
 		assert!(!takes(&draft, "me"));
 	}

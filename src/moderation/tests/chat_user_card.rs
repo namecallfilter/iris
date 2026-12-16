@@ -1,9 +1,11 @@
+use std::cell::Cell;
+
 use gpui::Subscription;
 
 use super::*;
 use crate::api::ChatUser;
 use crate::chat::{
-	ChatMessage, Chatter, MessageBody, MessageKind, Moderation, ModerationAction, NoticeKind,
+	self, ChatMessage, Chatter, MessageBody, MessageKind, Moderation, ModerationAction, NoticeKind,
 	Sender as MessageSender, UserNotice,
 };
 use crate::moderation::{BlockedUsersSet, ChatUserCard};
@@ -76,9 +78,14 @@ impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let blocked = self.blocked.read(cx);
 		let shown = (self.messages.iter()).filter(|message| !blocked.hides(message));
-		div()
-			.children(shown.map(|message| format!("> {}", message.body.text())))
-			.children(self.card.clone())
+		let messages = shown.map(|message| {
+			let reply = message.reply.as_ref();
+			let quote = reply.filter(|reply| !blocked.hides_parent(reply));
+			div()
+				.children(quote.map(|reply| format!("Re: {}", reply.parent_body.text())))
+				.child(format!("> {}", message.body.text()))
+		});
+		div().children(messages).children(self.card.clone())
 	}
 }
 
@@ -303,6 +310,48 @@ fn a_block_that_twitch_refuses_is_undone_and_can_be_tried_again() {
 	answer.send(block_answer("bob")).unwrap();
 	phone.until_says(NOT_BLOCKED);
 	assert_eq!(phone.chat(), ["> First", "> Hi Ann", "> Second"]);
+}
+
+#[test]
+fn a_block_that_fails_is_told_by_a_card_that_has_not_loaded() {
+	let is_first = Cell::new(true);
+	let (server, answer) = holding("BlockUser", move |_| {
+		if is_first.replace(false) {
+			profile("ann")
+		} else {
+			Reply::Never
+		}
+	});
+	let mut phone = Phone::signed_in(&server, Chat::new);
+	phone.until_says(CREATED);
+	phone.confirm_block();
+	phone.update(|chat, cx| chat.tap_user("Ann", cx));
+	answer.send(Reply::error("service error")).unwrap();
+	phone.until_says(NOT_BLOCKED);
+	assert!(phone.screen.has(|view| view.label == "Loading"));
+}
+
+#[test]
+fn a_reply_does_not_quote_a_blocked_user() {
+	let server = Server::script([profile("ann"), Reply::Never]);
+	let mut phone = Phone::signed_in(&server, |twitch, opened, cx| {
+		let mut chat = Chat::new(twitch, opened, cx);
+		let parent = &chat.messages[0];
+		let reply = chat::Reply {
+			parent_id: parent.id.clone(),
+			parent_sender: parent.sender.as_ref().map(|sender| sender.chatter.clone()),
+			parent_body: parent.body.clone(),
+			thread_id: parent.id.clone(),
+			thread_login: None,
+		};
+		Arc::make_mut(&mut chat.messages[1]).reply = Some(reply);
+		chat
+	});
+	phone.until_says(CREATED);
+	assert!(phone.says("Re: First"));
+	phone.confirm_block();
+	assert!(!phone.says("Re: First"));
+	assert_eq!(phone.chat(), ["> Hi Ann"]);
 }
 
 #[test]

@@ -111,13 +111,14 @@ impl ChattersSheet {
 			Ok(chatters) => {
 				self.state = LoadState::Loaded;
 				self.chatters = Some(chatters);
+				self.update_rows(cx);
 			}
 			Err(error) => {
 				log::warn!("loading the chatters failed: {error}");
 				self.state = LoadState::Failed("Couldn't load the chatters.".into());
+				cx.notify();
 			}
 		}
-		self.update_rows(cx);
 	}
 
 	fn update_rows(&mut self, cx: &mut Context<Self>) {
@@ -278,7 +279,13 @@ impl Render for ChattersSheet {
 					.child(self.header(window, cx))
 					.child(self.search_bar(window, cx))
 					.children(self.failure(cx))
-					.child(div().flex_1().min_h_0().child(self.chatters(cx))),
+					.child(
+						div()
+							.id("chatters")
+							.flex_1()
+							.min_h_0()
+							.child(self.chatters(cx)),
+					),
 			)
 	}
 }

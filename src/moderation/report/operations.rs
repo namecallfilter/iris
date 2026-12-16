@@ -184,9 +184,10 @@ impl Content {
 				}
 			}
 		}
+		let no_reasons = main_reasons.is_empty() && other_reasons.is_empty();
 		Self {
 			kind: content.kind,
-			dead_end: content.dead_end,
+			dead_end: content.dead_end.or(no_reasons.then_some(DeadEnd::Unknown)),
 			main_reasons,
 			other_reasons,
 		}

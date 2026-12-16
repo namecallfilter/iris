@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::native::NodeId;
+use gpui::native::{AttachmentId, Environment, HostEvent, NodeId};
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, WindowAppearance, div};
 use gpui_native_wire::{NodeKind, PropId};
@@ -58,6 +58,8 @@ struct Phone<V> {
 	opened: Opened,
 	/// How often the user has edited each field.
 	edits: HashMap<NodeId, u32>,
+	/// The last host, if the test holds the acknowledgements.
+	held_at: Option<AttachmentId>,
 }
 
 impl<V: Render> Phone<V> {
@@ -95,6 +97,7 @@ impl<V: Render> Phone<V> {
 			view: shown.unwrap(),
 			opened,
 			edits: HashMap::new(),
+			held_at: None,
 		}
 	}
 
@@ -103,7 +106,7 @@ impl<V: Render> Phone<V> {
 		let started = Instant::now();
 		loop {
 			self.screen.app.run_until_parked();
-			self.screen.sync();
+			self.sync();
 			if is_so(&self.screen) {
 				return;
 			}
@@ -126,6 +129,29 @@ impl<V: Render> Phone<V> {
 
 	fn tap(&mut self, text: &str) {
 		self.screen.tap(text);
+	}
+
+	/// Taps `text` twice before the phone has drawn what comes of the first tap.
+	fn tap_twice(&mut self, text: &str) {
+		let takes_taps = self.screen.taps(text).expect("the view takes taps");
+		self.screen.app.hold_acknowledgements();
+		self.screen.app.click(takes_taps);
+		self.screen.app.click(takes_taps);
+		self.held_at = Some(AttachmentId(1));
+		self.sync();
+	}
+
+	/// Takes in what the app shows. Once the test holds the acknowledgements, the app sends each
+	/// host only its first batch, which has all that is shown, so another host takes it.
+	fn sync(&mut self) {
+		if let Some(AttachmentId(last)) = &mut self.held_at {
+			*last += 1;
+			self.screen.app.send(HostEvent::Attached {
+				attachment: AttachmentId(*last),
+				environment: Environment::default(),
+			});
+		}
+		self.screen.sync();
 	}
 
 	fn update(&mut self, change: impl FnOnce(&mut V, &mut Context<V>)) {

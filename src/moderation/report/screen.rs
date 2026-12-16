@@ -12,7 +12,7 @@ use gpui::{
 };
 use uuid::Uuid;
 
-use super::draft::{Answers, Draft, MAX_DESCRIPTION, Problems, Statement, Step, length};
+use super::draft::{Answers, Draft, MAX_DESCRIPTION, Problems, Question, Statement, Step, length};
 use super::operations::{Content, Reason, ReportOptions};
 use super::page::{column, dead_end_page, paragraph, question, summary, title};
 use crate::api::{ApiError, TwitchClient, UserKeys, Users};
@@ -158,9 +158,9 @@ impl ReportScreen {
 		}
 	}
 
-	fn choose(&mut self, at: usize, cx: &mut Context<Self>) {
+	fn choose(&mut self, question: Question, at: usize, cx: &mut Context<Self>) {
 		if let Some(form) = self.open_form() {
-			form.draft.choose(at);
+			form.draft.choose(question, at);
 			form.shows_all_reasons = false;
 			cx.notify();
 		}
@@ -185,6 +185,9 @@ impl ReportScreen {
 		let State::Writing(form) = &mut self.state else {
 			return;
 		};
+		if form.is_sending() {
+			return;
+		}
 		let Step::Statement(answers) = form.draft.step() else {
 			return;
 		};
@@ -194,7 +197,7 @@ impl ReportScreen {
 			is_truthful: form.is_truthful,
 		};
 		form.shows_problems = true;
-		if let Ok(report) = form.draft.report(answers, statement) {
+		if let Some(report) = form.draft.report(answers, statement) {
 			let client = self.client.clone();
 			let request = cx.spawn(async move |this, cx| {
 				let sent = client.send(report).await;
@@ -250,7 +253,7 @@ impl ReportScreen {
 						.on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
 				)
 				.into_any_element(),
-			State::Writing(form) => self.form(form, window, cx),
+			State::Writing(form) => self.form(form, window, cx).into_any_element(),
 			State::Sent => self.confirmation(window, cx).into_any_element(),
 		}
 	}
@@ -267,31 +270,38 @@ impl ReportScreen {
 			)
 	}
 
-	fn form(&self, form: &Form, window: &Window, cx: &Context<Self>) -> AnyElement {
-		let page = match form.draft.step() {
+	fn form(&self, form: &Form, window: &Window, cx: &Context<Self>) -> Div {
+		match form.draft.step() {
 			Step::Content(contents) => {
 				let rows = contents.iter().enumerate();
-				let rows = rows.map(|(at, content)| choice(at, content.label(), None, cx));
+				let rows = rows
+					.map(|(at, content)| choice(Question::Content, at, content.label(), None, cx));
 				question("Where is the problem?", window, cx).children(rows)
 			}
 			Step::Reason(content) => reasons(form, content, window, cx),
 			Step::Detail(reason) => {
 				let rows = reason.details.iter().enumerate();
-				question("Can you give us more information?", window, cx)
-					.children(rows.map(|(at, detail)| reason_choice(at, detail, cx)))
+				question("Can you give us more information?", window, cx).children(
+					rows.map(|(at, detail)| reason_choice(Question::Detail, at, detail, cx)),
+				)
 			}
 			Step::Statement(answers) => self.statement(form, answers, window, cx),
 			Step::DeadEnd(dead_end) => dead_end_page(dead_end, window, cx),
+		}
+	}
+
+	/// The ID of what scrolls, which is another one for each step so that each starts at its top.
+	fn page_id(&self) -> &'static str {
+		let State::Writing(form) = &self.state else {
+			return "page";
 		};
-		// Each step is another element, so that it starts at its top.
-		let step = match form.draft.step() {
+		match form.draft.step() {
 			Step::Content(_) => "content",
 			Step::Reason(_) => "reason",
 			Step::Detail(_) => "detail",
 			Step::Statement(_) => "statement",
 			Step::DeadEnd(_) => "dead-end",
-		};
-		page.id(step).into_any_element()
+		}
 	}
 
 	fn statement(
@@ -305,11 +315,10 @@ impl ReportScreen {
 			is_truthful: form.is_truthful,
 		};
 		let problems = if form.shows_problems {
-			form.draft.report(answers, statement).err()
+			form.draft.problems(answers, statement)
 		} else {
-			None
+			Problems::default()
 		};
-		let problems = problems.unwrap_or_default();
 		let count = format!("{} / {MAX_DESCRIPTION}", length(description));
 		let prompt = if answers.reason.id == "other_illegality" {
 			"Why do you believe this content is illegal? You must cite the specific law you believe \
@@ -344,14 +353,16 @@ impl ReportScreen {
 					.w_full(),
 			)
 			.when(form.draft.needs_declaration(), |page| {
-				page.children(self.declaration(form, &problems, cx))
+				page.children(self.declaration(form, answers, &problems, cx))
 			})
 			.children(failure)
 			.child(div().flex().justify_center().child(submit))
 	}
 
 	/// The fields for what the EU's Digital Services Act wants.
-	fn declaration(&self, form: &Form, problems: &Problems, cx: &Context<Self>) -> [AnyElement; 2] {
+	fn declaration(
+		&self, form: &Form, answers: Answers<'_>, problems: &Problems, cx: &Context<Self>,
+	) -> [AnyElement; 2] {
 		let is_sending = form.is_sending();
 		let email = TextField::outlined("email", &self.email)
 			.label("Your email address")
@@ -360,8 +371,11 @@ impl ReportScreen {
 			.error(problems.email.is_some())
 			.disabled(is_sending)
 			.w_full();
-		let email = match problems.email {
-			Some(problem) => email.supporting_text(problem),
+		let anonymous = answers
+			.can_be_anonymous()
+			.then_some("You can leave this empty to stay anonymous.");
+		let email = match problems.email.or(anonymous) {
+			Some(text) => email.supporting_text(text),
 			None => email,
 		};
 		let truthful = ListItem::toggleable(
@@ -437,7 +451,7 @@ impl Render for ReportScreen {
 			.child(PageHeader::new(format!("Report {}", self.login)).on_back(back))
 			.child(
 				div()
-					.id("report-page")
+					.id(self.page_id())
 					.flex_1()
 					.min_h_0()
 					.overflow_y_scroll()
@@ -486,7 +500,7 @@ fn refusal(error: &ApiError) -> &'static str {
 }
 
 fn reasons(form: &Form, content: &Content, window: &Window, cx: &Context<ReportScreen>) -> Div {
-	let row = |&at: &usize| reason_choice(at, form.draft.reason_at(at), cx);
+	let row = |&at: &usize| reason_choice(Question::Reason, at, form.draft.reason_at(at), cx);
 	let is_complete = form.shows_all_reasons || content.main_reasons.is_empty();
 	let page = question("Why are you submitting this report?", window, cx)
 		.children(content.main_reasons.iter().map(row));
@@ -508,16 +522,25 @@ fn reasons(form: &Form, content: &Content, window: &Window, cx: &Context<ReportS
 	})
 }
 
-fn reason_choice(at: usize, reason: &Reason, cx: &Context<ReportScreen>) -> ListItem {
-	choice(at, reason.title.clone(), reason.description.clone(), cx)
+fn reason_choice(
+	question: Question, at: usize, reason: &Reason, cx: &Context<ReportScreen>,
+) -> ListItem {
+	choice(
+		question,
+		at,
+		reason.title.clone(),
+		reason.description.clone(),
+		cx,
+	)
 }
 
-/// A row that answers the current question with the choice at `at`.
+/// A row that answers `question` with the choice at `at`.
 fn choice(
-	at: usize, label: String, description: Option<String>, cx: &Context<ReportScreen>,
+	question: Question, at: usize, label: String, description: Option<String>,
+	cx: &Context<ReportScreen>,
 ) -> ListItem {
 	let item = ListItem::new(("choice", at), label)
-		.on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)));
+		.on_click(cx.listener(move |this, _, _, cx| this.choose(question, at, cx)));
 	match description.filter(|description| !description.is_empty()) {
 		Some(description) => item.supporting(description),
 		None => item,

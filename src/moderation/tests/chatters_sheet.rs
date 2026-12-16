@@ -1,5 +1,6 @@
 use super::*;
 use crate::moderation::ChattersSheet;
+use crate::ui::tests::screen::View;
 
 const NOBODY: &str = "No chatters found.";
 const FAILURE: &str = "Couldn't load the chatters.";
@@ -109,9 +110,16 @@ fn chatters_stay_when_they_do_not_load_again() {
 	phone.until_says("Chatters · 5");
 	assert!(!phone.says(FAILURE));
 
+	phone.rows(9);
+	let is_moderator = |view: &View| view.text == "mod_one";
+	let moderator = phone.screen.only(is_moderator);
 	phone.tap("Refresh");
 	phone.until_says(FAILURE);
-	assert!(phone.rows(9).contains(&"mod_one"));
+	assert_eq!(
+		phone.screen.only(is_moderator),
+		moderator,
+		"the list stays where it is scrolled to"
+	);
 	phone.tap(TRY_AGAIN);
 	phone.until_says("Chatters · 6");
 	assert!(!phone.says(FAILURE));

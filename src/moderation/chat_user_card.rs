@@ -87,7 +87,8 @@ impl ChatUserCard {
 			_blocked_changes: [
 				cx.observe(blocked, |_, _, cx| cx.notify()),
 				cx.subscribe(blocked, |this, _, failed: &BlockFailed, cx| {
-					if this.user().is_some_and(|user| user.id == failed.user.id) {
+					let login = &this.target.login;
+					if failed.user.login.eq_ignore_ascii_case(login) {
 						this.block_failed = Some(failed.clone());
 						cx.notify();
 					}

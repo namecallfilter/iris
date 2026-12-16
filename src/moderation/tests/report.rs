@@ -41,7 +41,11 @@ fn options(country: &str) -> Reply {
 	let detail = |id: &str, title: &str| json!({"id": id, "title": title, "description": null, "deadEndType": "REPORTABLE"});
 	let applicable =
 		|id: &str, visibility: &str| json!({"visibility": visibility, "reportReason": {"id": id}});
-	let threats = json!([detail("threat", "A threat"), null]);
+	let threats = json!([
+		detail("threat", "A threat"),
+		null,
+		detail("csam", "A child is harmed")
+	]);
 	Reply::data(&json!({"reportWizard": {
 		"reasons": {
 			"countryCode": country,
@@ -157,6 +161,48 @@ fn a_report_has_the_answers_to_twitchs_questions() {
 	assert_eq!(phone.opened.take(), ["back"]);
 }
 
+/// The host gives the app the taps on what it still shows until it has drawn what came of them.
+#[test]
+fn a_second_tap_before_the_next_page_is_drawn_does_nothing() {
+	let (server, _answer) = twitch_in("US");
+	let mut phone = Phone::signed_in(&server, screen);
+	phone.until_says(WHERE);
+	phone.tap_twice("Chat messages");
+	assert!(phone.says(WHY));
+
+	let (server, answer) = twitch_in("US");
+	let mut phone = Phone::describing(&server);
+	phone.write("Description", "Help");
+	phone.tap_twice(SEND);
+	assert_eq!(operation(&server.received()), "CreateReport");
+	answer.send(report_answer(None)).unwrap();
+	phone.until_says(THANKS);
+	assert_eq!(server.unseen(), 0);
+}
+
+#[test]
+fn each_question_starts_at_its_top() {
+	let (server, _answer) = twitch_in("US");
+	let mut phone = Phone::signed_in(&server, screen);
+	phone.until_says(WHERE);
+	let page = |phone: &Phone<_>| {
+		phone
+			.screen
+			.only(|view| view.kind == Some(NodeKind::ScrollY))
+	};
+	let mut pages = vec![page(&phone)];
+	for answer in ["Chat messages", "Harassment", "A threat"] {
+		phone.tap(answer);
+		pages.push(page(&phone));
+	}
+	for (at, page) in pages.iter().enumerate() {
+		assert!(
+			!pages[..at].contains(page),
+			"page {at} is scrolled on its own"
+		);
+	}
+}
+
 #[test]
 fn a_report_without_a_fitting_description_is_not_sent() {
 	let (server, _answer) = twitch_in("US");
@@ -195,6 +241,27 @@ fn a_report_from_the_eu_needs_an_email_address_and_a_declaration() {
 	let report = server.received();
 	let declaration = &report.body["variables"]["input"]["dsaArgs"];
 	assert_eq!(*declaration, json!({"reporterEmail": "me@example.com"}));
+}
+
+#[test]
+fn a_report_that_can_be_anonymous_says_so() {
+	let (server, _answer) = twitch_in("DE");
+	let mut phone = Phone::describing(&server);
+	let optional = "You can leave this empty to stay anonymous.";
+	assert!(!phone.says(optional));
+	phone.tap("Back");
+	phone.tap("A child is harmed");
+	assert!(phone.says(optional));
+	phone.write("Your email address", "me");
+	phone.tap(SEND);
+	assert!(phone.says("Enter a valid email address."));
+
+	phone.write("Your email address", "");
+	phone.write("Description", "Help");
+	phone.tap("I verify that the information filed is truthful");
+	phone.tap(SEND);
+	let report = server.received();
+	assert_eq!(report.body["variables"]["input"]["dsaArgs"], json!({}));
 }
 
 #[test]
@@ -253,6 +320,12 @@ fn twitch_takes_some_reports_elsewhere() {
 	phone.tap("Clip");
 	let says_where = |text: &&str| text.ends_with("report it from there.");
 	assert!(phone.screen.texts().iter().any(says_where));
+	phone.tap("Back");
+	phone.tap("Creator goal");
+	assert!(
+		phone.says("Twitch takes this report only on its website or in its own app."),
+		"there is no reason to choose"
+	);
 	phone.tap("Back");
 
 	phone.tap("Chat messages");

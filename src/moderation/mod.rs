@@ -3,8 +3,9 @@
 //!
 //! The app keeps one [`BlockedUsersSet`], as a block holds in every channel, and has it
 //! [forget](BlockedUsersSet::forget) the blocks when another user signs in. A chat observes it,
-//! leaves out the messages that it [hides](BlockedUsersSet::hides), and shows a [`ChatUserCard`]
-//! or a [`ChattersSheet`] until that asks to be closed. Dropping any of them aborts what it loads.
+//! leaves out the messages that it [hides](BlockedUsersSet::hides) and the quotes in replies to
+//! [those](BlockedUsersSet::hides_parent), and shows a [`ChatUserCard`] or a [`ChattersSheet`]
+//! until that asks to be closed. Dropping any of them aborts what it loads.
 
 mod blocked_users;
 mod chat_user_card;
