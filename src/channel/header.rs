@@ -2,7 +2,7 @@
 
 use gpui::components::{Theme, TypeStyleExt};
 use gpui::material_symbols::STAR;
-use gpui::native::AccessibleElement;
+use gpui::native::{Accessibility, AccessibleElement};
 use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px, svg};
 
@@ -109,7 +109,12 @@ fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 		.flex()
 		.items_center()
 		.gap(spacing::MD)
-		.child(avatar)
+		.child(
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(avatar),
+		)
 		.child(
 			div()
 				.flex()

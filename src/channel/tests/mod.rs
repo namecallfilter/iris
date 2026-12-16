@@ -13,7 +13,7 @@ mod server;
 #[path = "../../ui/tests/screen.rs"]
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
@@ -156,8 +156,7 @@ impl Page {
 
 	fn signed_in(server: &Server) -> Self {
 		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
-		let no_grant = Arc::new(|| Box::pin(async { None }) as _);
-		twitch.sign_in(Session::new("token", None, no_grant).unwrap());
+		sign_in(&twitch);
 		Self::open(twitch)
 	}
 
@@ -229,6 +228,15 @@ impl Page {
 		self.until(|screen| screen.texts().contains(&text));
 	}
 
+	/// Runs the app until it has sent `count` requests that the test has not looked at.
+	fn until_asked(&mut self, server: &Server, count: usize) {
+		let asked = Cell::new(0);
+		self.until(|_| {
+			asked.set(asked.get() + server.unseen());
+			asked.get() == count
+		});
+	}
+
 	fn says(&self, text: &str) -> bool {
 		self.screen.texts().contains(&text)
 	}
@@ -271,9 +279,24 @@ impl Page {
 		self.screen.sync();
 	}
 
+	/// Has the page load again, as the app does once the user has signed in or out.
+	fn refresh(&mut self) {
+		let shown = self.shown.clone();
+		self.screen.app.update(|cx| {
+			let channel = shown.read(cx).clone().unwrap();
+			channel.update(cx, ChannelScreen::refresh).detach();
+		});
+		self.screen.sync();
+	}
+
 	fn buttons(&self) -> usize {
 		self.screen.all(|view| view.is(PropId::Clickable)).len()
 	}
+}
+
+fn sign_in(twitch: &TwitchClient) {
+	let no_grant = Arc::new(|| Box::pin(async { None }) as _);
+	twitch.sign_in(Session::new("token", None, no_grant).unwrap());
 }
 
 fn refreshes(screen: &Screen) -> bool {
@@ -328,6 +351,12 @@ fn an_offline_channel_has_no_stream_to_open() {
 	page.until(|screen| screen.texts().contains(&"ANN") && screen.texts().contains(&FOLLOW));
 
 	assert!(!page.screen.has(|view| view.label == "Verified"));
+	let unspoken = (page.screen).all(|view| view.is(PropId::AccessibilityHidden));
+	assert_eq!(
+		unspoken.len(),
+		1,
+		"the picture has no more to say than the name"
+	);
 	assert_eq!(page.screen.texts(), [
 		"A",
 		"ANN",
@@ -366,16 +395,36 @@ fn a_user_who_is_signed_out_is_sent_to_sign_in_first() {
 	page.screen.tap(SIGN_IN);
 	assert_eq!(*page.opened.borrow(), ["login"]);
 
-	let no_grant = Arc::new(|| Box::pin(async { None }) as _);
-	let session = Session::new("token", None, no_grant).unwrap();
-	page.twitch.sign_in(session);
-	let shown = page.shown.clone();
-	page.screen.app.update(|cx| {
-		let channel = shown.read(cx).clone().unwrap();
-		channel.update(cx, ChannelScreen::refresh).detach();
-	});
+	sign_in(&page.twitch);
+	page.refresh();
+	assert!(!page.says(SIGN_IN), "they are signed in now");
 	page.until_says(FOLLOWING);
 	assert!(page.says("Subscribed"));
+}
+
+#[test]
+fn what_one_user_is_to_the_channel_is_not_shown_to_the_next() {
+	let mut viewer_requests = 0;
+	let server = Server::start(move |request| {
+		if operation(request) == "ChannelDetails" {
+			return details(&channel("ann", &[]));
+		}
+		viewer_requests += 1;
+		let fan = if viewer_requests <= 2 {
+			Fan::Subscriber
+		} else {
+			Fan::No
+		};
+		standing(request, &fan).unwrap()
+	});
+	let mut page = Page::signed_in(&server);
+	page.until_says(FOLLOWING);
+
+	sign_in(&page.twitch);
+	page.refresh();
+	assert!(!page.says(FOLLOWING) && !page.says("Subscribed"));
+	page.until_says(FOLLOW);
+	assert!(page.says("Not subscribed"));
 }
 
 #[test]
@@ -434,6 +483,33 @@ fn videos_load_page_by_page_without_repetitions() {
 }
 
 #[test]
+fn a_refresh_starts_again_from_the_first_page_of_videos() {
+	let mut is_refreshed = false;
+	let server = Server::start(move |request| {
+		let mut channel = channel("ann", &[]);
+		channel["videos"] = match cursor(request) {
+			None => page(&FIRST_PAGE, Some("1")),
+			Some("1") => page(&["i"], Some("2")),
+			Some("2") => page(&["j"], Some("3")),
+			Some(_) if is_refreshed => page(&["k"], None),
+			Some(_) => {
+				is_refreshed = true;
+				return Reply::Never;
+			}
+		};
+		details(&channel)
+	});
+	let mut page = Page::signed_out(&server);
+	page.until_says("Video a");
+	page.scroll(2, 3..10);
+	page.until_asked(&server, 4);
+
+	page.refresh();
+	server.aborted();
+	page.until_asked(&server, 4);
+}
+
+#[test]
 fn a_page_of_videos_that_does_not_load_waits_for_the_user() {
 	let mut attempts = 0;
 	let server = Server::start(move |request| {
@@ -481,6 +557,8 @@ fn a_follow_shows_at_once_and_stays_once_twitch_confirms_it() {
 	page.screen.tap(FOLLOW);
 	assert!(page.says(FOLLOWING));
 	assert_eq!(page.buttons(), buttons - 1, "it is not tapped again yet");
+	page.refresh();
+	assert!(page.says(FOLLOWING));
 
 	confirm.send(()).unwrap();
 	page.until(|screen| screen.all(|view| view.is(PropId::Clickable)).len() == buttons);
@@ -491,6 +569,50 @@ fn a_follow_shows_at_once_and_stays_once_twitch_confirms_it() {
 	let asked = server.received();
 	assert_eq!(operation(&asked), "FollowUser");
 	assert_eq!(asked.body["variables"]["targetID"], "id-ann");
+}
+
+#[test]
+fn a_refresh_does_not_undo_a_follow() {
+	let (confirm, confirmed) = mpsc::channel();
+	let mut viewer_requests = 0;
+	let server = Server::start(move |request| match operation(request) {
+		"ChannelDetails" => details(&channel("ann", &[])),
+		"FollowUser" => {
+			confirmed.recv().unwrap();
+			follow_answer(&json!(null))
+		}
+		_ => {
+			viewer_requests += 1;
+			if viewer_requests == 4 {
+				return Reply::Never;
+			}
+			standing(request, &Fan::No).unwrap()
+		}
+	});
+	let mut page = Page::signed_in(&server);
+	page.until_says(FOLLOW);
+	let buttons = page.buttons();
+	for _ in 0..3 {
+		server.received();
+	}
+
+	page.pull();
+	let mut viewer_requests = 0;
+	while viewer_requests < 2 {
+		if operation(&server.received()) != "ChannelDetails" {
+			viewer_requests += 1;
+		}
+	}
+	page.screen.tap(FOLLOW);
+	server.aborted();
+	page.until(|screen| !refreshes(screen));
+	assert!(page.says(FOLLOWING));
+
+	page.pull();
+	confirm.send(()).unwrap();
+	page.until(|screen| !refreshes(screen));
+	assert!(page.says(FOLLOWING));
+	assert_eq!(page.buttons(), buttons);
 }
 
 #[test]

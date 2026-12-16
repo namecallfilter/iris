@@ -70,7 +70,7 @@ impl ChannelScreen {
 		let scroll = cx.new(|cx| ListScroll::new(&list, cx));
 		let this = cx.weak_entity();
 		let on_refresh = move |cx: &mut App| {
-			let refreshed = this.update(cx, Self::refresh);
+			let refreshed = this.update(cx, Self::pulled);
 			// The page can go while it is being pulled.
 			refreshed.unwrap_or_else(|_| Task::ready(()))
 		};
@@ -144,10 +144,17 @@ impl ChannelScreen {
 	/// has signed in or out. The task ends when the channel is loaded, which dropping the task
 	/// does not stop.
 	pub fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
-		let loaded = self.store.update(cx, |store, cx| {
-			store.load_viewer(cx);
-			store.load(cx)
-		});
+		self.store.update(cx, ChannelStore::load_viewer);
+		self.load_channel(cx)
+	}
+
+	fn pulled(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		self.store.update(cx, ChannelStore::refresh_viewer);
+		self.load_channel(cx)
+	}
+
+	fn load_channel(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		let loaded = self.store.update(cx, ChannelStore::load);
 		cx.foreground_executor().spawn(loaded)
 	}
 

@@ -196,13 +196,20 @@ impl ChannelStore {
 		cx.notify();
 	}
 
-	/// Loads what the user is to the channel, unless that is changing.
+	/// Loads what the user is to the channel, unless that is changing. What another user was to it
+	/// is forgotten at once.
 	pub fn load_viewer(&mut self, cx: &mut Context<Self>) {
+		if !self.is_changing_follow {
+			self.viewer = Viewer::Loading;
+			self.refresh_viewer(cx);
+		}
+	}
+
+	/// Like [`Self::load_viewer`], for the same user: what they were to the channel stays until
+	/// the answer comes.
+	pub fn refresh_viewer(&mut self, cx: &mut Context<Self>) {
 		if self.is_changing_follow {
 			return;
-		}
-		if self.viewer == Viewer::Unknown {
-			self.viewer = Viewer::Loading;
 		}
 		let twitch = self.twitch.clone();
 		let subscription = ChannelSubscription {
@@ -280,7 +287,6 @@ impl ChannelStore {
 		match result {
 			Ok(()) => {}
 			Err(ApiError::SignedOut(_) | ApiError::SessionEnded) => {
-				self.viewer = Viewer::Loading;
 				self.load_viewer(cx);
 			}
 			Err(error) => {
