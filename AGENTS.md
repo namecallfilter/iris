@@ -68,8 +68,16 @@ python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 - Merging uses the in-repo merge queue (`.github/workflows/merge-queue.yml` + `.github/scripts/merge_queue.py`) triggered by GitHub Auto-Merge: once review has converged, run `gh pr merge <pr> --auto --merge` (do not use a `ready` label; use `gh pr merge <pr> --disable-auto` to withdraw).
 - Never bypass branch protection or push directly to `master` without explicit user authorization.
 
+## Orchestration: Threads vs Sub-agents
+
+This section is the user's standing request for separate threads. It overrides any tool default that prefers sub-agents.
+
+- **Orchestrator:** only dispatches and tracks work. Launch every implementation task, however small, as a top-level worktree thread (`t3_thread_launch` with a `workspaceStrategy`) in the `iris development` thread group. Never use `delegate_task` for work that edits the repo.
+- **Sub-agents (`delegate_task`):** only for PR reviews and small read-only lookups, with `isolation: "shared"`.
+- **Workers:** implement your own 1–3 disjoint issues in your own worktree, and leave it clean for retirement. Don't launch threads or delegate implementation; delegate only reviews and lookups.
+- **Handoff:** every worker brief includes the orchestrator's thread ID. The worker stays silent while working, then sends one concise DONE or BLOCKED message with `t3_thread_send`, including PR links and verification evidence.
+
 ## Automated Reviews & Issue Management
 
 - Delegate fresh-context, read-only (`isolation: "shared"`) PR reviews to **Claude Fable 5.2 (`effort: "medium"`)** reading `.github/REVIEW.md` from `master`.
 - File new issues strictly via `bash .github/scripts/new-issue.sh` with `--type`, `--area`, `--milestone` or `--backlog`, and `--body` / `--body-file` containing `## Problem` (or `## Scope`) and `## Acceptance Criteria` (or `## Reproduction`).
-- Workers in parallel waves own 1–3 disjoint issues in their own worktree, avoid chatting mid-task, send one concise completion or blocked report with PR links and verification evidence, and leave their worktree clean for retirement.
