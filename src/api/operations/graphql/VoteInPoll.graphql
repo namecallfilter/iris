@@ -1,0 +1,8 @@
+mutation VoteInPoll($input: VoteInPollInput!) {
+  voteInPoll(input: $input) {
+    error { code }
+    voter {
+      choices { pollChoice { id } }
+    }
+  }
+}

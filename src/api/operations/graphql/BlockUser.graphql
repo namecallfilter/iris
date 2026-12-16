@@ -1,0 +1,5 @@
+mutation BlockUser($targetUserID: ID!) {
+  blockUser(input: {targetUserID: $targetUserID}) {
+    targetUser { id }
+  }
+}

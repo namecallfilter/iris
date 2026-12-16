@@ -1,0 +1,5 @@
+mutation MakePrediction($input: MakePredictionInput!) {
+  makePrediction(input: $input) {
+    error { code }
+  }
+}

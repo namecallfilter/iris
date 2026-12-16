@@ -1,0 +1,10 @@
+query VodSeekMetadata($videoID: ID!) {
+  video(id: $videoID) {
+    seekPreviewsURL
+    muteInfo {
+      mutedSegmentConnection {
+        nodes { offset duration }
+      }
+    }
+  }
+}

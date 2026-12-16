@@ -1,0 +1,12 @@
+query AvailableChannelPoints($login: String!) {
+  user(login: $login) {
+    channel {
+      id
+      self {
+        communityPoints {
+          availableClaim { id }
+        }
+      }
+    }
+  }
+}

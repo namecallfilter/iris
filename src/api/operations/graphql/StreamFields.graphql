@@ -1,0 +1,12 @@
+fragment StreamFields on Stream {
+  id
+  createdAt
+  viewersCount
+  previewImageURL
+  freeformTags { name }
+  game { id displayName }
+  broadcaster {
+    ...UserFields
+    broadcastSettings { title }
+  }
+}

@@ -1,0 +1,11 @@
+query GameStreams($id: ID, $first: Int, $after: Cursor, $options: GameStreamOptions) {
+  game(id: $id) {
+    streams(first: $first, after: $after, options: $options) {
+      edges {
+        cursor
+        node { ...StreamFields }
+      }
+      pageInfo { hasNextPage }
+    }
+  }
+}

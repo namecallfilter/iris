@@ -1,0 +1,40 @@
+query Predictions($login: String!) {
+  user(login: $login) {
+    channel {
+      id
+      activePredictionEvents { ...PredictionFields }
+      lockedPredictionEvents { ...PredictionFields }
+      resolvedPredictionEvents(first: 1) {
+        edges {
+          node { ...PredictionFields }
+        }
+      }
+      self {
+        communityPoints { balance }
+        recentPredictions { event { id } outcome { id } points pointsWon }
+      }
+    }
+  }
+  currentUser {
+    id
+    predictionsSettings { hasAcceptedTOS }
+  }
+}
+fragment PredictionFields on PredictionEvent {
+  id
+  title
+  status
+  createdAt
+  endedAt
+  predictionWindowSeconds
+  winningOutcome { id }
+  self { restriction }
+  outcomes {
+    id
+    title
+    color
+    totalPoints
+    totalUsers
+    topPredictors { points user { displayName } }
+  }
+}

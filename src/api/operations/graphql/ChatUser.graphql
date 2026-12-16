@@ -1,0 +1,16 @@
+query ChatUser($login: String!, $channelID: ID!, $channelLogin: String!) {
+  targetUser: user(login: $login) {
+    ...UserFields
+    createdAt
+    chatColor
+    displayBadges(channelID: $channelID) { ...BadgeFields }
+    relationship(targetUserID: $channelID) {
+      followedAt
+      cumulativeTenure: subscriptionTenure(tenureMethod: CUMULATIVE) { months }
+      subscriptionBenefit { tier purchasedWithPrime }
+    }
+  }
+  channelViewer(userLogin: $login, channelLogin: $channelLogin) {
+    earnedBadges { ...BadgeFields }
+  }
+}

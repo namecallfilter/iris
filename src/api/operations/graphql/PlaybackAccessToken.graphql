@@ -1,0 +1,22 @@
+query PlaybackAccessToken(
+  $login: String!
+  $isLive: Boolean!
+  $vodID: ID!
+  $isVod: Boolean!
+) {
+  streamPlaybackAccessToken(
+    channelName: $login
+    params: {platform: "web", playerBackend: "mediaplayer", playerType: "site"}
+  ) @include(if: $isLive) {
+    value
+    signature
+    authorization { isForbidden forbiddenReasonCode }
+  }
+  videoPlaybackAccessToken(
+    id: $vodID
+    params: {platform: "web", playerBackend: "mediaplayer", playerType: "site"}
+  ) @include(if: $isVod) {
+    value
+    signature
+  }
+}

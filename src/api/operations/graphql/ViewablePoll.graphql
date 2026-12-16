@@ -1,0 +1,34 @@
+query ViewablePoll($login: String!) {
+  user(login: $login) {
+    id
+    self {
+      banStatus { isPermanent expiresAt }
+    }
+    channel {
+      self {
+        communityPoints { balance }
+      }
+    }
+    viewablePoll {
+      id
+      title
+      status
+      startedAt
+      durationSeconds
+      ownedBy { id }
+      votes { total }
+      choices { id title votes { total } }
+      settings {
+        multichoice { isEnabled }
+        communityPointsVotes { isEnabled cost }
+      }
+      self {
+        voter {
+          votes { base total }
+          choices { pollChoice { id } }
+        }
+      }
+    }
+  }
+  currentUser { id }
+}

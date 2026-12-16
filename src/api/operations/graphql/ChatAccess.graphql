@@ -1,0 +1,16 @@
+query ChatAccess($login: String!) {
+  user(login: $login) {
+    id
+    login
+    displayName
+    chatSettings { rules }
+    self {
+      follower { followedAt }
+      isModerator
+      isVIP
+      chatRestrictedReasons
+      lastRecentChatMessageAt
+      banStatus { isPermanent expiresAt }
+    }
+  }
+}

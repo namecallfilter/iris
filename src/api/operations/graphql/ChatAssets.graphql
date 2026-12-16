@@ -1,0 +1,19 @@
+query ChatAssets($login: String!) {
+  badges { ...BadgeFields }
+  emoteSet(id: "0") {
+    emotes { id token }
+  }
+  user(login: $login) {
+    ...UserFields
+    chatColor
+    broadcastBadges { ...BadgeFields }
+    subscriptionProducts {
+      emotes { id token }
+    }
+    channel {
+      localEmoteSets {
+        emotes { id token }
+      }
+    }
+  }
+}

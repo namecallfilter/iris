@@ -1,0 +1,11 @@
+query Users($ids: [ID!], $logins: [String!]) {
+  users(ids: $ids, logins: $logins) {
+    ...UserFields
+    lastBroadcast { startedAt }
+    broadcastSettings {
+      title
+      game { id displayName }
+    }
+    stream { ...StreamFields }
+  }
+}

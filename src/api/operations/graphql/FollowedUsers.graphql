@@ -1,0 +1,12 @@
+query FollowedUsers($first: Int, $after: Cursor) {
+  currentUser {
+    follows(first: $first, after: $after, order: ASC) {
+      edges {
+        cursor
+        followedAt
+        node { ...UserFields }
+      }
+      pageInfo { hasNextPage }
+    }
+  }
+}
