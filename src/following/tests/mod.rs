@@ -8,9 +8,11 @@ mod phone;
 mod server;
 
 use std::cell::RefCell;
+use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, SystemTime};
 
 use gpui::prelude::*;
@@ -146,6 +148,16 @@ where
 		};
 		reply.unwrap_or_else(|| panic!("the test expects no request like {request:?}"))
 	})
+}
+
+/// `reply`, which the server gives only once it is released.
+fn held(reply: Reply) -> (Sender<()>, impl Iterator<Item = Reply> + Send + 'static) {
+	let (release, released) = mpsc::channel();
+	let reply = iter::once_with(move || {
+		released.recv().unwrap();
+		reply
+	});
+	(release, reply)
 }
 
 fn user(id: &str) -> Value {
@@ -326,18 +338,16 @@ fn a_page_without_new_channels_is_followed_by_the_next() {
 
 #[test]
 fn a_page_that_does_not_load_can_be_asked_for_again() {
-	let pages = [
-		followed(["1"], Some("a")),
-		Reply::Status(503),
-		followed(["2"], None),
-	];
-	let server = serve([live(&[])], pages);
+	let (release, next) = held(followed(["2"], None));
+	let pages = [followed(["1"], Some("a")), Reply::Status(503)];
+	let server = serve([live(&[])], pages.into_iter().chain(next));
 	let mut tab = Tab::loaded(&server);
 	tab.wait_for_text(NO_MORE_LOADED);
 	assert!(tab.phone.has_text("Name1"));
 
 	tab.phone.tap("Try again");
 	assert!(tab.phone.has_label("Loading"));
+	release.send(()).unwrap();
 	tab.wait_for_text("Name2");
 	assert!(!tab.phone.has_text(NO_MORE_LOADED));
 	let asked = (0..4).map(|_| server.received().body["variables"]["after"].clone());
@@ -361,10 +371,9 @@ fn cursors_that_lead_in_circles_are_not_followed() {
 
 #[test]
 fn a_pull_loads_the_channels_again_while_they_stay() {
-	let server = serve([live(&[]), live(&["1"])], [
-		followed(["1"], None),
-		followed(["1", "2"], None),
-	]);
+	let (release, again) = held(followed(["1", "2"], None));
+	let followed = iter::once(followed(["1"], None)).chain(again);
+	let server = serve([live(&[]), live(&["1"])], followed);
 	let mut tab = Tab::loaded(&server);
 	let gradients = |tab: &Tab| tab.phone.count(|view| view.has_gradient);
 	let without_ring = gradients(&tab);
@@ -374,6 +383,7 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 	assert!(!tab.phone.has_label("Loading"));
 	assert!(tab.phone.has_text("Name1"));
 
+	release.send(()).unwrap();
 	tab.wait_for_text("Title1");
 	assert_eq!(tab.offline(), ["2"]);
 	assert_eq!(
@@ -386,27 +396,28 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 
 #[test]
 fn channels_that_do_not_load_can_be_asked_for_again() {
-	let server = serve([live(&[]), live(&[])], [
-		Reply::Status(503),
-		followed(["1"], None),
-	]);
+	let (release, again) = held(followed(["1"], None));
+	let followed = iter::once(Reply::Status(503)).chain(again);
+	let server = serve([live(&[]), live(&[])], followed);
 	let mut tab = Tab::signed_in(&server);
 	tab.wait_for_text(NOT_LOADED);
 	assert_eq!(tab.phone.texts(), [NOT_LOADED, "Try again", "Following"]);
 
 	tab.phone.tap("Try again");
 	assert!(tab.phone.has_label("Loading"));
+	release.send(()).unwrap();
 	tab.wait_for_text("Name1");
 	assert!(!tab.phone.has_text(NOT_LOADED));
 }
 
 #[test]
 fn channels_stay_if_they_do_not_load_again() {
-	let server = serve([live(&[]), live(&[]), live(&[])], [
-		followed(["1"], None),
-		Reply::error("service unavailable"),
-		followed(["2"], None),
-	]);
+	let (release, again) = held(followed(["2"], None));
+	let followed = [followed(["1"], None), Reply::error("service unavailable")];
+	let server = serve(
+		[live(&[]), live(&[]), live(&[])],
+		followed.into_iter().chain(again),
+	);
 	let mut tab = Tab::loaded(&server);
 	tab.phone.pull();
 	tab.wait_for_text(NOT_LOADED);
@@ -415,6 +426,7 @@ fn channels_stay_if_they_do_not_load_again() {
 
 	tab.phone.tap("Try again");
 	assert!(tab.phone.has_label("Loading"));
+	release.send(()).unwrap();
 	tab.wait_for_text("Name2");
 	assert_eq!(tab.offline(), ["2"]);
 }
@@ -453,20 +465,27 @@ fn signing_out_cancels_the_next_page_and_forgets_the_channels() {
 
 #[test]
 fn the_next_user_starts_at_the_top_of_the_list() {
-	let pages = [
-		followed(numbers(1..41), None),
-		followed(numbers(1..41), None),
-	];
-	let server = serve([live(&[]), live(&[])], pages);
-	let mut tab = Tab::loaded(&server);
-	tab.phone.scroll(20..30);
-	assert!(tab.phone.has_label("Scroll to top"));
+	for signs_out_first in [true, false] {
+		let pages = [
+			followed(numbers(1..41), None),
+			followed(numbers(1..41), None),
+		];
+		let server = serve([live(&[]), live(&[])], pages);
+		let mut tab = Tab::loaded(&server);
+		tab.phone.scroll(20..30);
+		assert!(tab.phone.has_label("Scroll to top"));
 
-	tab.update_store(FollowingStore::signed_out);
-	tab.sign_in();
-	tab.wait_for_text("Live");
-	assert!(!tab.phone.has_label("Scroll to top"));
-	assert_eq!(tab.phone.first_row(), 0);
+		if signs_out_first {
+			tab.update_store(FollowingStore::signed_out);
+		}
+		tab.sign_in();
+		tab.wait_for_text("Live");
+		assert!(
+			!tab.phone.has_label("Scroll to top"),
+			"signs out first: {signs_out_first}"
+		);
+		assert_eq!(tab.phone.first_row(), 0);
+	}
 }
 
 #[test]

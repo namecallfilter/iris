@@ -167,8 +167,9 @@ impl FollowingScreen {
 	fn update_rows(&mut self, cx: &mut Context<Self>) {
 		let pulled = self.pull.read(cx).is_refreshing();
 		let account = self.store.read(cx).account();
+		let shows_channels = account.is_some_and(|account| account.feed.is_some());
 		let rows = account.map_or_else(Vec::new, |account| Row::all(account, pulled));
-		if rows.is_empty() {
+		if !shows_channels {
 			self.scroll.update(cx, ListScroll::scroll_to_top);
 			self.list.reset(0);
 			self.rows.clear();
