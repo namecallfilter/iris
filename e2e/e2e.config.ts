@@ -60,7 +60,8 @@ function apksimProvider(prefix = 'iris'): DeviceProvider {
     name: 'apksim',
     async acquire(request) {
       await ensureDaemon({ stateDir });
-      const instance = `${prefix}-${request.slot}`;
+      const runTag = request.runId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'run';
+      const instance = `${prefix}-${runTag}-${request.slot}`;
       return {
         id: instance,
         deviceId: `apksim:${instance}`,

@@ -40,11 +40,9 @@ bash .github/scripts/android-checks.sh
 # ./gradlew :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -Pabis=x86_64
 
 # End-to-end tests (`e2e.com` + DroidSim/APKSim; Linux x86_64 or WSL after building app-debug.apk)
-bash .github/scripts/e2e.sh
-# Locally with Codex Astra 6.3 high (records agent steps into e2e/.e2e/cache/):
-# cd e2e && npx e2e run
-# CI / deterministic replay (zero model calls):
-# cd e2e && npx e2e run --strict-cache
+bash .github/scripts/e2e.sh          # instrumentation + deterministic e2e CI replay (zero model calls)
+bash .github/scripts/e2e.sh --ci     # deterministic e2e replay only (`npm run test:e2e:ci`)
+bash .github/scripts/e2e.sh --agent  # full e2e suite with Codex Astra 6.3 high (records into e2e/.e2e/cache/)
 # On Windows:
 # .\gradlew.bat :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -Pabis=x86_64
 # wsl.exe --exec bash .github/scripts/e2e.sh

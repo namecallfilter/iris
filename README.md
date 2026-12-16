@@ -25,10 +25,10 @@ bash .github/scripts/android-checks.sh
 bash .github/scripts/e2e.sh
 ```
 
-`e2e.sh` runs both Android instrumentation tests and the [`e2e`](https://e2e.com/) suite (`e2e/`, using `@e2e-dev/mobile` with `agent-device@0.22.5` on APKSim/DroidSim and `@e2e-dev/acp` with Codex Astra 6.3 `high`).
+`e2e.sh` sets up the pinned Android CLI (`ANDROID_CLI_APKSIM=1`), syncs `e2e/node_modules`, and runs both Android instrumentation tests and the [`e2e`](https://e2e.com/) suite (`e2e/`, using `@e2e-dev/mobile` with `agent-device@0.22.5` on APKSim/DroidSim and `@e2e-dev/acp` with Codex Astra 6.3 `high`).
 
-- **CI / deterministic replay (zero model calls):** `cd e2e && npm run test:e2e:ci`
-- **Local agentic E2E (Codex subscription):** `cd e2e && npm run test:e2e`
+- **CI / deterministic replay (zero model calls):** `bash .github/scripts/e2e.sh --ci`
+- **Local agentic E2E (Codex subscription):** `bash .github/scripts/e2e.sh --agent`
 - **Windows:** build APKs with `.\gradlew.bat :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -Pabis=x86_64` and run APKSim + `e2e` in WSL, or run instrumentation on a connected emulator/device with `.\gradlew.bat :app:connectedDebugAndroidTest -Pabis=x86_64`.
 
 See [AGENTS.md](AGENTS.md) for architecture boundaries, PR conventions, and the merge queue workflow.
