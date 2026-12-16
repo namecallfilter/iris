@@ -317,6 +317,10 @@ impl<'a> Connection<'a> {
 		let Some(sent) = self.unconfirmed.take() else {
 			return;
 		};
+		let (kind, text) = match sent.text.strip_prefix("/me ") {
+			Some(action) => (MessageKind::Action, action),
+			None => (MessageKind::Text, sent.text.as_str()),
+		};
 		let message = ChatMessage {
 			sender: Some(Sender {
 				chatter: Chatter {
@@ -327,9 +331,9 @@ impl<'a> Connection<'a> {
 				color: self.user.color,
 				badges: self.user.badges.clone(),
 			}),
-			body: MessageBody::new(sent.text.clone(), Vec::new()),
+			body: MessageBody::new(text.to_owned(), Vec::new()),
 			reply: sent.reply_to.as_deref().map(Reply::to),
-			..ChatMessage::new(id, Timestamp::now(), MessageKind::Text)
+			..ChatMessage::new(id, Timestamp::now(), kind)
 		};
 		self.state.send_if_modified(|state| state.receive(message));
 		sent.finish(Ok(()));

@@ -328,6 +328,24 @@ async fn sent_messages_appear_once_twitch_confirms_them() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn own_actions_look_like_those_of_others() {
+	let (chat, mut twitch) = start(Some(account()), Arc::default());
+	let mut irc = twitch.join().await;
+	until(&chat, |state| state.status == ChatStatus::Connected).await;
+	let sending = tokio::spawn(chat.send("/me waves", None));
+	let line = irc.receive().await.unwrap();
+	assert_eq!(line, "PRIVMSG #channel :/me waves\r\n");
+	irc.send("@id=mine :tmi.twitch.tv USERSTATE #channel\r\n")
+		.await;
+	assert_eq!(sending.await.unwrap(), Ok(()));
+	let state = chat.state();
+	let state = state.borrow();
+	let sent = state.history.find("mine").unwrap();
+	assert_eq!(sent.kind, MessageKind::Action);
+	assert_eq!(sent.body.text(), "waves");
+}
+
+#[tokio::test(start_paused = true)]
 async fn refused_and_unconfirmed_messages_are_reported() {
 	let (chat, mut twitch) = start(Some(account()), Arc::default());
 	assert_eq!(chat.send("early", None).await, Err(SendError::NotConnected));

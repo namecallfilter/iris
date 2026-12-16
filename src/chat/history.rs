@@ -69,10 +69,18 @@ impl ChatHistory {
 		true
 	}
 
-	/// Adds earlier messages where they belong, without those that are there already.
+	/// Adds earlier messages where they belong. Of those that are there already, it takes only the
+	/// moderation, which IRC doesn't repeat if it happened while the chat was disconnected.
 	pub(super) fn backfill(&mut self, messages: Vec<ChatMessage>) {
 		for mut message in messages {
 			if !self.ids.insert(message.id.clone()) {
+				let mut latest = self.messages.iter_mut().rev();
+				if message.moderation.is_some()
+					&& let Some(known) = latest.find(|known| known.id == message.id)
+					&& known.moderation.is_none()
+				{
+					Arc::make_mut(known).moderation = message.moderation;
+				}
 				continue;
 			}
 			for event in &self.moderations {
@@ -320,5 +328,28 @@ mod tests {
 			Some((message.id.as_str(), moderation.action))
 		});
 		assert_eq!(marked.collect::<Vec<_>>(), [("a1", ban), ("b1", deletion)]);
+	}
+
+	#[test]
+	fn backfill_tells_about_moderation_that_was_missed() {
+		let mut history = ChatHistory::new(10);
+		history.push(message_from("alice", "a1", 1));
+		history.push(message_from("bob", "b1", 2));
+		history.push(message_from("bob", "b2", 3));
+		history.moderate(event(chatter("alice"), ModerationAction::Ban, 4));
+		let deleted = |message| ChatMessage {
+			moderation: Some(Moderation {
+				action: ModerationAction::Delete,
+				at: Timestamp::from_second(5).unwrap(),
+			}),
+			..message
+		};
+		history.backfill(vec![
+			deleted(message_from("alice", "a1", 1)),
+			deleted(message_from("bob", "b1", 2)),
+			message_from("bob", "b2", 3),
+		]);
+		let (ban, deletion) = (ModerationAction::Ban, ModerationAction::Delete);
+		assert_eq!(actions(&history), [Some(ban), Some(deletion), None]);
 	}
 }
