@@ -1,0 +1,458 @@
+use std::rc::Rc;
+
+use gpui::components::{ColorScheme, TypeStyleExt};
+use gpui::material_symbols::LOCK;
+use gpui::prelude::*;
+use gpui::{
+	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, Size,
+	Stateful, UnderlineStyle, div, px, size,
+};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
+use super::super::assets::{ChatAssets, emote_url};
+use super::super::message::{ChatMessage, Chatter, MessageBody, MessageKind, PrivateNotice, Reply};
+use super::handlers::Handlers;
+use super::name_color::name_color;
+use super::notice_text::{
+	display_name, moderation_event, moderation_label, private_notice, restriction, sender_name,
+	user_notice,
+};
+use super::rich_text::{RichText, Target};
+use super::tokens::{Token, TokenKind, tokens};
+use crate::settings::{ChatPreferences, TimestampFormat};
+use crate::ui::{spacing, typography};
+
+const LINE_HEIGHT: f32 = 1.4;
+/// How tall an emote is in comparison to the text around it.
+const EMOTE_HEIGHT: f32 = 1.7;
+const BADGE_HEIGHT: f32 = 1.2;
+/// What a GIF is fit into.
+const GIF_SIZE: Size<Pixels> = size(px(200.), px(140.));
+
+/// What the look of messages depends on, apart from the messages.
+pub struct MessageLook<'a> {
+	pub preferences: ChatPreferences,
+	pub assets: &'a ChatAssets,
+	/// The signed-in user.
+	pub viewer: Option<&'a Chatter>,
+	pub handlers: &'a Handlers,
+	pub scheme: Rc<ColorScheme>,
+	pub is_dark: bool,
+	/// The system's, which pictures don't follow on their own.
+	pub font_scale: f32,
+}
+
+/// How the text of a message is written.
+#[derive(Clone, Copy)]
+struct BodyStyle {
+	text: HighlightStyle,
+	gif_size: Size<Pixels>,
+}
+
+impl MessageLook<'_> {
+	/// The row of `message` in the chat.
+	pub fn row(&self, message: &ChatMessage) -> Stateful<Div> {
+		let tokens = self.tokens(message);
+		let is_highlighted = self.is_highlighted(message, &tokens);
+		let background = if is_highlighted {
+			let tint = self.scheme.primary_container.alpha(0.45);
+			self.scheme.background.blend(tint)
+		} else {
+			self.scheme.background
+		};
+		div()
+			.id(ElementId::Name(message.id.clone().into()))
+			.flex()
+			.flex_col()
+			.w_full()
+			.px(spacing::MD)
+			.py(px(self.preferences.message_spacing / 2.))
+			.text_size(px(self.font_size()))
+			.line_height(px(self.font_size() * LINE_HEIGHT))
+			.text_color(self.scheme.on_surface)
+			.when(is_highlighted, |row| {
+				row.bg(background)
+					.border_l(px(3.))
+					.border_color(self.scheme.primary)
+			})
+			.children(self.content(message, &tokens, background))
+	}
+
+	/// One line with the start of `body`, after `prefix`. Nothing in it can be tapped, so links look
+	/// like the rest of the text.
+	pub fn preview(
+		&self, id: impl Into<ElementId>, prefix: &str, reply: Option<&Reply>, body: &MessageBody,
+	) -> AnyElement {
+		let mut tokens = tokens(body, |_| None);
+		tokens.retain(|token| !matches!(token.kind, TokenKind::Link { .. }));
+		let mut text = RichText::default();
+		text.push(prefix);
+		let style = BodyStyle {
+			text: HighlightStyle::default(),
+			gif_size: self.emote_size(),
+		};
+		self.push_body(&mut text, body, &tokens, reply, style);
+		div()
+			.w_full()
+			.truncate()
+			.text_size(px(self.font_size() - 2.))
+			.line_height(px(self.font_size() * LINE_HEIGHT))
+			.text_color(self.scheme.on_surface_variant)
+			.child(text.into_element(id, &Handlers::default()))
+			.into_any_element()
+	}
+
+	fn content(
+		&self, message: &ChatMessage, tokens: &[Token<'_>], background: Rgba,
+	) -> Vec<AnyElement> {
+		let mut content = Vec::new();
+		match &message.kind {
+			MessageKind::Moderation(event) => {
+				content.push(self.label(&moderation_event(event)));
+				return content;
+			}
+			MessageKind::Private(notice) => {
+				content.push(self.private_label());
+				content.push(self.private_text(notice));
+				return content;
+			}
+			MessageKind::Notice(notice) => {
+				let text = user_notice(notice);
+				if !text.is_empty() {
+					let text = div().font_weight(FontWeight::MEDIUM).child(text);
+					content.push(text.into_any_element());
+				}
+				if message.body.text().is_empty() {
+					return content;
+				}
+			}
+			MessageKind::Text | MessageKind::Action => {}
+		}
+		if let Some(moderation) = &message.moderation {
+			if !self.preferences.show_deleted_messages {
+				let text = restriction(&sender_name(message), moderation.action);
+				return vec![self.label(&text)];
+			}
+			content.push(self.label(&moderation_label(moderation)));
+		}
+		if message.is_first && self.preferences.highlight_first_messages {
+			content.push(self.label("First message in this chat"));
+		}
+		if message.is_highlighted {
+			content.push(self.label("Highlighted message"));
+		}
+		if let Some(reply) = &message.reply {
+			let parent = reply.parent_sender.as_ref().map(display_name);
+			let prefix = parent.map_or_else(
+				|| "Replying to: ".to_owned(),
+				|parent| format!("Replying to {parent}: "),
+			);
+			content.push(self.preview("parent", &prefix, None, &reply.parent_body));
+		}
+		let text = self.message_text(message, tokens, background);
+		content.push(text.into_element("text", self.handlers).into_any_element());
+		content
+	}
+
+	fn message_text(
+		&self, message: &ChatMessage, tokens: &[Token<'_>], background: Rgba,
+	) -> RichText {
+		let mut text = RichText::default();
+		if self.preferences.show_timestamps {
+			let time = clock_time(
+				message.sent_at,
+				TimeZone::system(),
+				self.preferences.timestamp_format,
+			);
+			text.push_styled(&format!("{time} "), self.muted());
+		}
+		self.push_sender(&mut text, message, background);
+		let mut style = HighlightStyle::default();
+		if message.moderation.is_some() {
+			style = self.muted();
+		} else if message.kind == MessageKind::Action {
+			style.color = Some(self.name_color(message, background).into());
+		}
+		if message.kind == MessageKind::Action {
+			style.font_style = Some(FontStyle::Italic);
+		}
+		let style = BodyStyle {
+			text: style,
+			gif_size: GIF_SIZE,
+		};
+		self.push_body(
+			&mut text,
+			&message.body,
+			tokens,
+			message.reply.as_ref(),
+			style,
+		);
+		text
+	}
+
+	fn push_sender(&self, text: &mut RichText, message: &ChatMessage, background: Rgba) {
+		let badges = message.sender.iter().flat_map(|sender| &sender.badges);
+		let images = badges.filter_map(|badge| self.assets.badge(badge));
+		if self.preferences.show_badges && self.preferences.twitch_badges {
+			let side = self.scaled(BADGE_HEIGHT * self.preferences.badge_scale);
+			for image in images {
+				text.push_image(&image.title, image.url.clone(), size(side, side));
+				text.push(" ");
+			}
+		}
+		let style = HighlightStyle {
+			color: Some(self.name_color(message, background).into()),
+			font_weight: Some(FontWeight::BOLD),
+			..HighlightStyle::default()
+		};
+		let name = sender_name(message);
+		match &message.sender {
+			Some(sender) => {
+				let target = Target::User(sender.chatter.login.clone());
+				text.push_target(&name, style, target);
+			}
+			None => text.push_styled(&name, style),
+		}
+		let separator = match message.kind {
+			MessageKind::Action => " ",
+			_ => ": ",
+		};
+		text.push(separator);
+	}
+
+	/// Adds `body`, of which `tokens` are, without the name that an answer to `reply` starts with.
+	fn push_body(
+		&self, text: &mut RichText, body: &MessageBody, tokens: &[Token<'_>],
+		reply: Option<&Reply>, style: BodyStyle,
+	) {
+		let parent = reply.and_then(|reply| reply.parent_sender.as_ref());
+		let mut tokens = tokens;
+		let mut start = 0;
+		if let Some(parent) = parent
+			&& let [
+				Token {
+					range,
+					kind: TokenKind::Mention { name },
+				},
+				rest @ ..,
+			] = tokens
+			&& range.start == 0
+			&& is_name_of(name, parent)
+		{
+			tokens = rest;
+			start = range.end;
+		}
+		let body = body.text();
+		for (index, token) in tokens.iter().enumerate() {
+			let before = &body[start..token.range.start];
+			text.push_styled(
+				if index == 0 {
+					before.trim_start()
+				} else {
+					before
+				},
+				style.text,
+			);
+			start = token.range.end;
+			let label = &body[token.range.clone()];
+			match &token.kind {
+				TokenKind::Emote { id } if self.shows_emotes() => {
+					let url = emote_url(id, self.is_dark);
+					text.push_image(label, url, self.emote_size());
+				}
+				TokenKind::Emote { .. } => text.push_styled(label, style.text),
+				TokenKind::Gif { url } => {
+					text.push_image(label, (*url).to_owned(), style.gif_size);
+				}
+				TokenKind::Mention { name } => {
+					let bold = HighlightStyle {
+						font_weight: Some(FontWeight::BOLD),
+						..style.text
+					};
+					match login_of(name, parent) {
+						Some(login) => text.push_target(label, bold, Target::User(login)),
+						None => text.push_styled(label, bold),
+					}
+				}
+				TokenKind::Link { url } => {
+					let link = HighlightStyle {
+						color: style.text.color.or(Some(self.scheme.primary.into())),
+						underline: Some(UnderlineStyle {
+							thickness: px(1.),
+							..UnderlineStyle::default()
+						}),
+						..style.text
+					};
+					text.push_target(label, link, Target::Url(url.clone()));
+				}
+			}
+		}
+		let rest = &body[start..];
+		text.push_styled(
+			if tokens.is_empty() {
+				rest.trim_start()
+			} else {
+				rest
+			},
+			style.text,
+		);
+	}
+
+	fn private_text(&self, notice: &PrivateNotice) -> AnyElement {
+		let mut text = RichText::default();
+		let body = MessageBody::new(private_notice(notice), Vec::new());
+		let style = BodyStyle {
+			text: HighlightStyle::default(),
+			gif_size: GIF_SIZE,
+		};
+		self.push_body(&mut text, &body, &tokens(&body, |_| None), None, style);
+		if let PrivateNotice::Callout {
+			link: Some(link), ..
+		} = notice
+		{
+			text.push(" ");
+			let style = HighlightStyle {
+				color: Some(self.scheme.primary.into()),
+				font_weight: Some(FontWeight::MEDIUM),
+				..HighlightStyle::default()
+			};
+			text.push_target(&link.label, style, Target::Url(link.url.clone()));
+		}
+		text.into_element("text", self.handlers).into_any_element()
+	}
+
+	fn private_label(&self) -> AnyElement {
+		let lock = LOCK.svg().size(px(self.font_size() - 2.));
+		div()
+			.flex()
+			.items_center()
+			.gap(spacing::XS)
+			.child(lock.text_color(self.scheme.on_surface_variant))
+			.child(self.label("Only visible to you"))
+			.into_any_element()
+	}
+
+	pub fn label(&self, text: &str) -> AnyElement {
+		div()
+			.type_style(typography::TILE_LABEL)
+			.font_weight(FontWeight::MEDIUM)
+			.text_color(self.scheme.on_surface_variant)
+			.child(text.to_owned())
+			.into_any_element()
+	}
+
+	fn tokens<'a>(&'a self, message: &'a ChatMessage) -> Vec<Token<'a>> {
+		// Twitch doesn't say which words are emotes in what the user sends from here.
+		let is_bare = message.body.media().is_empty() && self.is_own(message);
+		tokens(&message.body, |word| {
+			is_bare.then(|| self.assets.emote(word)).flatten()
+		})
+	}
+
+	fn is_own(&self, message: &ChatMessage) -> bool {
+		let sender = message.sender.as_ref();
+		let viewer = self.viewer;
+		sender.is_some_and(|sender| viewer.is_some_and(|viewer| viewer.id == sender.chatter.id))
+	}
+
+	fn is_highlighted(&self, message: &ChatMessage, tokens: &[Token<'_>]) -> bool {
+		let is_hidden = message.moderation.is_some() && !self.preferences.show_deleted_messages;
+		!is_hidden
+			&& (matches!(
+				message.kind,
+				MessageKind::Notice(_) | MessageKind::Private(_)
+			) || message.is_highlighted
+				|| self.preferences.highlight_first_messages && message.is_first
+				|| self.preferences.highlight_mentions && self.is_to_viewer(message, tokens))
+	}
+
+	/// Whether `message` mentions the user or answers them.
+	fn is_to_viewer(&self, message: &ChatMessage, tokens: &[Token<'_>]) -> bool {
+		let Some(viewer) = self.viewer.filter(|_| !self.is_own(message)) else {
+			return false;
+		};
+		let parent = message
+			.reply
+			.as_ref()
+			.and_then(|reply| reply.parent_sender.as_ref());
+		parent.is_some_and(|parent| parent.id == viewer.id)
+			|| tokens.iter().any(
+				|token| matches!(token.kind, TokenKind::Mention { name } if is_name_of(name, viewer)),
+			)
+	}
+
+	fn name_color(&self, message: &ChatMessage, background: Rgba) -> Rgba {
+		match &message.sender {
+			Some(sender) if message.moderation.is_none() => {
+				name_color(sender.color, &sender.chatter.login, background)
+			}
+			_ => self.scheme.on_surface_variant,
+		}
+	}
+
+	fn muted(&self) -> HighlightStyle {
+		HighlightStyle {
+			color: Some(self.scheme.on_surface_variant.into()),
+			..HighlightStyle::default()
+		}
+	}
+
+	const fn shows_emotes(&self) -> bool {
+		self.preferences.show_emotes && self.preferences.twitch_emotes
+	}
+
+	fn emote_size(&self) -> Size<Pixels> {
+		let side = self.scaled(EMOTE_HEIGHT * self.preferences.emote_scale);
+		size(side, side)
+	}
+
+	/// The length of a picture that is `factor` times as tall as the text.
+	fn scaled(&self, factor: f32) -> Pixels {
+		px(self.font_size() * self.font_scale * factor)
+	}
+
+	fn font_size(&self) -> f32 {
+		self.preferences.font_size * self.preferences.message_scale
+	}
+}
+
+fn clock_time(at: Timestamp, time_zone: TimeZone, format: TimestampFormat) -> String {
+	let format = match format {
+		TimestampFormat::TwentyFourHour => "%H:%M",
+		TimestampFormat::TwelveHour => "%-I:%M %p",
+	};
+	at.to_zoned_datetime(time_zone).strftime(format).to_string()
+}
+
+fn is_name_of(name: &str, chatter: &Chatter) -> bool {
+	name.eq_ignore_ascii_case(&chatter.login)
+		|| name.to_lowercase() == chatter.display_name.to_lowercase()
+}
+
+/// The login of whom `name` mentions. Only names in Latin letters are logins as well.
+fn login_of(name: &str, parent: Option<&Chatter>) -> Option<String> {
+	match parent {
+		Some(parent) if is_name_of(name, parent) => Some(parent.login.clone()),
+		_ => name.is_ascii().then(|| name.to_ascii_lowercase()),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use jiff::tz;
+
+	use super::*;
+
+	#[test]
+	fn the_time_is_told_in_the_user_s_time_zone_and_format() {
+		let at: Timestamp = "2026-01-01T18:05:00Z".parse().unwrap();
+		let time_zone = || TimeZone::fixed(tz::offset(-5));
+		for (format, text) in [
+			(TimestampFormat::TwentyFourHour, "13:05"),
+			(TimestampFormat::TwelveHour, "1:05 PM"),
+		] {
+			assert_eq!(clock_time(at, time_zone(), format), text);
+		}
+	}
+}

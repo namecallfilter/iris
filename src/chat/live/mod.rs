@@ -59,7 +59,7 @@ impl LiveChat {
 	}
 
 	/// Returns a chat that is up to date for as long as the returned future is polled.
-	fn prepare(
+	pub(super) fn prepare(
 		dial: Dial, channel: Channel, account: Option<ChatAccount>, source: Arc<dyn LiveChatSource>,
 	) -> (Self, impl Future<Output = ()> + Send + 'static) {
 		let status = match account {
@@ -143,7 +143,7 @@ impl LiveChat {
 	}
 }
 
-fn can_be_replied_to(message: &ChatMessage) -> bool {
+pub(super) fn can_be_replied_to(message: &ChatMessage) -> bool {
 	let is_local = matches!(
 		message.kind,
 		MessageKind::Private(_) | MessageKind::Moderation(_)
