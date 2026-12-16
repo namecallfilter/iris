@@ -1,5 +1,4 @@
 use std::fmt::{self, Debug, Formatter};
-use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -296,6 +295,4 @@ impl Operation for VodSeekMetadata {
 	}
 }
 
-impl Cacheable for VodSeekMetadata {
-	const TTL: Duration = Duration::from_mins(5);
-}
+impl Cacheable for VodSeekMetadata {}

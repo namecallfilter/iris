@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -43,11 +41,8 @@ pub trait Operation: Send + Sync + 'static {
 	}
 }
 
-/// An [`Operation`] whose output may be reused for a while.
-pub trait Cacheable: Operation {
-	/// How long an output stays fresh.
-	const TTL: Duration;
-}
+/// An [`Operation`] whose output may be reused for a minute.
+pub trait Cacheable: Operation {}
 
 /// Whether an [`Operation`] is sent with the user's credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

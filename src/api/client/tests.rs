@@ -416,7 +416,6 @@ fn only_network_and_server_failures_are_transient() {
 		(Reply::Status(429), "HTTP status 429", true),
 		(Reply::Status(503), "HTTP status 503", true),
 		(Reply::Status(401), "HTTP status 401", false),
-		(Reply::Status(302), "HTTP status 302", false),
 		(Reply::error("service error"), "service error", false),
 		(Reply::data(&json!(null)), "incomplete", false),
 		(Reply::Body("{}".to_owned()), "incomplete", false),
@@ -448,6 +447,17 @@ fn only_network_and_server_failures_are_transient() {
 	let error = wait(client.send(search("rust"))).unwrap_err();
 	assert!(matches!(error, ApiError::Transport(_)), "{error:?}");
 	assert!(error.is_transient());
+}
+
+#[test]
+fn redirects_are_not_followed() {
+	let elsewhere = Server::script([]);
+	let server = Server::script([Reply::Redirect(elsewhere.endpoint.clone())]);
+	let client = client(&server);
+	client.sign_in(session(no_grant()));
+	let error = wait(client.send(CurrentUser)).unwrap_err();
+	assert!(matches!(error, ApiError::Status(307)), "{error:?}");
+	assert_eq!(elsewhere.unseen(), 0);
 }
 
 #[test]

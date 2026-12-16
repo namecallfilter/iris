@@ -34,6 +34,8 @@ impl Request {
 pub enum Reply {
 	Body(String),
 	Status(u16),
+	/// Asks the client to send the same request to this URL.
+	Redirect(String),
 	/// Leaves the request without an answer until the client closes the connection.
 	Never,
 }
@@ -62,8 +64,9 @@ impl Server {
 					return;
 				}
 				let (status, body) = match reply(&request) {
-					Reply::Body(body) => (200, body),
-					Reply::Status(status) => (status, String::new()),
+					Reply::Body(body) => ("200 ".to_owned(), body),
+					Reply::Status(status) => (format!("{status} "), String::new()),
+					Reply::Redirect(url) => (format!("307 \r\nlocation: {url}"), String::new()),
 					Reply::Never => {
 						// The read ends once the client closes the connection, with or without
 						// an error.
@@ -75,7 +78,7 @@ impl Server {
 				let length = body.len();
 				write!(
 					stream,
-					"HTTP/1.1 {status} \r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+					"HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
 				)
 				.unwrap();
 			}

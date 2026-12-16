@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -8,7 +6,6 @@ use super::super::{ApiError, Auth, Cacheable, Operation, Page};
 use super::channels::{Stream, StreamFields, User};
 
 const PAGE_SIZE: u32 = 30;
-const TTL: Duration = Duration::from_mins(1);
 
 /// How many results each page of Twitch's recommendations repeats from the page before it.
 const RECOMMENDATION_OVERLAP: usize = 4;
@@ -127,9 +124,7 @@ impl Operation for TopGames {
 	}
 }
 
-impl Cacheable for TopGames {
-	const TTL: Duration = TTL;
-}
+impl Cacheable for TopGames {}
 
 /// The live streams of every category.
 ///
@@ -203,9 +198,7 @@ impl Operation for TopStreams {
 	}
 }
 
-impl Cacheable for TopStreams {
-	const TTL: Duration = TTL;
-}
+impl Cacheable for TopStreams {}
 
 /// The live streams of a category.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,9 +247,7 @@ impl Operation for GameStreams {
 	}
 }
 
-impl Cacheable for GameStreams {
-	const TTL: Duration = TTL;
-}
+impl Cacheable for GameStreams {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchCategories {
@@ -293,9 +284,7 @@ impl Operation for SearchCategories {
 	}
 }
 
-impl Cacheable for SearchCategories {
-	const TTL: Duration = TTL;
-}
+impl Cacheable for SearchCategories {}
 
 /// The channels that Twitch suggests for a query, all at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -400,6 +389,4 @@ impl Operation for SearchChannels {
 	}
 }
 
-impl Cacheable for SearchChannels {
-	const TTL: Duration = TTL;
-}
+impl Cacheable for SearchChannels {}

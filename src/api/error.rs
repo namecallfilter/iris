@@ -4,7 +4,7 @@ use thiserror::Error;
 /// Why a Twitch operation failed.
 ///
 /// Neither the messages nor the `Debug` output contain request headers, variables or response
-/// bodies, so an error can be logged.
+/// bodies, apart from Twitch's own words in [`Self::GraphQl`] and the code in [`Self::Rejected`].
 #[derive(Debug, Error)]
 pub enum ApiError {
 	#[error("{0} needs a signed-in Twitch session")]

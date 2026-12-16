@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -218,9 +216,7 @@ impl Operation for Users {
 	}
 }
 
-impl Cacheable for Users {
-	const TTL: Duration = Duration::from_mins(1);
-}
+impl Cacheable for Users {}
 
 /// A channel with a page of its past broadcasts, newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,9 +304,7 @@ impl Operation for ChannelDetails {
 	}
 }
 
-impl Cacheable for ChannelDetails {
-	const TTL: Duration = Duration::from_mins(1);
-}
+impl Cacheable for ChannelDetails {}
 
 /// The live streams of the channels that the user follows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

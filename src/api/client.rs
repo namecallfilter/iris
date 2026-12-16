@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 use std::{io, mem, thread};
 
 use parking_lot::Mutex;
@@ -128,7 +128,7 @@ impl TwitchClient {
 	/// Returns an error if the request fails or its answer has no output.
 	pub async fn cached<O: Cacheable>(&self, operation: O) -> Result<Arc<O::Output>, ApiError> {
 		let key = CacheKey::new(&operation);
-		let hit = (self.0.state.lock().cache).get::<O>(&key, Instant::now());
+		let hit = (self.0.state.lock().cache).get::<O>(&key, SystemTime::now());
 		if let Some(output) = hit {
 			return Ok(output);
 		}
@@ -155,7 +155,7 @@ impl TwitchClient {
 		if !(is_personal && session_changed) {
 			state
 				.cache
-				.insert::<O>(key, Arc::clone(&output), Instant::now());
+				.insert::<O>(key, Arc::clone(&output), SystemTime::now());
 		}
 		Ok(output)
 	}
