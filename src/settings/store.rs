@@ -1,13 +1,21 @@
-use gpui::native::{AppExt, ReadPreference, WritePreference};
+use std::mem;
+
+use gpui::native::{
+	AppExt, HostCall, HostError, ReadPreference, ReadSecret, WritePreference, WriteSecret,
+};
 use gpui::prelude::*;
 use gpui::{App, Task, TaskExt};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::settings::Preferences;
 
 const KEY: &str = "preferences";
+const AD_PROXY_KEY: &str = "ad_proxy";
 
-/// The user's preferences, kept as JSON in Android's `SharedPreferences`. Views observe its entity
-/// for changes.
+/// The user's preferences, kept as JSON in Android's `SharedPreferences`, apart from the ad proxies:
+/// their addresses can have a password, so they are a secret, which Android encrypts and does not
+/// back up. Views observe the store's entity for changes.
 #[derive(Debug)]
 pub struct PreferencesStore {
 	preferences: Preferences,
@@ -18,17 +26,11 @@ impl PreferencesStore {
 	/// read.
 	pub fn load(cx: &App) -> Task<Self> {
 		let stored = cx.call_host(&ReadPreference { key: KEY });
+		let ad_proxy = cx.call_host(&ReadSecret { key: AD_PROXY_KEY });
 		cx.foreground_executor().spawn(async move {
-			let preferences = match stored.await {
-				Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|error| {
-					log::error!("the stored preferences are not JSON: {error}");
-					Preferences::default()
-				}),
-				Ok(None) => Preferences::default(),
-				Err(error) => {
-					log::error!("the preferences could not be read: {error}");
-					Preferences::default()
-				}
+			let preferences = Preferences {
+				ad_proxy: parsed(AD_PROXY_KEY, ad_proxy.await),
+				..parsed(KEY, stored.await)
 			};
 			Self {
 				preferences: preferences.clamped(),
@@ -49,20 +51,46 @@ impl PreferencesStore {
 		if changed == self.preferences {
 			return;
 		}
-		self.preferences = changed;
+		let before = mem::replace(&mut self.preferences, changed);
 		cx.notify();
-		self.keep(cx);
-	}
-
-	fn keep(&self, cx: &App) {
-		let json =
-			serde_json::to_string(&self.preferences).expect("the preferences have string keys");
-		let write = cx.call_host(&WritePreference {
+		let preferences = cx.call_host(&WritePreference {
 			key: KEY,
-			value: Some(&json),
+			value: Some(&to_json(&self.preferences)),
 		});
-		cx.foreground_executor().spawn(write).detach_and_log_err(cx);
+		keep(preferences, cx);
+		if self.preferences.ad_proxy != before.ad_proxy {
+			let ad_proxy = cx.call_host(&WriteSecret {
+				key: AD_PROXY_KEY,
+				value: Some(&to_json(&self.preferences.ad_proxy)),
+			});
+			keep(ad_proxy, cx);
+		}
 	}
+}
+
+fn parsed<T: DeserializeOwned + Default>(
+	key: &str, stored: Result<Option<String>, HostError>,
+) -> T {
+	match stored {
+		Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|_| {
+			// The error can quote what is stored, such as a proxy's password.
+			log::error!("the stored {key} cannot be parsed");
+			T::default()
+		}),
+		Ok(None) => T::default(),
+		Err(error) => {
+			log::error!("the stored {key} cannot be read: {error}");
+			T::default()
+		}
+	}
+}
+
+fn to_json(value: &impl Serialize) -> String {
+	serde_json::to_string(value).expect("the preferences have string keys")
+}
+
+fn keep(write: HostCall<()>, cx: &App) {
+	cx.foreground_executor().spawn(write).detach_and_log_err(cx);
 }
 
 #[cfg(test)]
@@ -72,37 +100,52 @@ mod tests {
 	use serde_json::{Value, json};
 
 	use super::*;
-	use crate::settings::{ChatPreferences, PlaybackPreferences, ThemeMode, TimestampFormat};
+	use crate::settings::{
+		AdProxyPreferences, ChatPreferences, PlaybackPreferences, ThemeMode, TimestampFormat,
+	};
 
-	fn loaded(answer: impl FnOnce(RequestId) -> HostEvent) -> (TestApp, Entity<PreferencesStore>) {
+	type Stored<'a> = Result<Option<&'a str>, HostError>;
+
+	fn answer(app: &mut TestApp, request: RequestId, stored: Stored<'_>) {
+		app.send(match stored {
+			Ok(stored) => HostEvent::Reply {
+				request,
+				value: json!(stored).to_string(),
+			},
+			Err(error) => HostEvent::RequestFailed { request, error },
+		});
+	}
+
+	fn loaded(
+		preferences: Stored<'_>, ad_proxy: Stored<'_>,
+	) -> (TestApp, Entity<PreferencesStore>) {
 		let mut app = TestApp::new();
 		let store = app.update(|cx| PreferencesStore::load(cx));
 		let requests = app.take_host_requests();
 		let [
 			HostRequest::Call {
-				request,
+				request: preferences_request,
 				name: "gpui.read_preference",
+				..
+			},
+			HostRequest::Call {
+				request: ad_proxy_request,
+				name: "gpui.read_secret",
 				..
 			},
 		] = requests[..]
 		else {
-			panic!("the store reads the preferences, not {requests:?}");
+			panic!("the store reads the preferences and the ad proxies, not {requests:?}");
 		};
-		app.send(answer(request));
+		answer(&mut app, preferences_request, preferences);
+		answer(&mut app, ad_proxy_request, ad_proxy);
 		let store = app.block_on(store);
 		let store = app.update(|cx| cx.new(|_| store));
 		(app, store)
 	}
 
-	fn loaded_from(stored: Option<&str>) -> (TestApp, Entity<PreferencesStore>) {
-		loaded(|request| HostEvent::Reply {
-			request,
-			value: json!(stored).to_string(),
-		})
-	}
-
-	fn preferences(stored: Option<&str>) -> Preferences {
-		let (mut app, store) = loaded_from(stored);
+	fn preferences(stored: Stored<'_>, ad_proxy: Stored<'_>) -> Preferences {
+		let (mut app, store) = loaded(stored, ad_proxy);
 		app.update(|cx| store.read(cx).preferences().clone())
 	}
 
@@ -112,29 +155,26 @@ mod tests {
 		app.update(|cx| store.update(cx, |store, cx| store.update(change, cx)));
 	}
 
-	/// What the app has had the host keep since the last call.
-	fn kept(app: &mut TestApp) -> Vec<String> {
-		let requests = app.take_host_requests();
-		let writes = requests.into_iter().filter_map(|request| match request {
-			HostRequest::Call {
-				name: "gpui.write_preference",
-				arguments,
-				..
-			} => Some(arguments),
-			_ => None,
-		});
-		writes
-			.map(|arguments| {
+	/// What the app has had the host keep since the last call, each with the method that keeps it.
+	fn kept(app: &mut TestApp) -> Vec<(&'static str, String)> {
+		let requests = app.take_host_requests().into_iter();
+		requests
+			.map(|request| {
+				let HostRequest::Call {
+					name, arguments, ..
+				} = request
+				else {
+					panic!("the store only writes, not {request:?}");
+				};
 				let arguments: Value = serde_json::from_str(&arguments).unwrap();
-				assert_eq!(arguments["key"], KEY);
-				arguments["value"].as_str().unwrap().to_owned()
+				(name, arguments["value"].as_str().unwrap().to_owned())
 			})
 			.collect()
 	}
 
 	#[test]
 	fn the_preferences_are_as_the_user_left_them_once_the_app_starts_again() {
-		let (mut app, store) = loaded_from(None);
+		let (mut app, store) = loaded(Ok(None), Ok(None));
 		update(&mut app, &store, |preferences| {
 			preferences.theme = ThemeMode::Dark;
 			preferences.playback = PlaybackPreferences {
@@ -152,22 +192,27 @@ mod tests {
 			preferences.chat.timestamp_format = TimestampFormat::TwelveHour;
 			preferences.chat.ffz_emotes = false;
 		});
-		let [json] = &kept(&mut app)[..] else {
-			panic!("a change is kept once");
+		let [
+			("gpui.write_preference", stored),
+			("gpui.write_secret", ad_proxy),
+		] = &kept(&mut app)[..]
+		else {
+			panic!("the preferences and the ad proxies are kept once");
 		};
+		assert!(!stored.contains("password"));
 		let saved = app.update(|cx| store.read(cx).preferences().clone());
 		assert_eq!(saved.theme, ThemeMode::Dark);
-		assert_eq!(preferences(Some(json)), saved);
+		assert_eq!(preferences(Ok(Some(stored)), Ok(Some(ad_proxy))), saved);
 		assert!(!format!("{saved:?}").contains("password"));
 	}
 
 	#[test]
 	fn an_update_that_changes_nothing_is_not_kept() {
-		let (mut app, store) = loaded_from(None);
+		let (mut app, store) = loaded(Ok(None), Ok(None));
 		update(&mut app, &store, |preferences| {
 			preferences.theme = ThemeMode::System;
 		});
-		assert_eq!(kept(&mut app), Vec::<String>::new());
+		assert_eq!(kept(&mut app), []);
 	}
 
 	#[test]
@@ -180,13 +225,14 @@ mod tests {
 			Some("null"),
 			Some("{}"),
 		] {
-			assert_eq!(preferences(stored), Preferences::default(), "{stored:?}");
+			assert_eq!(
+				preferences(Ok(stored), Ok(stored)),
+				Preferences::default(),
+				"{stored:?}"
+			);
 		}
-		let (mut app, store) = loaded(|request| HostEvent::RequestFailed {
-			request,
-			error: HostError::Failed("not a string".to_owned()),
-		});
-		app.update(|cx| assert_eq!(*store.read(cx).preferences(), Preferences::default()));
+		let failed = || Err(HostError::Failed("not a string".to_owned()));
+		assert_eq!(preferences(failed(), failed()), Preferences::default());
 	}
 
 	#[test]
@@ -194,14 +240,22 @@ mod tests {
 		let stored = json!({
 			"theme": "sepia",
 			"playback": { "mini_player": false },
-			"ad_proxy": { "enabled": true, "urls": "http://a.example" },
 			"chat": { "font_size": "large" },
 			"later": 1,
 		});
-		assert_eq!(preferences(Some(&stored.to_string())), Preferences {
+		let ad_proxy = json!({ "enabled": true, "urls": ["http://a.example"] });
+		let read = preferences(
+			Ok(Some(&stored.to_string())),
+			Ok(Some(&ad_proxy.to_string())),
+		);
+		assert_eq!(read, Preferences {
 			playback: PlaybackPreferences {
 				mini_player: false,
 				..PlaybackPreferences::default()
+			},
+			ad_proxy: AdProxyPreferences {
+				enabled: true,
+				urls: vec!["http://a.example".to_owned()],
 			},
 			..Preferences::default()
 		});
@@ -213,7 +267,7 @@ mod tests {
 			"playback": { "landscape_chat_width": 1.5 },
 			"chat": { "font_size": 900, "emote_scale": 0, "manual_delay_seconds": -3 },
 		});
-		let read = preferences(Some(&stored.to_string()));
+		let read = preferences(Ok(Some(&stored.to_string())), Ok(None));
 		assert_eq!(read.playback.landscape_chat_width, None);
 		assert_eq!(read.chat, ChatPreferences {
 			font_size: 24.,
@@ -221,7 +275,7 @@ mod tests {
 			..ChatPreferences::default()
 		});
 
-		let (mut app, store) = loaded_from(None);
+		let (mut app, store) = loaded(Ok(None), Ok(None));
 		update(&mut app, &store, |preferences| {
 			preferences.playback.landscape_chat_width = Some(f32::NAN);
 			preferences.chat.message_spacing = 40.;

@@ -113,15 +113,27 @@ mod tests {
 
 	use super::*;
 
+	/// Answers what the app reads before it opens its window, with `stored` as its preferences.
 	fn answer_preferences(app: &mut TestApp, stored: Option<&str>) {
-		let requests = app.take_host_requests();
-		let [HostRequest::Call { request, .. }] = requests[..] else {
-			panic!("the app reads its preferences before it opens its window, not {requests:?}");
-		};
-		app.send(HostEvent::Reply {
-			request,
-			value: json!(stored).to_string(),
-		});
+		for request in app.take_host_requests() {
+			let (request, stored) = match request {
+				HostRequest::Call {
+					request,
+					name: "gpui.read_preference",
+					..
+				} => (request, stored),
+				HostRequest::Call {
+					request,
+					name: "gpui.read_secret",
+					..
+				} => (request, None),
+				_ => panic!("the app reads its preferences first, not {request:?}"),
+			};
+			app.send(HostEvent::Reply {
+				request,
+				value: json!(stored).to_string(),
+			});
+		}
 	}
 
 	fn launch(stored: &str) -> (TestApp, Entity<IrisApp>) {

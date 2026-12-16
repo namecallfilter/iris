@@ -13,7 +13,8 @@ pub struct Preferences {
 	pub theme: ThemeMode,
 	#[serde(deserialize_with = "section")]
 	pub playback: PlaybackPreferences,
-	#[serde(deserialize_with = "section")]
+	/// Kept apart from the others, as a secret.
+	#[serde(skip)]
 	pub ad_proxy: AdProxyPreferences,
 	#[serde(deserialize_with = "section")]
 	pub chat: ChatPreferences,
