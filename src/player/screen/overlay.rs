@@ -499,6 +499,7 @@ impl Overlay {
 			.justify_center()
 			.size(px(72.))
 			.rounded_full()
+			.bg(black().opacity(0.4))
 			.ripple(white().opacity(0.2))
 			.accessibility(|play| play.role(Role::Button).label(label))
 			.child(icon.filled().size(px(56.)).text_color(white()))
@@ -526,22 +527,16 @@ impl Overlay {
 		self.player.read(cx).quality(cx) == QualitySelection::AudioOnly
 	}
 
-	/// What is in the place of the picture while only the sound plays and the controls, which say
-	/// so too, are hidden.
-	fn audio_art(&self, window: &Window, cx: &App) -> Option<Div> {
-		let is_hidden = self.are_controls_shown || window.is_touch_exploration_enabled();
-		(self.is_audio_only(cx) && !is_hidden).then(|| {
+	/// What is in the place of the picture while only the sound plays.
+	fn audio_art(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+		self.is_audio_only(cx).then(|| {
 			let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
 			let scheme = color_scheme(window, cx);
 			div()
-				.absolute()
-				.inset_0()
 				.flex()
 				.flex_col()
 				.items_center()
-				.justify_center()
 				.gap(spacing::SM)
-				.text_color(white())
 				.type_style(typography::STATUS)
 				.child(
 					div()
@@ -554,6 +549,7 @@ impl Overlay {
 						.child(icon.size(px(32.)).text_color(scheme.on_primary_container)),
 				)
 				.child("Audio only")
+				.into_any_element()
 		})
 	}
 
@@ -573,8 +569,10 @@ impl Overlay {
 		let middle = || div().flex().flex_col().items_center().justify_center();
 		let controls = div().absolute().inset_0().text_color(white());
 		if !is_shown {
+			// The controls say that only the sound plays, and a notice says more than the art.
+			let shown = notice.or_else(|| self.audio_art(window, cx));
 			return controls
-				.children(notice.map(|notice| middle().absolute().inset_0().child(notice)));
+				.children(shown.map(|shown| middle().absolute().inset_0().child(shown)));
 		}
 		let is_problem = notice.is_some() && self.state != Some(PlayerState::Buffering);
 		let between = (middle().flex_1().min_h_0())
@@ -776,7 +774,6 @@ impl Render for Overlay {
 		div()
 			.absolute()
 			.inset_0()
-			.children(self.audio_art(window, cx))
 			.child(surface)
 			.child(self.controls(window, cx))
 			.children(self.ad(cx))

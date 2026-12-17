@@ -301,7 +301,8 @@ fn load_metadata(client: TwitchClient, video_id: String, cx: &Context<SeekBar>) 
 
 impl Render for SeekBar {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let primary = Hsla::from(color_scheme(window, cx).primary);
+		// The overlay is dark in both themes, so the bar keeps the purple that reads on it.
+		let played = Hsla::from(color_scheme(window, cx).primary_fixed_dim);
 		let shown = self.seeking.unwrap_or_else(|| self.position(cx));
 		let length = self.duration.map_or_else(|| "--:--".to_owned(), clock);
 		let end = self.end();
@@ -329,8 +330,8 @@ impl Render for SeekBar {
 			.mx(spacing::MD)
 			.occlude()
 			.on_layout(measured)
-			.child(self.line(primary, cx))
-			.child(self.thumb(primary))
+			.child(self.line(played, cx))
+			.child(self.thumb(played))
 			.when(self.duration.is_some(), |track| {
 				let drag = Drag::position(Axis::Horizontal, &self.thumb);
 				track
