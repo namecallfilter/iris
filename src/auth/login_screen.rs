@@ -33,8 +33,8 @@ const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 
 pub struct LoginScreen {
 	auth: Entity<AuthStore>,
 	stage: Stage,
-	/// Signs in from the page on. Dropping it closes the page and gives the sign-in up.
-	_signing_in: Task<()>,
+	/// Signs in from the page on, until the user gives it up. Dropping it closes the page.
+	signing_in: Option<Task<()>>,
 }
 
 /// The user is done with a [`LoginScreen`]: they signed in, or went back.
@@ -137,8 +137,13 @@ impl LoginScreen {
 				is_loading: true,
 				can_go_back: false,
 			},
-			_signing_in: signing_in,
+			signing_in: Some(signing_in),
 		}
+	}
+
+	/// Gives the sign-in up, as the user left the screen, which can take a while to move out.
+	pub fn give_up(&mut self) {
+		drop(self.signing_in.take());
 	}
 
 	fn retry(&mut self, cx: &mut Context<Self>) {
@@ -176,12 +181,14 @@ async fn sign_in(
 	};
 	confirming(None, cx);
 	let cookies = cx.update(|cx| cookies(cx, WEBSITE)).await?;
-	let web = WebSession::from_cookies(&cookies).ok_or(LoginError::NoWebSession)?;
+	let mut web = WebSession::from_cookies(&cookies).ok_or(LoginError::NoWebSession)?;
 	let (session, integrity) = cx.update(|cx| web.connect(cx))?;
 	confirming(Some(integrity.page.clone()), cx);
 
 	let twitch = auth.read_with(cx, |auth, _| auth.twitch().clone());
 	let user = twitch.send_with(session.clone(), CurrentUser).await?;
+	web.integrity = integrity.page.read_with(cx, |page, _| page.grant.clone());
+	let session = session.with_integrity(web.integrity.clone());
 	let saved = SavedSession {
 		oauth_token,
 		web,

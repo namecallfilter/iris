@@ -311,6 +311,18 @@ fn back_pops_the_tabs_screens_then_shows_the_first_tab_then_leaves_the_app() {
 }
 
 #[test]
+fn a_login_screen_that_is_closed_twice_leaves_the_screen_below_open() {
+	let mut launched = Launched::new();
+	launched.push(channel("shroud"));
+	launched.push(Route::Login);
+	let back = launched.screen.taps("Back").unwrap();
+	launched.screen.app.click(back);
+	launched.screen.app.click(back);
+	launched.settle();
+	assert_eq!(launched.route(), channel("shroud"));
+}
+
+#[test]
 fn the_navigation_bar_shows_under_the_screens_that_do_not_fill_the_window() {
 	let mut launched = Launched::new();
 	assert_eq!(launched.bar().len(), Tab::ALL.len());

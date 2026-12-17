@@ -106,8 +106,11 @@ impl AuthStore {
 		let rejected = self.twitch.rejected();
 		self.signed_in = Some(SignedIn {
 			saved,
-			_granted: cx.subscribe(&integrity.page, |this, _, granted, cx| {
-				this.granted(granted, cx);
+			_granted: cx.subscribe(&integrity.page, |this, page, _: &IntegrityGranted, cx| {
+				if let Some(SignedIn { saved, .. }) = &mut this.signed_in {
+					saved.web.integrity.clone_from(&page.read(cx).grant);
+					saved.keep(cx);
+				}
 			}),
 			integrity,
 			_rejected: cx.spawn(async move |this, cx| {
@@ -122,13 +125,6 @@ impl AuthStore {
 				});
 			}),
 		});
-	}
-
-	fn granted(&mut self, granted: &IntegrityGranted, cx: &mut Context<Self>) {
-		if let Some(SignedIn { saved, .. }) = &mut self.signed_in {
-			saved.web.integrity = Some(granted.0.clone());
-			saved.keep(cx);
-		}
 	}
 
 	/// Asks Twitch who the user is now, as they may have changed their name since they signed in.

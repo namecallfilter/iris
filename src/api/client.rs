@@ -110,8 +110,8 @@ impl TwitchClient {
 	/// once they have expired or were revoked. It waits forever if the client is signed out, or if
 	/// the session ends for another reason.
 	pub fn rejected(&self) -> impl Future<Output = ()> + use<> {
-		let session = self.0.state.lock().session.clone();
-		let rejected = session.map(|session| session.rejected.clone());
+		let rejected =
+			(self.0.state.lock().session.as_ref()).map(|session| session.rejected.clone());
 		async move {
 			match rejected {
 				Some(rejected) => rejected.cancelled_owned().await,

@@ -35,11 +35,13 @@ pub(super) struct Integrity {
 /// window to lay itself out, and is to be shown [behind](Self::behind) something else.
 pub struct IntegrityPage {
 	page: Option<WebPage>,
+	/// The last grant that Twitch issued to the page.
+	pub(super) grant: Option<IntegrityGrant>,
 }
 
-/// Twitch issued this grant to an [`IntegrityPage`].
-#[derive(Debug, Clone)]
-pub struct IntegrityGranted(pub IntegrityGrant);
+/// Twitch issued another grant to an [`IntegrityPage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegrityGranted;
 
 impl EventEmitter<IntegrityGranted> for IntegrityPage {}
 
@@ -47,7 +49,7 @@ impl Debug for IntegrityPage {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.debug_struct("IntegrityPage")
 			.field("is_open", &self.page.is_some())
-			.finish()
+			.finish_non_exhaustive()
 	}
 }
 
@@ -62,7 +64,10 @@ impl Integrity {
 			let _ = ask.send(request);
 			Box::pin(async move { grant.await.ok().flatten() })
 		});
-		let page = cx.new(|_| IntegrityPage { page: None });
+		let page = cx.new(|_| IntegrityPage {
+			page: None,
+			grant: None,
+		});
 		let authorization = format!("OAuth {}", token.expose());
 		let served = page.downgrade();
 		let serving = cx.spawn(async move |cx| {
@@ -149,8 +154,9 @@ impl IntegrityPage {
 
 	fn close(&mut self, grant: Option<IntegrityGrant>, cx: &mut Context<Self>) {
 		self.page = None;
-		if let Some(grant) = grant {
-			cx.emit(IntegrityGranted(grant));
+		if grant.is_some() {
+			self.grant = grant;
+			cx.emit(IntegrityGranted);
 		}
 		cx.notify();
 	}

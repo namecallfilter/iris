@@ -288,6 +288,14 @@ fn answer(request: &Request) -> Reply {
 	}
 }
 
+/// What Twitch answers to a session that needs an integrity grant.
+fn guarded(request: &Request) -> Reply {
+	match request.header("client-integrity") {
+		Some(INTEGRITY) => answer(request),
+		_ => Reply::error("failed integrity check"),
+	}
+}
+
 fn web_headers(login: &str) -> Value {
 	json!({
 		"Authorization": format!("OAuth {login}"),
@@ -484,13 +492,6 @@ fn the_users_new_name_is_shown_and_kept() {
 
 #[test]
 fn a_page_behind_the_app_renews_the_integrity_grant_that_the_session_keeps() {
-	fn guarded(request: &Request) -> Reply {
-		if request.header("client-integrity") == Some(INTEGRITY) {
-			answer(request)
-		} else {
-			Reply::error("failed integrity check")
-		}
-	}
 	let mut phone = Phone::signed_in("ann", guarded);
 	phone.until("the integrity page", |phone| !phone.device.pages.is_empty());
 	let page = phone.page();
@@ -545,6 +546,19 @@ fn a_page_of_another_user_or_one_that_does_not_load_gives_no_grant() {
 		assert!(phone.twitch.is_signed_in());
 		assert!(!phone.device.done.contains(&"keep"));
 	}
+}
+
+#[test]
+fn a_grant_that_the_sign_in_needed_is_the_sessions_first() {
+	let mut phone = Phone::launch(Device::default(), guarded);
+	phone.open_login();
+	phone.device.log_in("ann");
+	phone.authorize();
+	phone.until("the integrity page", |phone| !phone.device.pages.is_empty());
+	phone.tell(&requested(&web_headers("ann")));
+	phone.until_says("Title1");
+	assert_eq!(phone.device.done, ["close", "close", "keep"]);
+	assert!(phone.device.session.unwrap().contains(INTEGRITY));
 }
 
 #[test]
@@ -669,6 +683,26 @@ fn a_sign_in_that_the_user_leaves_while_twitch_confirms_it_is_given_up() {
 }
 
 #[test]
+fn a_sign_in_ends_while_the_screen_that_the_user_left_still_moves_out() {
+	let mut phone = Phone::launch(Device::default(), |request| match operation(request) {
+		"CurrentUser" => Reply::Never,
+		_ => answer(request),
+	});
+	phone.tap("Settings");
+	phone.tap("Sign in to Twitch");
+	phone.device.log_in("ann");
+	phone.authorize();
+	phone.received("CurrentUser");
+	let back = phone.screen.taps("Back").unwrap();
+	phone.screen.app.click(back);
+	phone.server.aborted();
+	phone.sync();
+	assert!(phone.screen.says("Signed out"));
+	assert!(!phone.twitch.is_signed_in());
+	assert_eq!(phone.device.session, None);
+}
+
+#[test]
 fn another_account_that_twitch_refuses_leaves_the_user_signed_in() {
 	let mut phone = Phone::signed_in("ann", |request| {
 		if request.header("authorization") == Some("OAuth bob") {
@@ -698,7 +732,6 @@ fn nothing_secret_is_in_the_debug_or_the_error_of_a_value() {
 	let headers = headers.map(|(name, value)| (&**name, value.as_str().unwrap()));
 	let grant = IntegrityGrant::from_web_headers(headers.chain([("X-Device-Id", "s3cret")]));
 	session.web.integrity = grant.clone();
-	let granted = IntegrityGranted(grant.unwrap());
 
 	let leaked = HostError::Value("invalid type: string \"auth-token=s3cret\"".to_owned());
 	let host = LoginError::from(leaked);
@@ -712,7 +745,7 @@ fn nothing_secret_is_in_the_debug_or_the_error_of_a_value() {
 	});
 	for shown in [
 		format!("{session:?} {session:#?}"),
-		format!("{granted:?}"),
+		format!("{grant:?}"),
 		format!("{host} {host:?} {twitch} {twitch:?}"),
 		store,
 	] {

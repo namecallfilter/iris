@@ -158,9 +158,25 @@ impl Screens {
 	}
 
 	fn login(&self, cx: &mut Context<Navigator<Route>>) -> Entity<LoginScreen> {
-		let login = cx.new(|cx| LoginScreen::new(self.auth.clone(), cx));
+		let navigator = cx.entity();
+		let login = cx.new(|cx| {
+			cx.observe(&navigator, |login: &mut LoginScreen, navigator, cx| {
+				if !navigator
+					.read(cx)
+					.routes()
+					.any(|route| *route == Route::Login)
+				{
+					login.give_up();
+				}
+			})
+			.detach();
+			LoginScreen::new(self.auth.clone(), cx)
+		});
 		cx.subscribe(&login, |navigator, _, _: &LoginClosed, cx| {
-			navigator.pop(cx);
+			// The user may have left the screen already, which is then still moving out.
+			if navigator.routes().last() == Some(&Route::Login) {
+				navigator.pop(cx);
+			}
 		})
 		.detach();
 		login
