@@ -16,7 +16,6 @@ use gpui::{
 
 use super::StreamChannel;
 use crate::ui::remote_image::{placeholder_background, remote_image, sized_url};
-use crate::ui::theme::is_dark;
 use crate::ui::viewers::{compact_count, live_dot};
 use crate::ui::{AvatarRing, Skeleton, color_scheme, radius, spacing, typography, verified_icon};
 
@@ -24,10 +23,13 @@ const AVATAR: Pixels = px(28.);
 /// The picture with the ring of a channel that is live around it.
 const RINGED_AVATAR: Pixels = px(32.);
 const VERIFIED: Pixels = px(14.);
+/// The space between the card's edge and its picture.
+const INSET: Pixels = px(10.);
 
 type ChannelHandler = Rc<dyn Fn(&StreamChannel, &mut Window, &mut App)>;
 
-/// A live stream in a list: a picture of it with its viewers, its channel, title and category.
+/// A live stream in a list, on a card of its own: a picture of it with its viewers, its channel,
+/// title and category.
 ///
 /// A tap on the card opens the stream, one on the channel's picture or name the channel, and one
 /// on the category the category, for as many of them as the app gives a handler.
@@ -110,13 +112,14 @@ impl RenderOnce for StreamCard {
 		let channel = Rc::new(self.channel);
 		let name = channel.name().clone();
 		let on_surface = Hsla::from(scheme.on_surface);
+		let on_surface_variant = Hsla::from(scheme.on_surface_variant);
 		let on_open_category = self
 			.on_open_category
 			.filter(|_| !channel.category_id.is_empty());
 		let category_color = if on_open_category.is_some() {
 			scheme.primary.into()
 		} else {
-			on_surface.alpha(0.58)
+			on_surface_variant
 		};
 		let avatar_size = if self.show_uptime {
 			RINGED_AVATAR
@@ -154,17 +157,20 @@ impl RenderOnce for StreamCard {
 					verified_icon()
 						.ml(px(5.))
 						.size(VERIFIED)
-						.text_color(scheme.primary.alpha(0.7)),
+						.text_color(scheme.primary),
 				)
 			});
 		let title = div()
 			.type_style(typography::CARD_TITLE)
-			.text_color(on_surface.alpha(0.86))
+			.text_color(on_surface_variant)
 			.child(or(&channel.title, "Live now"));
 		let title = if self.show_category {
 			title.truncate()
 		} else {
-			title.min_h(px(37.)).line_clamp(2).text_ellipsis()
+			title
+				.min_h(typography::CARD_TITLE.line_height * 2.)
+				.line_clamp(2)
+				.text_ellipsis()
 		};
 		let category = div()
 			.id("category")
@@ -177,9 +183,7 @@ impl RenderOnce for StreamCard {
 			opens(category, "Open category", &channel, on_open_category).touch_target(px(48.));
 		let category = match uptime {
 			None => category.into_any_element(),
-			Some(uptime) => {
-				beside_uptime(category, uptime, on_surface.alpha(0.58)).into_any_element()
-			}
+			Some(uptime) => beside_uptime(category, uptime, on_surface_variant).into_any_element(),
 		};
 
 		shell(channel.id.clone(), window, cx)
@@ -241,16 +245,17 @@ impl StreamCardSkeleton {
 
 impl RenderOnce for StreamCardSkeleton {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let line = |height: f32| Skeleton::new().h(px(height)).rounded_full();
 		let last_line = if self.without_category {
-			Skeleton::new().w(relative(0.92)).h(px(15.))
+			line(14.).w(relative(0.92))
 		} else {
-			Skeleton::new().w(px(104.)).h(px(15.))
+			line(12.).w(px(104.))
 		};
 		shell("stream-skeleton", window, cx)
 			.child(
-				thumbnail_frame().child(Skeleton::new().size_full()).child(
-					viewers_place().child(Skeleton::new().w(px(49.)).h(px(17.)).rounded_full()),
-				),
+				thumbnail_frame()
+					.child(Skeleton::new().size_full())
+					.child(viewers_place().child(line(19.).w(px(49.)))),
 			)
 			.child(
 				details()
@@ -260,37 +265,28 @@ impl RenderOnce for StreamCardSkeleton {
 							.items_center()
 							.w_full()
 							.child(Skeleton::new().flex_none().size(AVATAR).rounded_full())
-							.child(
-								Skeleton::new()
-									.ml(spacing::SM)
-									.flex_1()
-									.max_w(px(116.))
-									.h(px(18.)),
-							),
+							.child(line(16.).ml(spacing::SM).flex_1().max_w(px(116.))),
 					)
-					.child(Skeleton::new().w(relative(0.92)).h(px(17.)))
+					.child(line(14.).w(relative(0.92)))
 					.child(last_line),
 			)
 	}
 }
 
-/// The card itself, which a stream and its placeholder fill alike.
+/// The card itself, which a stream and its placeholder fill alike: a tone apart from the screen
+/// behind it, with no border.
 fn shell(id: impl Into<ElementId>, window: &Window, cx: &App) -> Stateful<Div> {
-	let scheme = color_scheme(window, cx);
-	let outline = if is_dark(window, cx) { 0.14 } else { 0.34 };
 	div()
 		.id(id)
 		.flex()
 		.items_center()
 		.gap(spacing::MD)
 		.w_full()
-		.min_h(px(86.))
-		.px(spacing::SM)
-		.py(px(6.))
-		.rounded(px(12.))
-		.border_1()
-		.border_color(scheme.outline_variant.alpha(outline))
-		.bg(scheme.surface)
+		.pl(INSET)
+		.pr(spacing::MD)
+		.py(INSET)
+		.rounded(radius::LG)
+		.bg(color_scheme(window, cx).surface_container_low)
 }
 
 fn details() -> Div {
@@ -300,7 +296,7 @@ fn details() -> Div {
 		.items_start()
 		.flex_1()
 		.min_w_0()
-		.gap(px(6.))
+		.gap(spacing::XS)
 }
 
 fn thumbnail_frame() -> Div {
@@ -313,7 +309,7 @@ fn thumbnail_frame() -> Div {
 }
 
 fn viewers_place() -> Div {
-	div().absolute().left(px(6.)).bottom(px(3.))
+	div().absolute().left(px(6.)).bottom(px(6.))
 }
 
 fn thumbnail(channel: &StreamChannel) -> Div {
@@ -336,7 +332,7 @@ fn thumbnail(channel: &StreamChannel) -> Div {
 		.px(px(6.))
 		.py(px(3.))
 		.rounded_full()
-		.bg(black().alpha(0.52))
+		.bg(black().alpha(0.6))
 		.type_style(typography::BADGE)
 		.text_color(white())
 		.child(live_dot(px(7.)))

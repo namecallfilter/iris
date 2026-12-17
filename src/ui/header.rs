@@ -15,6 +15,8 @@ use gpui::{AnyElement, App, ClickEvent, ElementId, Pixels, SharedString, Window,
 use super::{color_scheme, spacing, typography};
 
 const TOGGLE: Duration = Duration::from_millis(180);
+/// The space above and below a [`PageHeader`]'s title.
+const VERTICAL_PADDING: Pixels = spacing::MD;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -97,7 +99,9 @@ impl PageHeader {
 		self
 	}
 
-	/// Puts `trailing`, such as an icon button, at the end of the header.
+	/// Puts `trailing`, such as an icon button or the user's picture, at the end of the header,
+	/// centered on the title. It takes no more height than the title, so one up to the header's
+	/// height leaves the header, and the [layout](PageHeaderLayout) under it, as they are.
 	pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
 		self.trailing = Some(trailing.into_any_element());
 		self
@@ -112,7 +116,7 @@ impl RenderOnce for PageHeader {
 			.items_center()
 			.gap(spacing::XS)
 			.px(spacing::LG)
-			.py(spacing::MD)
+			.py(VERTICAL_PADDING)
 			.when_some(self.on_back, |header, on_back| {
 				let icon = ARROW_BACK.svg().auto_mirrored();
 				header.child(
@@ -132,7 +136,18 @@ impl RenderOnce for PageHeader {
 					.accessibility(|title| title.role(Role::Heading))
 					.child(self.title),
 			)
-			.children(self.trailing)
+			.children(self.trailing.map(|trailing| {
+				// gpui-native cuts a touch target where its element's parent ends, so this reaches
+				// into the header's padding to leave a button room, and takes only the title's
+				// height in the layout.
+				div()
+					.flex()
+					.flex_none()
+					.items_center()
+					.h(typography::PAGE_TITLE.line_height + VERTICAL_PADDING * 2.)
+					.my(-VERTICAL_PADDING)
+					.child(trailing)
+			}))
 	}
 }
 

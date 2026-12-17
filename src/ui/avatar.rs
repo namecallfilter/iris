@@ -1,18 +1,19 @@
 //! A channel's round picture.
 
+use gpui::components::TypeStyleExt;
 use gpui::native::ImageCachePolicy;
 use gpui::prelude::*;
 use gpui::{
-	App, FontWeight, Pixels, SharedString, Window, div, linear_color_stop, linear_gradient, px,
-	white,
+	App, Div, FontWeight, Pixels, SharedString, Window, div, linear_color_stop, linear_gradient,
+	px, rgb, white,
 };
 
-use super::color_scheme;
 use super::remote_image::{placeholder_background, remote_image};
+use super::{color_scheme, typography};
 
 const RING_WIDTH: Pixels = px(3.);
 
-/// A channel's round picture, with a ring around it while the channel is live.
+/// A channel's round picture, with a ring around it or a badge over it while the channel is live.
 ///
 /// A channel without a picture, or whose picture does not load, has its initials in its place.
 #[derive(Debug, IntoElement)]
@@ -22,6 +23,7 @@ pub struct AvatarRing {
 	name: SharedString,
 	image_url: Option<SharedString>,
 	live: bool,
+	live_badge: bool,
 }
 
 impl AvatarRing {
@@ -32,6 +34,7 @@ impl AvatarRing {
 			name: name.into(),
 			image_url: None,
 			live: false,
+			live_badge: false,
 		}
 	}
 
@@ -44,6 +47,13 @@ impl AvatarRing {
 	/// Whether the channel is live, which the ring around the picture says.
 	pub fn live(mut self, live: bool) -> Self {
 		self.live = live;
+		self
+	}
+
+	/// Whether the channel is live, which a red `LIVE` badge over the bottom of the picture says,
+	/// for a picture large enough to hold it, as at the top of a channel's page.
+	pub fn live_badge(mut self, live: bool) -> Self {
+		self.live_badge = live;
 		self
 	}
 }
@@ -66,6 +76,7 @@ impl RenderOnce for AvatarRing {
 				.into_any_element()
 		};
 		div()
+			.relative()
 			.flex_none()
 			.size(size)
 			.rounded_full()
@@ -87,7 +98,30 @@ impl RenderOnce for AvatarRing {
 						fallback,
 					)),
 			)
+			.when(self.live_badge, |avatar| avatar.child(live_badge()))
 	}
+}
+
+/// The badge that says that a channel is live, at the bottom of its picture.
+fn live_badge() -> Div {
+	let pill = div()
+		.px(px(6.))
+		.py(px(2.))
+		.rounded_full()
+		// Darker than `live_red`, so that the white text on it is as legible as Material asks.
+		.bg(rgb(0xd3_2f2f))
+		.type_style(typography::BADGE)
+		.font_weight(FontWeight::EXTRA_BOLD)
+		.text_color(white())
+		.child("LIVE");
+	div()
+		.absolute()
+		.bottom_0()
+		.left_0()
+		.right_0()
+		.flex()
+		.justify_center()
+		.child(pill)
 }
 
 /// The first letters of the first two words of `name`, or `CH` if it has none.

@@ -26,7 +26,7 @@ pub struct BrowseCategory {
 	pub viewer_count: u64,
 }
 
-/// A category in a grid: its box art, its name and its viewers.
+/// A category in a grid: its box art with round corners, its name and its viewers under it.
 #[derive(IntoElement)]
 #[must_use]
 pub struct CategoryCard {
@@ -56,7 +56,8 @@ impl CategoryCard {
 
 impl RenderOnce for CategoryCard {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let on_surface = Hsla::from(color_scheme(window, cx).on_surface);
+		let scheme = color_scheme(window, cx);
+		let on_surface = Hsla::from(scheme.on_surface);
 		let BrowseCategory {
 			id,
 			name,
@@ -92,21 +93,16 @@ impl RenderOnce for CategoryCard {
 			.flex()
 			.flex_col()
 			.w_full()
-			.rounded(radius::SM)
+			.rounded(radius::MD)
 			.ripple(on_surface.alpha(0.1))
 			.accessibility(|tile| tile.role(Role::Button).click_label("Open category"))
 			.on_click(self.on_click)
-			.child(
-				art_frame()
-					.overflow_hidden()
-					.accessibility(Accessibility::hidden)
-					.child(art),
-			)
+			.child(art_frame().accessibility(Accessibility::hidden).child(art))
 			.child(
 				label(name)
-					.mt(px(6.))
+					.mt(spacing::SM)
 					.line_clamp(2)
-					.text_color(on_surface.alpha(0.86)),
+					.text_color(on_surface),
 			)
 			.child(
 				div()
@@ -118,7 +114,7 @@ impl RenderOnce for CategoryCard {
 					.child(live_dot(px(8.)))
 					.child(
 						label(compact_count(viewer_count).into())
-							.text_color(on_surface.alpha(0.72))
+							.text_color(scheme.on_surface_variant)
 							.accessibility(|viewers| {
 								viewers.label(format!("{viewer_count} viewers"))
 							}),
@@ -138,14 +134,19 @@ impl RenderOnce for CategoryCardSkeleton {
 			.flex()
 			.flex_col()
 			.items_center()
-			.gap(px(7.))
+			.gap(spacing::SM)
 			.w_full()
 			.child(art_frame().child(Skeleton::new().size_full()))
-			.child(Skeleton::new().w(relative(0.82)).h(px(12.)))
-			.child(Skeleton::new().w(relative(0.58)).h(px(10.)))
+			.child(Skeleton::new().w(relative(0.82)).h(px(12.)).rounded_full())
+			.child(Skeleton::new().w(relative(0.58)).h(px(10.)).rounded_full())
 	}
 }
 
+/// The box art's place, 3 by 4, which cuts what is in it to its round corners.
 fn art_frame() -> Div {
-	div().w_full().aspect_ratio(3. / 4.).rounded(radius::SM)
+	div()
+		.w_full()
+		.aspect_ratio(3. / 4.)
+		.rounded(radius::MD)
+		.overflow_hidden()
 }

@@ -6,7 +6,9 @@ use std::future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
-use gpui::native::{DragEnded, ImageLoad, Role};
+use gpui::components::IconButton;
+use gpui::material_symbols::ACCOUNT_CIRCLE;
+use gpui::native::{DragEnded, Environment, ImageLoad, Role};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Bounds, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance,
@@ -88,6 +90,20 @@ fn an_avatar_has_a_ring_while_the_channel_is_live() {
 	};
 	assert!(ring(true));
 	assert!(!ring(false));
+}
+
+#[test]
+fn an_avatar_has_a_live_badge_only_when_asked_for_one() {
+	let says_live = |badge| {
+		let screen = Screen::new(move |_, _| {
+			AvatarRing::new("Ann", px(72.))
+				.image_url(Some(PICTURE.into()))
+				.live_badge(badge)
+		});
+		screen.says("LIVE")
+	};
+	assert!(says_live(true));
+	assert!(!says_live(false));
 }
 
 #[test]
@@ -313,6 +329,44 @@ fn headers_call_the_app_from_their_buttons() {
 	screen.tap("Back");
 	screen.tap("See all");
 	assert_eq!(*log.borrow(), ["back", "all"]);
+}
+
+#[test]
+fn a_header_s_trailing_button_leaves_what_is_under_it_where_it_is() {
+	let top_of_content = |trailing: bool| {
+		let mut screen = Screen::new(move |_, _| {
+			let header = PageHeader::new("Following");
+			let button = IconButton::standard("me", "Me", ACCOUNT_CIRCLE.svg());
+			div()
+				.flex()
+				.flex_col()
+				.child(if trailing {
+					header.trailing(button)
+				} else {
+					header
+				})
+				.child("Content")
+		});
+		let content = screen.only(|view| view.text == "Content");
+		screen.area(&Environment::default(), content).top
+	};
+	assert_eq!(top_of_content(true), top_of_content(false));
+}
+
+#[test]
+fn a_header_s_button_and_the_sort_pill_have_room_for_their_touch_targets() {
+	let header = Screen::new(|_, _| {
+		PageHeader::new("Following").trailing(IconButton::standard(
+			"me",
+			"Me",
+			ACCOUNT_CIRCLE.svg(),
+		))
+	});
+	for mut screen in [header, sort_screen()] {
+		let control = screen.only(|view| view.is(PropId::Clickable));
+		let room = screen.area(&Environment::default(), screen.parent(control));
+		assert!(room.bottom - room.top >= 48., "{:?}", screen.texts());
+	}
 }
 
 #[test]
