@@ -16,6 +16,19 @@ android {
 		versionName = "0.1.0"
 		testInstrumentationRunner = "io.github.namecallfilter.iris.IrisTestRunner"
 	}
+
+	val signing = listOf("IRIS_KEYSTORE_PATH", "IRIS_KEYSTORE_PASSWORD", "IRIS_KEY_ALIAS", "IRIS_KEY_PASSWORD")
+		.associateWith { providers.environmentVariable(it).orNull.orEmpty() }
+	if (signing.values.any(String::isNotEmpty)) {
+		val missing = signing.filterValues(String::isEmpty).keys
+		check(missing.isEmpty()) { "Release signing is half set up: $missing are not set" }
+		buildTypes.getByName("release").signingConfig = signingConfigs.create("release") {
+			storeFile = file(signing.getValue("IRIS_KEYSTORE_PATH"))
+			storePassword = signing.getValue("IRIS_KEYSTORE_PASSWORD")
+			keyAlias = signing.getValue("IRIS_KEY_ALIAS")
+			keyPassword = signing.getValue("IRIS_KEY_PASSWORD")
+		}
+	}
 }
 
 gpui {
