@@ -17,6 +17,8 @@ use super::{FollowingScreen, FollowingStore};
 use crate::api::test_server::{Reply, Server};
 use crate::api::{Session, TwitchClient, User};
 use crate::browse::tests as browse;
+use crate::settings::{Preferences, PreferencesStore};
+use crate::ui::StreamSort;
 use crate::ui::tests::screen::Screen;
 
 /// What the tab of a user who is signed out shows while the live channels load.
@@ -36,18 +38,19 @@ struct Tab {
 	screen: Screen,
 	client: TwitchClient,
 	store: Entity<FollowingStore>,
+	preferences: Entity<PreferencesStore>,
 	/// What the tab asked the app to open.
 	opened: Rc<RefCell<Vec<String>>>,
 }
 
 impl Tab {
 	fn signed_out(server: &Server) -> Self {
-		Self::of(server, None)
+		Self::of(server, None, Preferences::default())
 	}
 
 	/// The tab of [`me`], who the client is signed in as.
 	fn signed_in(server: &Server) -> Self {
-		Self::of(server, Some(me()))
+		Self::of(server, Some(me()), Preferences::default())
 	}
 
 	/// The tab of a user who follows somebody, with their channels.
@@ -60,13 +63,14 @@ impl Tab {
 		tab
 	}
 
-	fn of(server: &Server, account: Option<User>) -> Self {
+	/// The tab of `account`, or of nobody, on a phone that has `kept` the user's preferences.
+	fn of(server: &Server, account: Option<User>, kept: Preferences) -> Self {
 		let client = TwitchClient::with_endpoint(&server.endpoint).unwrap();
 		if account.is_some() {
 			sign_in(&client);
 		}
 		let opened = Rc::<RefCell<Vec<String>>>::default();
-		let mut store = None;
+		let (mut store, mut preferences) = (None, None);
 		let log = |what: &'static str| {
 			let opened = Rc::clone(&opened);
 			move |login: &str| opened.borrow_mut().push(format!("{what} {login}"))
@@ -76,8 +80,14 @@ impl Tab {
 		let screen = Screen::with_state(
 			WindowAppearance::Dark,
 			|cx| {
-				let store =
-					store.insert(cx.new(|cx| FollowingStore::new(client.clone(), account, cx)));
+				let kept = cx.new(|cx| {
+					let mut preferences = PreferencesStore::default();
+					preferences.update(|changed| *changed = kept, cx);
+					preferences
+				});
+				let kept = preferences.insert(kept).clone();
+				let store = store
+					.insert(cx.new(|cx| FollowingStore::new(client.clone(), account, kept, cx)));
 				cx.new(|cx| {
 					FollowingScreen::new(store, cx)
 						.on_open_login(move |_, _| login(""))
@@ -92,6 +102,7 @@ impl Tab {
 			screen,
 			client,
 			store: store.unwrap(),
+			preferences: preferences.unwrap(),
 			opened,
 		};
 		tab.sync();
@@ -333,6 +344,24 @@ fn the_live_channels_load_again_in_the_order_chosen() {
 	assert_eq!(sorted.body["variables"]["options"]["sort"], "VIEWER_COUNT");
 	tab.wait_for_text("Bob plays");
 	assert!(!tab.screen.says("Ann plays"));
+}
+
+#[test]
+fn the_live_channels_load_in_the_order_last_chosen_once_the_app_starts_again() {
+	let server = serve_all([top(["Ann"], false), top(["Bob"], false)], [], []);
+	let mut tab = Tab::signed_out(&server);
+	tab.screen.tap("Recommended For You");
+	tab.screen.tap("Recently Started");
+	tab.wait_for_text("Bob plays");
+	let preferences = tab.preferences.clone();
+	let kept = (tab.screen.app).update(|cx| preferences.read(cx).preferences().clone());
+	assert_eq!(kept.following_sort, StreamSort::RecentlyStarted);
+
+	let server = serve_all([top(["Ann"], false)], [], []);
+	let tab = Tab::of(&server, None, kept);
+	assert!(tab.screen.says("Recently Started"));
+	let first = server.received();
+	assert_eq!(first.body["variables"]["options"]["sort"], "RECENT");
 }
 
 #[test]
