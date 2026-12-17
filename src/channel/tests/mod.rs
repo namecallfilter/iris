@@ -38,7 +38,7 @@ fn page(videos: &[&str], next: Option<&str>) -> Value {
 		let video = json!({
 			"id": id,
 			"title": format!("Video {id}"),
-			"game": {"id": "9", "displayName": "Food"},
+			"game": {"id": "10", "displayName": "Baking"},
 			"lengthSeconds": 3_723,
 			"previewThumbnailURL": "https://images.test/video.jpg",
 			"publishedAt": "2020-01-01T00:00:00Z",
@@ -281,6 +281,7 @@ fn a_live_channel_opens_its_stream_and_its_videos() {
 	assert_eq!(page.videos(), ["Video v1", "Video v2"]);
 	let age = page.screen.texts();
 	assert!(age.iter().any(|text| text.ends_with("years ago")));
+	assert!(page.screen.says("Baking"), "each video says its category");
 
 	page.screen.tap("Grilling now");
 	page.screen.tap("Video v2");

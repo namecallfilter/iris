@@ -192,15 +192,19 @@ impl RenderOnce for CategoryRow {
 							.text_ellipsis()
 							.child(category.name.clone()),
 					)
-					.child(
-						line().child(live_dot(px(8.))).child(
-							div()
-								.type_style(typography::CARD_DETAIL)
-								.text_color(scheme.on_surface_variant)
-								.accessibility(|count| count.label(format!("{viewers} viewers")))
-								.child(compact_count(viewers)),
-						),
-					),
+					.when(viewers > 0, |details| {
+						details.child(
+							line().child(live_dot(px(8.))).child(
+								div()
+									.type_style(typography::CARD_DETAIL)
+									.text_color(scheme.on_surface_variant)
+									.accessibility(|count| {
+										count.label(format!("{viewers} viewers"))
+									})
+									.child(compact_count(viewers)),
+							),
+						)
+					}),
 			)
 			.on_click(move |_, window, cx| {
 				(callbacks.on_open_category)(&category, window, cx);
