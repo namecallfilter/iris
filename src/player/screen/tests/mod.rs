@@ -161,16 +161,28 @@ fn a_screen_reader_keeps_the_controls_and_leaves_the_video_nothing_to_do() {
 }
 
 #[test]
-fn the_controls_and_why_a_stream_does_not_play_have_room_for_large_text() {
+fn why_a_stream_does_not_play_and_what_to_do_have_room_under_the_header() {
 	let mut phone = Phone::watching_stream();
 	let error = json!({"code": 2004, "message": "ERROR_CODE_IO_BAD_HTTP_STATUS"});
 	phone.player_tells(&json!({"state": "idle", "error": error}));
 	phone.until_says("Channel is offline");
-	phone.change(|environment| environment.font_scale = 2.);
 	assert!(phone.tagged("controls").is_some());
-	assert_eq!(phone.misfits(), [""; 0]);
-	phone.turn(true);
-	assert_eq!(phone.misfits(), [""; 0]);
+	phone.change(|environment| environment.viewport_size = size(px(360.), px(640.)));
+	assert_eq!(
+		phone.misfits(),
+		[""; 0],
+		"a small phone has room for all of it"
+	);
+	assert!(phone.shows_whole("Channel is offline"));
+	assert!(phone.shows_whole("Try again"));
+
+	// What it says scrolls at large text, under what to do.
+	phone.change(|environment| environment.font_scale = 2.);
+	for is_landscape in [false, true] {
+		phone.turn(is_landscape);
+		assert_eq!(phone.misfits(), [""; 0], "landscape: {is_landscape}");
+		assert!(phone.shows_whole("Try again"), "landscape: {is_landscape}");
+	}
 }
 
 #[test]

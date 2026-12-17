@@ -126,16 +126,26 @@ where
 	)
 }
 
-/// Each text of `texts` that overlaps another, each with the overlay that it is in, or the root,
-/// and where it shows.
-pub(crate) fn overlaps(texts: &[(NodeId, Area, &str)]) -> Vec<String> {
+/// A text shown, and where.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Placement<'a> {
+	pub text: &'a str,
+	/// The overlay that it is in, or the root.
+	pub layer: NodeId,
+	pub area: Area,
+	/// What of its area the views around it show.
+	pub shows: Area,
+}
+
+/// Each text of `texts` that overlaps another where they show.
+pub(crate) fn overlaps(texts: &[Placement<'_>]) -> Vec<String> {
 	let mut overlaps = Vec::new();
-	for (at, &(layer, shows, text)) in texts.iter().enumerate() {
-		for &(other_layer, other_shows, other) in &texts[at + 1..] {
-			let both = shows.and(other_shows);
+	for (at, placement) in texts.iter().enumerate() {
+		for other in &texts[at + 1..] {
+			let both = placement.shows.and(other.shows);
 			let overlap = both.right - both.left > 1. && both.bottom - both.top > 1.;
-			if layer == other_layer && overlap {
-				overlaps.push(format!("{text:?} overlaps {other:?}"));
+			if placement.layer == other.layer && overlap {
+				overlaps.push(format!("{:?} overlaps {:?}", placement.text, other.text));
 			}
 		}
 	}

@@ -18,7 +18,7 @@ use gpui_native_wire::{
 	PropChange, PropId, Toggled, ValueSource,
 };
 
-use crate::ui::tests::fit::{Area, Font, overlaps};
+use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
 use crate::ui::theme;
 
 type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -473,6 +473,25 @@ impl Screen {
 	/// cut short, that runs out of a view around it that does not scroll, that has to break up a
 	/// word, or that overlaps another, with every list scrolled to its start.
 	pub fn misfits(&mut self, environment: &Environment) -> Vec<String> {
+		let (mut misfits, texts) = self.lay_out(environment);
+		misfits.extend(overlaps(&texts));
+		misfits
+	}
+
+	/// Whether the one text shown that says `text` shows whole where a host in `environment` lays
+	/// it out, with every list and every view that scrolls at its start.
+	pub fn shows_whole(&mut self, environment: &Environment, text: &str) -> bool {
+		let (_, texts) = self.lay_out(environment);
+		let says = texts.iter().filter(|placement| placement.text == text);
+		let [placement] = says.collect::<Vec<_>>()[..] else {
+			panic!("one text shown says {text:?}");
+		};
+		placement.shows.holds(placement.area)
+	}
+
+	/// Lays out what is shown as a host in `environment` does, and gives what does not fit of each
+	/// text apart from what overlaps it, and where each text is.
+	fn lay_out(&mut self, environment: &Environment) -> (Vec<String>, Vec<Placement<'_>>) {
 		let font_scale = environment.font_scale;
 		let Self {
 			views,
@@ -481,6 +500,13 @@ impl Screen {
 			root,
 			..
 		} = self;
+		// A text's size follows the font scale, which no batch tells the layout of.
+		let texts = views
+			.iter()
+			.filter(|(_, view)| matches!(view.kind, Some(NodeKind::Text | NodeKind::TextInput)));
+		for (&node, _) in texts {
+			layout.measure_again(node);
+		}
 		let mut measure = |node: NodeId, constraints: Size<Constraint>| {
 			let view = &views[&node];
 			match view.kind {
@@ -498,8 +524,7 @@ impl Screen {
 		let mut frames: HashMap<NodeId, Frame> = layout.frames().collect();
 
 		let mut misfits = Vec::new();
-		// Each text shown, with the overlay that it is in, or the root, and where it shows.
-		let mut texts: Vec<(NodeId, Area, &str)> = Vec::new();
+		let mut texts = Vec::new();
 		let root = root.expect("the app shows a window");
 		let mut waiting = vec![Placed {
 			node: root,
@@ -535,7 +560,12 @@ impl Screen {
 				if placed.bounds.is_some_and(|bounds| !bounds.holds(area)) {
 					misfits.push(format!("{text:?} runs out of a view around it"));
 				}
-				texts.push((placed.layer, shows, text));
+				texts.push(Placement {
+					text,
+					layer: placed.layer,
+					area,
+					shows,
+				});
 			}
 			let scrolls = view.kind.is_some_and(NodeKind::scrolls);
 			let inside = Placed {
@@ -563,8 +593,7 @@ impl Screen {
 				});
 			}
 		}
-		misfits.extend(overlaps(&texts));
-		misfits
+		(misfits, texts)
 	}
 
 	/// The targets of the animations that the host was given since the last call.

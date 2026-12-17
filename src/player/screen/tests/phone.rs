@@ -289,6 +289,11 @@ impl Phone {
 		self.host.app.misfits(&self.environment)
 	}
 
+	/// Whether the one text shown that says `text` shows whole on the phone.
+	pub fn shows_whole(&mut self, text: &str) -> bool {
+		self.host.app.shows_whole(&self.environment, text)
+	}
+
 	/// Accepts the app's connection to the chat of the channel, and waits until it is joined.
 	pub fn join_chat(&mut self) -> MockSocket {
 		let socket = wait(self.chat.join());

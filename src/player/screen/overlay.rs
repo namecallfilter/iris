@@ -412,10 +412,10 @@ impl Overlay {
 		let notice = match self.state? {
 			PlayerState::Failed => {
 				let problem = Problem::of(player.error()?, show);
-				message(problem.title, Some(problem.advice)).child(retry("Try again"))
+				message(problem.title, Some(problem.advice), retry("Try again"))
 			}
 			PlayerState::Ended if show.is_live() => {
-				message("The stream has ended".into(), None).child(retry("Check again"))
+				message("The stream has ended".into(), None, retry("Check again"))
 			}
 			PlayerState::Buffering => {
 				let label = target.map_or_else(
@@ -513,27 +513,9 @@ impl Overlay {
 			return controls
 				.children(notice.map(|notice| middle().absolute().inset_0().child(notice)));
 		}
-		let between = match notice {
-			// A problem can take more room than there is between the header and the footer, as
-			// with large text, and then scrolls. What scrolls takes the taps on it, so it is no
-			// wider than the problem, and a tap beside it is the video's.
-			Some(problem) if self.state != Some(PlayerState::Buffering) => div()
-				.id("problem")
-				.flex_1()
-				.min_h_0()
-				.self_center()
-				.overflow_y_scroll()
-				.child(middle().min_h_full().child(problem))
-				.into_any_element(),
-			Some(waiting) => middle()
-				.flex_1()
-				.min_h_0()
-				.child(waiting)
-				.into_any_element(),
-			None => (middle().flex_1().min_h_0())
-				.child(self.play_button(cx))
-				.into_any_element(),
-		};
+		let is_problem = notice.is_some() && self.state != Some(PlayerState::Buffering);
+		let between = (middle().flex_1().min_h_0())
+			.child(notice.unwrap_or_else(|| self.play_button(cx).into_any_element()));
 		controls.child(
 			div()
 				.id("controls")
@@ -548,9 +530,13 @@ impl Overlay {
 				.entrance(|style| style.opacity(0.))
 				.exit(|style| style.opacity(0.))
 				.child(self.header(cx))
-				.children(self.category(cx))
+				// A problem leaves nothing to do below the header but what it offers, and an upright
+				// phone has room for it only without the rest.
+				.when(!is_problem, |controls| controls.children(self.category(cx)))
 				.child(between)
-				.child(self.footer(window, cx)),
+				.when(!is_problem, |controls| {
+					controls.child(self.footer(window, cx))
+				}),
 		)
 	}
 }
@@ -585,11 +571,23 @@ fn pill(text: impl Into<SharedString>) -> Div {
 		.child(text.into())
 }
 
-fn message(title: SharedString, advice: Option<&'static str>) -> Div {
+fn message(title: SharedString, advice: Option<&'static str>, action: Button) -> Div {
+	// The words scroll where there is no room for them, as with large text, and the action stays
+	// in sight under them.
+	let words = div().id("problem").min_h_0().overflow_y_scroll().child(
+		div()
+			.flex()
+			.flex_col()
+			.items_center()
+			.gap(spacing::SM)
+			.child(div().type_style(typography::CARD_NAME).child(title))
+			.children(advice.map(|advice| div().type_style(typography::CARD_DETAIL).child(advice))),
+	);
 	div()
 		.flex()
 		.flex_col()
 		.items_center()
+		.min_h_0()
 		.max_w(px(320.))
 		.gap(spacing::SM)
 		.p(spacing::LG)
@@ -597,8 +595,8 @@ fn message(title: SharedString, advice: Option<&'static str>) -> Div {
 		.bg(black().opacity(0.7))
 		.text_center()
 		.accessibility(|message| message.live_region(LiveRegion::Polite))
-		.child(div().type_style(typography::CARD_NAME).child(title))
-		.children(advice.map(|advice| div().type_style(typography::CARD_DETAIL).child(advice)))
+		.child(words)
+		.child(action)
 }
 
 impl Render for Overlay {
