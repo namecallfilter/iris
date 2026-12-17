@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::message::{
 	ChatMessage, MessageKind, Moderation, ModerationAction, ModerationEvent, ModerationTarget,
+	Reply,
 };
 
 /// How many of the latest moderation events are applied to messages that are loaded after them.
@@ -59,9 +60,14 @@ impl ChatHistory {
 	}
 
 	/// Adds `message` at the end, and returns `false` if it is there already.
-	pub(super) fn push(&mut self, message: ChatMessage) -> bool {
+	pub(super) fn push(&mut self, mut message: ChatMessage) -> bool {
 		if !self.ids.insert(message.id.clone()) {
 			return false;
+		}
+		if let Some(reply) = &mut message.reply
+			&& let Some(parent) = self.find(&reply.parent_id)
+		{
+			reply.is_parent_moderated |= parent.moderation.is_some();
 		}
 		self.messages.push_back(Arc::new(message));
 		self.received += 1;
@@ -75,18 +81,27 @@ impl ChatHistory {
 		for mut message in messages {
 			if !self.ids.insert(message.id.clone()) {
 				let mut latest = self.messages.iter_mut().rev();
-				if message.moderation.is_some()
+				let is_parent_moderated = has_moderated_parent(&message);
+				if (message.moderation.is_some() || is_parent_moderated)
 					&& let Some(known) = latest.find(|known| known.id == message.id)
-					&& known.moderation.is_none()
 				{
-					Arc::make_mut(known).moderation = message.moderation;
+					let known = Arc::make_mut(known);
+					known.moderation = known.moderation.or(message.moderation);
+					if let Some(reply) = &mut known.reply {
+						reply.is_parent_moderated |= is_parent_moderated;
+					}
 				}
 				continue;
 			}
 			for event in &self.moderations {
-				let is_earlier = message.sent_at <= event.moderation.at;
-				if is_earlier && event.concerns(&message) && event.changes(&message) {
+				if message.sent_at > event.moderation.at {
+					continue;
+				}
+				if event.concerns(&message) && event.changes(&message) {
 					message.moderation = Some(event.moderation);
+				}
+				if let Some(reply) = &mut message.reply {
+					reply.is_parent_moderated |= event.concerns_parent(reply);
 				}
 			}
 			self.messages.push_back(Arc::new(message));
@@ -115,6 +130,12 @@ impl ChatHistory {
 					Arc::make_mut(message).moderation = Some(event.moderation);
 				}
 			}
+			let reply = message.reply.as_ref();
+			if reply.is_some_and(|reply| !reply.is_parent_moderated && event.concerns_parent(reply))
+				&& let Some(reply) = &mut Arc::make_mut(message).reply
+			{
+				reply.is_parent_moderated = true;
+			}
 		}
 		if !is_visible || event.target == ModerationTarget::Everyone {
 			self.push(event.notice());
@@ -134,6 +155,11 @@ impl ChatHistory {
 	}
 }
 
+fn has_moderated_parent(message: &ChatMessage) -> bool {
+	let reply = message.reply.as_ref();
+	reply.is_some_and(|reply| reply.is_parent_moderated)
+}
+
 impl ModerationEvent {
 	fn concerns(&self, message: &ChatMessage) -> bool {
 		if matches!(
@@ -147,6 +173,18 @@ impl ModerationEvent {
 			ModerationTarget::Chatter { id } => {
 				let sender = message.sender.as_ref();
 				sender.is_some_and(|sender| sender.chatter.id == *id)
+			}
+			ModerationTarget::Everyone => true,
+		}
+	}
+
+	/// Whether the event concerns the message that `reply` answers.
+	fn concerns_parent(&self, reply: &Reply) -> bool {
+		match &self.target {
+			ModerationTarget::Message { id } => reply.parent_id == *id,
+			ModerationTarget::Chatter { id } => {
+				let sender = reply.parent_sender.as_ref();
+				sender.is_some_and(|sender| sender.id == *id)
 			}
 			ModerationTarget::Everyone => true,
 		}
@@ -328,6 +366,72 @@ mod tests {
 			Some((message.id.as_str(), moderation.action))
 		});
 		assert_eq!(marked.collect::<Vec<_>>(), [("a1", ban), ("b1", deletion)]);
+	}
+
+	/// An answer of Carol to what Alice wrote as the message `parent`.
+	fn reply_to(parent: &str, id: &str, second: i64) -> ChatMessage {
+		ChatMessage {
+			reply: Some(Reply::to(&message_from("alice", parent, 0))),
+			..message_from("carol", id, second)
+		}
+	}
+
+	fn replies_to_moderated(history: &ChatHistory) -> Vec<&str> {
+		let replies = history
+			.iter()
+			.filter(|message| has_moderated_parent(message));
+		replies.map(|message| message.id.as_str()).collect()
+	}
+
+	#[test]
+	fn replies_are_marked_if_their_parent_is_moderated() {
+		let deletion = || {
+			let id = "a1".to_owned();
+			event(
+				ModerationTarget::Message { id },
+				ModerationAction::Delete,
+				5,
+			)
+		};
+		let ban = || event(chatter("alice"), ModerationAction::Ban, 5);
+		let clear = || event(ModerationTarget::Everyone, ModerationAction::Clear, 5);
+		for (event, marked) in [
+			(deletion(), vec!["to a1"]),
+			(ban(), vec!["to a1", "to a2"]),
+			(clear(), vec!["to a1", "to a2"]),
+		] {
+			let replies = || vec![reply_to("a1", "to a1", 2), reply_to("a2", "to a2", 3)];
+			let mut history = ChatHistory::new(10);
+			for reply in replies() {
+				history.push(reply);
+			}
+			history.moderate(event.clone());
+			assert_eq!(replies_to_moderated(&history), marked, "{event:?}");
+
+			let mut history = ChatHistory::new(10);
+			history.moderate(event.clone());
+			history.backfill(replies());
+			assert_eq!(replies_to_moderated(&history), marked, "{event:?}");
+		}
+
+		let mut history = ChatHistory::new(10);
+		history.push(message_from("alice", "a1", 1));
+		history.moderate(deletion());
+		history.push(reply_to("a1", "late", 6));
+		assert_eq!(replies_to_moderated(&history), ["late"]);
+	}
+
+	#[test]
+	fn backfill_tells_about_moderated_parents_that_were_missed() {
+		let mut history = ChatHistory::new(10);
+		history.push(reply_to("a1", "seen", 2));
+		let mut replies = vec![reply_to("a1", "seen", 2), reply_to("a1", "missed", 3)];
+		for reply in &mut replies {
+			reply.reply.as_mut().unwrap().is_parent_moderated = true;
+		}
+		replies.push(reply_to("a2", "kept", 4));
+		history.backfill(replies);
+		assert_eq!(replies_to_moderated(&history), ["seen", "missed"]);
 	}
 
 	#[test]

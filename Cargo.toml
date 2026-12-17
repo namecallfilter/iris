@@ -14,7 +14,7 @@ getrandom = { version = "0.4", features = ["std"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-jiff = { version = "1", default-features = false, features = ["serde", "std"] }
+jiff = { version = "1", default-features = false, features = ["serde", "std", "tz-system", "tzdb-concatenated"] }
 log = "0.4"
 parking_lot = "0.13"
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "rustls-no-provider"] }

@@ -73,8 +73,10 @@ pub enum ChatMedia {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ParentMessage {
 	pub id: String,
+	pub deleted_at: Option<Timestamp>,
 	pub sender: Option<ChatSender>,
 	pub content: MessageContent,
 }

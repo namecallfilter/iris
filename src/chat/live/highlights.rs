@@ -250,6 +250,7 @@ impl ParentFields {
 			parent_id: self.id,
 			parent_sender: self.sender.and_then(UserFields::into_chatter),
 			parent_body: self.content.map_or_default(ContentFields::into_body),
+			is_parent_moderated: false,
 			thread_id,
 			thread_login,
 		}

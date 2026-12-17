@@ -1,0 +1,226 @@
+//! A chat panel along with the Twitch that it shows.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::material_symbols::MaterialSymbols;
+use gpui::native::TestApp;
+use gpui::prelude::*;
+use gpui::{Entity, WindowOptions};
+use serde_json::{Value, json};
+use tokio::runtime::Builder;
+
+use super::super::super::account::{Channel, ChatAccount};
+use super::super::super::assets::ChatAssetStore;
+use super::super::super::gql_source::TwitchChatSource;
+use super::super::super::live::LiveChat;
+use super::super::super::mock_twitch::{MockSocket, MockTwitch};
+use super::super::super::worker;
+use super::super::ChatPanel;
+use super::screen::Screen;
+use crate::api::test_server::{Reply, Request, Server};
+use crate::api::{Session, TwitchClient};
+use crate::settings::{ChatPreferences, PreferencesStore};
+use crate::ui::{ThemeMode, set_theme};
+
+pub fn wait<T>(future: impl Future<Output = T>) -> T {
+	let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+	runtime.block_on(future)
+}
+
+/// What the app was told that the user wants, in order.
+pub type Taps = Rc<RefCell<Vec<String>>>;
+
+/// The live chat of `#channel` on the screen of a user.
+pub struct Room {
+	pub screen: Screen,
+	pub twitch: MockTwitch,
+	pub irc: MockSocket,
+	pub taps: Taps,
+	preferences: Entity<PreferencesStore>,
+	_server: Server,
+}
+
+impl Room {
+	/// Opens the chat for a user who `is_signed_in`, and joins it.
+	pub fn open(
+		is_signed_in: bool, answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static,
+	) -> Self {
+		let (screen, mut twitch, taps, preferences, server) = enter(is_signed_in, answer);
+		let irc = wait(twitch.join());
+		let mut room = Self {
+			screen,
+			twitch,
+			irc,
+			taps,
+			preferences,
+			_server: server,
+		};
+		room.screen
+			.until(|screen| !screen.says("Connecting to chat"));
+		room
+	}
+
+	pub fn signed_in() -> Self {
+		Self::open(/* is_signed_in= */ true, |_| None)
+	}
+
+	/// Has Bob write `text` as the message `id`, and waits until it is shown.
+	pub fn receive(&mut self, id: &str, text: &str) {
+		self.send_line(id, "display-name=Bob", text);
+		let shown = format!("Bob: {text}");
+		self.screen.until(|screen| screen.says(&shown));
+	}
+
+	/// Has Bob write `text` as the message `id` with more `tags`.
+	pub fn send_line(&mut self, id: &str, tags: &str, text: &str) {
+		let line = format!(
+			"@id={id};user-id=5;tmi-sent-ts=1000;{tags} :bob!b@b PRIVMSG #channel :{text}\r\n"
+		);
+		wait(self.irc.send(&line));
+	}
+
+	pub fn prefer(&mut self, change: impl FnOnce(&mut ChatPreferences)) {
+		let preferences = self.preferences.clone();
+		self.screen.app.update(|cx| {
+			preferences.update(cx, |store, cx| {
+				store.update(|preferences| change(&mut preferences.chat), cx);
+			});
+		});
+		self.screen.sync();
+	}
+}
+
+/// Opens a chat that has yet to be joined.
+pub fn enter(
+	is_signed_in: bool, answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static,
+) -> (Screen, MockTwitch, Taps, Entity<PreferencesStore>, Server) {
+	let server = serve(answer);
+	let client = client(&server, is_signed_in);
+	let account = is_signed_in.then(|| {
+		ChatAccount::new("77", "viewer", "Viewer", "chat-token").expect("the account is valid")
+	});
+	let (twitch, dial) = MockTwitch::new();
+	let source = Arc::new(TwitchChatSource::new(client.clone()));
+	let (chat, work) = LiveChat::prepare(dial, channel(), account.clone(), source);
+	worker::spawn("test-chat", work).unwrap();
+	let taps = Taps::default();
+	let told = Rc::clone(&taps);
+	let (app, preferences) = open_window(move |preferences, cx| {
+		let assets = ChatAssetStore::new(client);
+		let panel = ChatPanel::live(
+			Rc::new(chat),
+			channel(),
+			account.as_ref(),
+			&assets,
+			preferences,
+			cx,
+		);
+		let [users, urls, logins] = [&told, &told, &told].map(Rc::clone);
+		panel
+			.on_tap_username(move |login, _, _| users.borrow_mut().push(format!("user {login}")))
+			.on_open_url(move |url, _, _| urls.borrow_mut().push(format!("open {url}")))
+			.on_open_login(
+				move |_, _| logins.borrow_mut().push("sign in".to_owned()),
+				cx,
+			)
+	});
+	(Screen::new(app), twitch, taps, preferences, server)
+}
+
+/// Opens a window with the panel that `make` makes, for a user who has the default preferences.
+pub fn open_window(
+	make: impl FnOnce(Entity<PreferencesStore>, &mut Context<ChatPanel>) -> ChatPanel + 'static,
+) -> (TestApp, Entity<PreferencesStore>) {
+	let mut app = TestApp::with_assets(MaterialSymbols);
+	let preferences = app.update(|cx| {
+		set_theme(ThemeMode::System, cx);
+		let preferences = cx.new(|_| PreferencesStore::default());
+		let shown = preferences.clone();
+		cx.open_window(WindowOptions::default(), |_, cx| {
+			cx.new(|cx| make(shown, cx))
+		})
+		.unwrap();
+		preferences
+	});
+	(app, preferences)
+}
+
+pub fn channel() -> Channel {
+	Channel::new("1", "Channel").unwrap()
+}
+
+pub fn client(server: &Server, is_signed_in: bool) -> TwitchClient {
+	let client = TwitchClient::with_endpoint(&server.endpoint).unwrap();
+	if is_signed_in {
+		let session = Session::new("token", None, Arc::new(|| Box::pin(async { None })));
+		client.sign_in(session.unwrap());
+	}
+	client
+}
+
+/// Answers as `answer` does, and otherwise as a channel with a few emotes and no messages.
+pub fn serve(mut answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static) -> Server {
+	Server::start(move |request| {
+		answer(request).unwrap_or_else(|| {
+			Reply::data(&match operation(request) {
+				"ChatAssets" => assets(),
+				"RecentChat" => recent(&[]),
+				"PinnedChat" => json!({"channel": {"pinnedChatMessages": {"edges": []}}}),
+				"UnlockedChatEmotes" => {
+					let sets = json!({
+						"edges": [{"cursor": "", "node": {"emotes": [emote("subWave")]}}],
+						"pageInfo": {"hasNextPage": false},
+					});
+					json!({"channel": {"self": {"availableEmoteSetsPaginated": sets}}})
+				}
+				other => panic!("the panel has no use for {other}"),
+			})
+		})
+	})
+}
+
+pub fn operation(request: &Request) -> &str {
+	request.body["operationName"].as_str().unwrap()
+}
+
+fn emote(token: &str) -> Value {
+	json!({"id": format!("id-{token}"), "token": token})
+}
+
+fn assets() -> Value {
+	json!({
+		"badges": [{
+			"setID": "vip", "version": "1", "title": "VIP",
+			"imageURL": "https://images.test/vip.png",
+		}],
+		"emoteSet": {"emotes": [emote("Kappa"), emote("LUL")]},
+		"user": {
+			"id": "1", "login": "channel", "displayName": "Channel", "isPartner": true,
+			"profileImageURL": null, "chatColor": null, "broadcastBadges": null,
+			"subscriptionProducts": [{"emotes": [emote("chanHi")]}],
+			"channel": null,
+		},
+	})
+}
+
+pub fn recent(messages: &[Value]) -> Value {
+	json!({"channel": {"recentChatMessages": messages}})
+}
+
+/// What Cat wrote as the message `id`, as GraphQL has it.
+pub fn written(id: &str, text: &str, deleted_at: Option<&str>) -> Value {
+	json!({
+		"id": id,
+		"sentAt": "1970-01-01T00:00:01Z",
+		"deletedAt": deleted_at,
+		"sender": {"id": "6", "login": "cat", "displayName": "Cat"},
+		"senderChatColor": null,
+		"senderBadges": null,
+		"sourceChannel": null,
+		"content": {"text": text, "fragments": [{"text": text, "content": null}]},
+		"parentMessage": null,
+		"threadParentMessage": null,
+	})
+}

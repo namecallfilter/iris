@@ -207,6 +207,7 @@ fn messages_are_read_with_and_without_optional_fields() {
 	});
 	full["parentMessage"] = json!({
 		"id": "parent",
+		"deletedAt": null,
 		"sender": null,
 		"content": {"text": "Hello", "fragments": []},
 	});

@@ -5,15 +5,19 @@
 //! connections and cancels what it loads, so switching channels or signing out is dropping the old
 //! chat and starting another.
 //!
-//! What only Twitch's GraphQL API knows comes from a [`LiveChatSource`] or [`VodChatSource`].
+//! What only Twitch's GraphQL API knows comes from a [`LiveChatSource`] or [`VodChatSource`], which
+//! [`TwitchChatSource`] is both of. A [`ChatPanel`] shows either chat.
 
 mod account;
+mod assets;
 mod backoff;
+mod gql_source;
 mod history;
 mod live;
 mod message;
 mod socket;
 mod source;
+mod ui;
 mod vod;
 mod worker;
 
@@ -21,6 +25,8 @@ mod worker;
 mod mock_twitch;
 
 pub use account::{AccessToken, Channel, ChatAccount, InvalidAccount, InvalidChannel};
+pub use assets::ChatAssetStore;
+pub use gql_source::TwitchChatSource;
 pub use history::ChatHistory;
 pub use live::{AccountStatus, LiveChat, LiveChatState, Raid, RaidPhase, RoomModes, SendError};
 pub use message::{
@@ -32,6 +38,7 @@ pub use source::{
 	FetchError, LiveChatSource, PinnedMessage, VodChatSource, VodComment, VodCommentPage,
 	VodPageStart,
 };
+pub use ui::ChatPanel;
 pub use vod::{VodChat, VodChatState};
 
 /// How a chat gets on with Twitch.
