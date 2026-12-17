@@ -28,7 +28,7 @@ use crate::settings::PreferencesStore;
 use crate::ui::{AvatarRing, compact_count, live_dot, radius, spacing, typography};
 
 /// How long the controls stay after the user last used them, while the program plays.
-const CONTROLS_STAY: Duration = Duration::from_secs(3);
+pub(super) const CONTROLS_STAY: Duration = Duration::from_secs(3);
 /// How long what a double tap did is shown.
 const SKIP_STAYS: Duration = Duration::from_millis(600);
 
@@ -82,7 +82,7 @@ impl Overlay {
 			(seek_bar.iter()).map(|bar| cx.observe_in(bar, window, Self::seek_bar_changed)),
 		);
 		let mut this = Self {
-			state: None,
+			state: player.read(cx).state(cx),
 			player,
 			watching,
 			preferences,
@@ -633,7 +633,10 @@ impl Render for Overlay {
 				sheet,
 				&player.qualities(cx),
 				player.quality(cx),
-				cx.listener(|this, quality, _, cx| this.select_quality(*quality, cx)),
+				cx.listener(|this, quality, window, cx| {
+					this.show_controls(window, cx);
+					this.select_quality(*quality, cx);
+				}),
 				cx.listener(|this, (): &(), window, cx| {
 					this.quality_sheet = None;
 					this.show_controls(window, cx);

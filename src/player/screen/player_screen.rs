@@ -230,6 +230,10 @@ impl PlayerScreen {
 	}
 
 	fn player_changed(&mut self, cx: &mut Context<Self>) {
+		// The controller closes by itself once Android ends its audio in the background.
+		if self.watched.is_some() && self.player.read(cx).program().is_none() {
+			return self.close(cx);
+		}
 		let player = self.player.read(cx);
 		let shown = Shown {
 			state: player.state(cx),
@@ -395,6 +399,7 @@ impl Render for PlayerScreen {
 				.flex_none()
 				.items_center()
 				.h(BAR)
+				.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
 				.bg(scheme.surface_container)
 				.child(
 					video

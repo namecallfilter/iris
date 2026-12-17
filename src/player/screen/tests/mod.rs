@@ -1,6 +1,8 @@
 mod chat;
 mod phone;
 
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::native::{DragEnded, RangeAction};
@@ -8,7 +10,9 @@ use gpui::{Bounds, point, px, size};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, video};
+use super::overlay::CONTROLS_STAY;
 use crate::api::test_server::Reply;
+use crate::chat::test_room::operation;
 use crate::player::{PlayerScreenEvent, Show};
 
 fn track(id: &str, height: u32, frame_rate: u32) -> Value {
@@ -125,6 +129,37 @@ fn the_controls_hide_while_the_video_plays_and_a_tap_shows_them() {
 	assert!(phone.has("Play"), "a paused video keeps its controls");
 	phone.tap_video();
 	assert!(phone.tagged("controls").is_none());
+}
+
+#[test]
+fn the_controls_hide_again_once_a_quality_is_picked() {
+	let mut phone = Phone::watching_stream();
+	phone.tap("Video quality");
+	thread::sleep(CONTROLS_STAY + Duration::from_millis(500));
+	phone.sync();
+	assert!(phone.tagged("controls").is_some(), "the sheet is in use");
+	phone.tap("Auto");
+	phone.until("the controls' hiding", |phone| {
+		phone.tagged("controls").is_none()
+	});
+}
+
+#[test]
+fn a_show_is_said_to_load_until_it_plays() {
+	let (answer, answered) = mpsc::channel::<()>();
+	let mut phone = Phone::with_twitch(move |request| {
+		if operation(request) == "PlaybackAccessToken" {
+			// Twitch answers once the test lets it.
+			let _ = answered.recv();
+		}
+		None
+	});
+	phone.watch(stream());
+	assert!(phone.has("Loading"));
+	assert!(!phone.has("Play"), "nothing plays that could be paused");
+	drop(answer);
+	phone.plays();
+	assert!(!phone.has("Loading"));
 }
 
 #[test]
@@ -249,6 +284,25 @@ fn picture_in_picture_shows_the_video_alone_until_the_user_closes_it() {
 	assert_eq!(phone.video(), None);
 	assert!(phone.tagged("mini-player").is_none());
 	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+#[test]
+fn the_player_closes_once_android_ends_its_audio_in_the_background() {
+	let mut phone = Phone::watching_stream();
+	phone.tap("Video quality");
+	phone.tap("Audio only");
+	phone.screen().app.activity_resumed(false);
+	phone.screen().app.activity_started(false);
+	phone.host.end("audio_playback");
+	phone.screen().app.activity_started(true);
+	phone.screen().app.activity_resumed(true);
+	phone.sync();
+	assert!(phone.tagged("live-title").is_none());
+	assert!(phone.tagged("chat").is_none());
+
+	phone.watch(stream());
+	phone.plays();
+	assert!(phone.tagged("live-title").is_some());
 }
 
 #[test]
