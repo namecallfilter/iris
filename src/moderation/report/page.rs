@@ -4,7 +4,7 @@ use gpui::components::{Button, Theme, TypeStyleExt};
 use gpui::material_symbols::OPEN_IN_NEW;
 use gpui::native::{AccessibleElement, Role};
 use gpui::prelude::*;
-use gpui::{App, Div, Hsla, ReadGlobal, Window, div};
+use gpui::{App, Div, ReadGlobal, Window, div};
 
 use super::draft::Answers;
 use super::operations::DeadEnd;
@@ -16,7 +16,7 @@ pub fn column() -> Div {
 
 pub fn title(text: &'static str, window: &Window, cx: &App) -> Div {
 	div()
-		.type_style(Theme::global(cx).typography.headline_small)
+		.type_style(typography::SECTION_TITLE)
 		.text_color(color_scheme(window, cx).on_surface)
 		.accessibility(|title| title.role(Role::Heading))
 		.child(text)
@@ -44,11 +44,12 @@ pub fn summary(answers: Answers<'_>, window: &Window, cx: &App) -> Div {
 		.flex()
 		.flex_col()
 		.gap(spacing::XS)
-		.p(spacing::MD)
-		.rounded(radius::MD)
+		.px(spacing::LG)
+		.py(spacing::MD)
+		.rounded(radius::LG)
 		.bg(scheme.surface_container_high)
 		.type_style(typography::STATUS)
-		.text_color(Hsla::from(scheme.on_surface).alpha(0.78))
+		.text_color(scheme.on_surface_variant)
 		.children(lines)
 }
 

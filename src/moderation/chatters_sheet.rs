@@ -2,24 +2,26 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui::components::{
-	Button, CircularProgressIndicator, IconButton, ModalBottomSheet, SearchBar, SheetState, Theme,
-	TypeStyleExt,
+	Button, IconButton, ModalBottomSheet, SearchBar, SheetState, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::{CLOSE, REFRESH, SEARCH};
 use gpui::native::{AccessibleElement, RippleElement, Role, TextInputEvent, TextInputState};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, Hsla, ListAlignment, ListState, Pixels, ReadGlobal, SharedString,
-	Subscription, Task, Window, div, list, px,
+	AnyElement, App, Div, Entity, FontWeight, ListAlignment, ListState, Pixels, ReadGlobal,
+	SharedString, Subscription, Task, Window, div, list, px,
 };
 
 use super::{Handler, LoginHandler};
 use crate::api::{ApiError, ChatterList, Chatters, TwitchClient};
-use crate::ui::{EmptyMessage, ErrorBanner, LoadState, color_scheme, radius, spacing, typography};
+use crate::ui::{
+	EmptyMessage, ErrorBanner, LoadState, SegmentedItem, color_scheme, loading_row, spacing,
+	typography,
+};
 
 /// How much of the window's height the sheet takes, whether or not its list fills it.
 const HEIGHT: f32 = 0.8;
-const CHATTER_HEIGHT: Pixels = px(48.);
+const CHATTER_HEIGHT: Pixels = px(52.);
 
 /// A sheet that lists who is in the chat of a channel, grouped by what they are there.
 ///
@@ -42,8 +44,16 @@ pub struct ChattersSheet {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
-	Group { title: &'static str, count: usize },
-	Chatter(SharedString),
+	Group {
+		title: &'static str,
+		count: usize,
+	},
+	/// The chatter `login`, `index` places from the top of a group of `count`.
+	Chatter {
+		login: SharedString,
+		index: usize,
+		count: usize,
+	},
 }
 
 impl fmt::Debug for ChattersSheet {
@@ -133,7 +143,6 @@ impl ChattersSheet {
 
 	fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
 		let scheme = color_scheme(window, cx);
-		let on_surface = Hsla::from(scheme.on_surface);
 		let chatters = self.chatters.as_ref();
 		let title = chatters.map_or_else(
 			|| "Chatters".to_owned(),
@@ -156,7 +165,8 @@ impl ChattersSheet {
 					.child(
 						div()
 							.type_style(Theme::global(cx).typography.title_large)
-							.text_color(on_surface)
+							.font_weight(FontWeight::EXTRA_BOLD)
+							.text_color(scheme.on_surface)
 							.truncate()
 							.accessibility(|title| title.role(Role::Heading))
 							.child(title),
@@ -164,7 +174,7 @@ impl ChattersSheet {
 					.children(is_partial.then(|| {
 						div()
 							.type_style(typography::CARD_DETAIL)
-							.text_color(on_surface.alpha(0.58))
+							.text_color(scheme.on_surface_variant)
 							.child(format!("Twitch names only {listed} of them."))
 					})),
 			)
@@ -220,43 +230,45 @@ impl ChattersSheet {
 		if self.chatters.is_some() {
 			return EmptyMessage::new("No chatters found.").into_any_element();
 		}
-		let spinner = (self.state == LoadState::Loading)
-			.then(|| CircularProgressIndicator::indeterminate("loading", "Loading"));
-		div()
-			.flex()
-			.justify_center()
-			.p(spacing::LG)
-			.children(spinner)
-			.into_any_element()
+		let spinner = (self.state == LoadState::Loading).then(|| loading_row("loading", "Loading"));
+		div().children(spinner).into_any_element()
 	}
 
 	fn row(&self, row: usize, window: &Window, cx: &App) -> AnyElement {
 		match &self.rows[row] {
 			Row::Group { title, count } => div()
-				.pt(spacing::MD)
-				.pb(spacing::XS)
+				.pt(spacing::LG)
+				.pb(spacing::SM)
+				.px(spacing::XS)
 				.type_style(typography::STATUS)
 				.text_color(color_scheme(window, cx).primary)
 				.accessibility(|title| title.role(Role::Heading))
 				.child(format!("{title} · {count}"))
 				.into_any_element(),
-			Row::Chatter(login) => {
+			Row::Chatter {
+				login,
+				index,
+				count,
+			} => {
 				let open = Rc::clone(&self.on_open_user);
 				let user = login.clone();
-				let on_surface = color_scheme(window, cx).on_surface;
-				div()
+				let scheme = color_scheme(window, cx);
+				let chatter = div()
 					.id(("chatter", row))
 					.w_full()
 					.flex()
 					.items_center()
 					.h(CHATTER_HEIGHT)
-					.rounded(radius::SM)
-					.ripple(on_surface.alpha(0.1))
+					.px(spacing::LG)
+					.bg(scheme.surface_container_high)
+					.ripple(scheme.on_surface.alpha(0.1))
 					.accessibility(|chatter| chatter.role(Role::Button))
 					.type_style(Theme::global(cx).typography.body_large)
-					.text_color(on_surface)
+					.text_color(scheme.on_surface)
 					.on_click(move |_, window, cx| open(&user, window, cx))
-					.child(login.clone())
+					.child(login.clone());
+				SegmentedItem::new(*index, *count)
+					.child(chatter)
 					.into_any_element()
 			}
 		}
@@ -306,15 +318,24 @@ fn groups(chatters: &ChatterList) -> [(&'static str, &[String]); 6] {
 fn rows(chatters: &ChatterList, query: &str) -> Vec<Row> {
 	let mut rows = Vec::new();
 	for (title, logins) in groups(chatters) {
-		let title_at = rows.len();
-		let found = logins
+		let found: Vec<&String> = logins
 			.iter()
-			.filter(|login| login.to_lowercase().contains(query));
-		rows.extend(found.map(|login| Row::Chatter(login.into())));
-		let count = rows.len() - title_at;
+			.filter(|login| login.to_lowercase().contains(query))
+			.collect();
+		let count = found.len();
 		if count > 0 {
-			rows.insert(title_at, Row::Group { title, count });
+			rows.push(Row::Group { title, count });
 		}
+		rows.extend(
+			found
+				.into_iter()
+				.enumerate()
+				.map(|(index, login)| Row::Chatter {
+					login: login.into(),
+					index,
+					count,
+				}),
+		);
 	}
 	rows
 }
