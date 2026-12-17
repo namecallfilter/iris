@@ -3,6 +3,7 @@
 use std::convert::Infallible;
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
+use std::time::Duration;
 use std::{io, thread};
 
 use reqwest::Url;
@@ -17,39 +18,27 @@ use super::master::QualitySelection;
 use super::playback::{HlsStatus, Playback, Stream, StreamKind};
 use super::server::{master_path, serve};
 use super::usher::{PlaybackAccessToken, live_master_url, vod_master_url};
+use crate::settings::AdProxyPreferences;
 
 const USHER: &str = "https://usher.ttvnw.net";
 
 /// Gets a new access token for the live stream, or `None` if Twitch doesn't give one.
 pub type RefreshAccessToken = Box<dyn Fn() -> BoxFuture<Option<PlaybackAccessToken>> + Send + Sync>;
 
-/// The proxies that a live stream's playlists are loaded through to avoid ads.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct AdProxySettings {
-	pub enabled: bool,
-	/// The addresses of HTTP proxies, such as `http://user:password@proxy.example:8080`, in the
-	/// order in which they are tried. Others are left out.
-	pub urls: Vec<String>,
-}
-
-impl fmt::Debug for AdProxySettings {
-	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-		formatter
-			.debug_struct("AdProxySettings")
-			.field("enabled", &self.enabled)
-			.finish_non_exhaustive()
-	}
-}
-
 /// What an [`HlsSession`] plays.
 pub enum HlsSource {
 	Live {
 		login: String,
-		ad_proxy: AdProxySettings,
+		/// Whether the player also gets the segments that Twitch is still receiving, to play closer
+		/// to the live edge.
+		low_latency: bool,
+		ad_proxy: AdProxyPreferences,
 		refresh_access_token: RefreshAccessToken,
 	},
 	Vod {
 		video_id: String,
+		/// Where the player starts.
+		start: Duration,
 	},
 }
 
@@ -58,16 +47,19 @@ impl fmt::Debug for HlsSource {
 		match self {
 			Self::Live {
 				login,
+				low_latency,
 				ad_proxy,
 				refresh_access_token: _,
 			} => formatter
 				.debug_struct("Live")
 				.field("login", login)
+				.field("low_latency", low_latency)
 				.field("ad_proxy", ad_proxy)
 				.finish_non_exhaustive(),
-			Self::Vod { video_id } => formatter
+			Self::Vod { video_id, start } => formatter
 				.debug_struct("Vod")
 				.field("video_id", video_id)
+				.field("start", start)
 				.finish(),
 		}
 	}
@@ -111,7 +103,7 @@ impl HlsSession {
 		Self::start_with(usher, config)
 	}
 
-	fn start_with(usher: Url, config: HlsSessionConfig) -> io::Result<Self> {
+	pub(super) fn start_with(usher: Url, config: HlsSessionConfig) -> io::Result<Self> {
 		let HlsSessionConfig {
 			source,
 			access_token,
@@ -121,6 +113,7 @@ impl HlsSession {
 		let (stream, proxy_urls) = match source {
 			HlsSource::Live {
 				login,
+				low_latency,
 				ad_proxy,
 				refresh_access_token,
 			} => {
@@ -134,7 +127,10 @@ impl HlsSession {
 					})
 				});
 				let stream = Stream {
-					kind: StreamKind::Live { fresh_master_url },
+					kind: StreamKind::Live {
+						low_latency,
+						fresh_master_url,
+					},
 					master_url,
 					codecs,
 				};
@@ -145,10 +141,10 @@ impl HlsSession {
 				};
 				(stream, proxy_urls)
 			}
-			HlsSource::Vod { video_id } => {
+			HlsSource::Vod { video_id, start } => {
 				let stream = Stream {
-					kind: StreamKind::Vod,
-					master_url: vod_master_url(&usher, &video_id, &access_token, codecs),
+					kind: StreamKind::Vod { start },
+					master_url: vod_master_url(&usher, &video_id, start, &access_token, codecs),
 					codecs,
 				};
 				(stream, Vec::new())

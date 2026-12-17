@@ -22,6 +22,7 @@ use super::master::{MasterPlaylist, Quality, QualitySelection};
 use super::media::MediaPlaylist;
 use super::playlist::PlaylistError;
 use super::server_time::find_server_time_ms;
+use super::video_part::VideoPart;
 
 /// How long replacing an assignment may hold up the playlist with the ads.
 const REPLACEMENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -39,8 +40,13 @@ pub struct HlsStatus {
 	pub qualities: Vec<Quality>,
 	/// How far Twitch's clock is ahead of the device's, in milliseconds.
 	pub server_clock_offset_ms: Option<i64>,
-	/// The ads that are stitched into a live stream, for [`AdProgress::at`](super::AdProgress::at).
+	/// The ads that are stitched into the stream, for [`AdProgress::at`](super::AdProgress::at).
 	pub ad_cues: Vec<AdCue>,
+	/// The part of a video that the playlists list now, or `None` if they list the whole.
+	pub video_part: Option<VideoPart>,
+	/// When what Media3 starts a low-latency stream with now was recorded, in milliseconds since
+	/// the Unix epoch.
+	pub live_start_ms: Option<i64>,
 }
 
 #[derive(Debug, Error)]
@@ -62,8 +68,15 @@ pub(super) type FreshMasterUrl = Box<dyn Fn() -> super::BoxFuture<Option<Url>> +
 
 /// How the kinds of stream differ.
 pub(super) enum StreamKind {
-	Live { fresh_master_url: FreshMasterUrl },
-	Vod,
+	Live {
+		/// Whether the player also gets the segments that the server is still receiving.
+		low_latency: bool,
+		fresh_master_url: FreshMasterUrl,
+	},
+	Vod {
+		/// Where the player starts.
+		start: Duration,
+	},
 }
 
 /// What a [`Playback`] plays, and how.
@@ -92,7 +105,6 @@ struct State {
 	renditions: Vec<Rendition>,
 	ads: AdSeries,
 	started: bool,
-	start_is_set: bool,
 }
 
 struct Rendition {
@@ -139,18 +151,6 @@ impl State {
 
 	fn rendition_mut(&mut self, id: usize) -> Option<&mut Rendition> {
 		self.renditions.get_mut(id.checked_sub(self.first_id)?)
-	}
-
-	/// Returns where in `playlist` the player starts, or `None` if it was told so before or should
-	/// decide itself.
-	fn start_live(&mut self, playlist: &MediaPlaylist) -> Option<f64> {
-		self.started = true;
-		if self.start_is_set {
-			return None;
-		}
-		let start = playlist.low_latency_start_seconds();
-		self.start_is_set = start.is_some();
-		start
 	}
 
 	fn replace(&mut self, replacements: Vec<(usize, Url)>) {
@@ -234,7 +234,6 @@ impl Playback {
 			.collect();
 		state.assignment = Some(assignment);
 		state.ads = AdSeries::default();
-		state.start_is_set = false;
 		Ok(rendered)
 	}
 
@@ -254,12 +253,25 @@ impl Playback {
 			}
 		};
 		self.publish(playlist.text(), None, playlist.ad_cues());
+		self.state().started = true;
 
 		Ok(match self.stream.kind {
-			StreamKind::Live { .. } => {
-				playlist.render_low_latency(self.state().start_live(&playlist))
+			StreamKind::Live {
+				low_latency: true, ..
+			} => {
+				let start = playlist.live_start_ms();
+				self.status.send_if_modified(|status| {
+					mem::replace(&mut status.live_start_ms, start) != start
+				});
+				playlist.render_low_latency()
 			}
-			StreamKind::Vod => playlist.render(),
+			StreamKind::Live { .. } => playlist.render(),
+			StreamKind::Vod { start } => {
+				let part = playlist.video_part();
+				self.status
+					.send_if_modified(|status| mem::replace(&mut status.video_part, part) != part);
+				playlist.render_video(start)
+			}
 		})
 	}
 
@@ -390,7 +402,10 @@ impl Playback {
 	async fn request_replacement(
 		&self, request: &Request<'_>, route: Route,
 	) -> Result<Replacement, PlaybackError> {
-		let StreamKind::Live { fresh_master_url } = &self.stream.kind else {
+		let StreamKind::Live {
+			fresh_master_url, ..
+		} = &self.stream.kind
+		else {
 			return Err(PlaybackError::NoAccessToken);
 		};
 		let master_url = fresh_master_url()

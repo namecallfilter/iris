@@ -1,6 +1,7 @@
 //! The addresses of the master playlists that Twitch's Usher service serves.
 
 use std::fmt;
+use std::time::Duration;
 
 use reqwest::Url;
 
@@ -34,13 +35,16 @@ pub(super) fn live_master_url(
 	url
 }
 
-/// Returns where the video `video_id` has its master playlist.
+/// Returns where the video `video_id` has its master playlist. If Twitch stitches ads into the
+/// video, the media playlists list the part that plays from `start` on, and else the whole video.
 pub(super) fn vod_master_url(
-	usher: &Url, video_id: &str, token: &PlaybackAccessToken, codecs: SupportedCodecs,
+	usher: &Url, video_id: &str, start: Duration, token: &PlaybackAccessToken,
+	codecs: SupportedCodecs,
 ) -> Url {
 	let file = format!("{}.m3u8", video_id.trim());
 	let mut url = master_url(usher, &["vod", "v2", &file], codecs);
 	url.query_pairs_mut()
+		.append_pair("start", &start.as_secs().to_string())
 		.append_pair("nauthsig", &token.signature)
 		.append_pair("nauth", &token.value);
 	url
@@ -101,9 +105,11 @@ mod tests {
 
 	#[test]
 	fn builds_vod_addresses() {
-		let url = vod_master_url(&usher(), "123", &token(), SupportedCodecs::default());
+		let start = Duration::from_millis(605_500);
+		let url = vod_master_url(&usher(), "123", start, &token(), SupportedCodecs::default());
 		assert_eq!(url.path(), "/vod/v2/123.m3u8");
 		let query: HashMap<_, _> = url.query_pairs().collect();
+		assert_eq!(query["start"], "605");
 		assert_eq!(query["nauthsig"], "signature");
 		assert_eq!(query["nauth"], r#"{"channel":"a+b&c"}"#);
 		assert!(!query.contains_key("fast_bread"));

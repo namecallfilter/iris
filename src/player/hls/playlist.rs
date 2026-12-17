@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use thiserror::Error;
 
 pub(super) const DATE_RANGE: &str = "#EXT-X-DATERANGE:";
@@ -73,6 +74,12 @@ pub(super) fn parse_seconds_as_ms(seconds: &str) -> Option<i64> {
 	let duration = Duration::try_from_secs_f64(seconds.trim().parse().ok()?).ok()?;
 	let rounded = duration.saturating_add(Duration::from_micros(500));
 	i64::try_from(rounded.as_millis()).ok()
+}
+
+/// Reads a date, as milliseconds since the Unix epoch.
+pub(super) fn epoch_ms(date: &str) -> Option<i64> {
+	let time: Timestamp = date.trim().parse().ok()?;
+	Some(time.as_millisecond())
 }
 
 /// Splits a tag around the value of its `URI` attribute.

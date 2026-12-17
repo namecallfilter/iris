@@ -51,6 +51,7 @@ impl Fixture {
 	/// A live stream whose master playlist, with the renditions `HIGH` (0) and `LOW` (1), was loaded.
 	async fn live(proxies: usize) -> Self {
 		let fixture = Self::new(proxies, |fresh_master_url| StreamKind::Live {
+			low_latency: true,
 			fresh_master_url,
 		})
 		.await;
@@ -128,7 +129,11 @@ fn proxied(path: &str) -> (Route, String) {
 
 #[tokio::test]
 async fn the_master_playlist_goes_through_the_proxies_in_order() {
-	let fixture = Fixture::new(2, |fresh_master_url| StreamKind::Live { fresh_master_url }).await;
+	let fixture = Fixture::new(2, |fresh_master_url| StreamKind::Live {
+		low_latency: true,
+		fresh_master_url,
+	})
+	.await;
 	fixture.twitch.answer(|route, _| match route {
 		Route::Proxy(_) => Reply::Status(502),
 		Route::Direct => Reply::text(master(&[(HIGH, "1280x720")])),
@@ -440,24 +445,41 @@ async fn simultaneous_loads_share_one_replacement() {
 }
 
 #[tokio::test]
-async fn each_master_playlist_starts_near_the_live_edge_once() {
+async fn every_load_of_a_low_latency_stream_tells_the_live_edge() {
 	let fixture = Fixture::live(0).await;
-	fixture.twitch.answer(|_, path| match path {
-		MASTER => Reply::text(master(&[(HIGH, "1280x720")])),
-		_ => Reply::text(format!("{}#EXT-X-TWITCH-PREFETCH:a-3.ts\n", clean("a"))),
-	});
-	let first = fixture.load(0).await;
-	assert!(first.contains("#EXT-X-START:TIME-OFFSET=3.500,PRECISE=YES\n"));
-	assert!(first.contains("#EXTINF:2.000,\nhttp://"));
-	assert!(!fixture.load(0).await.contains("#EXT-X-START:"));
-
-	fixture.load_master().await.unwrap();
-	assert!(fixture.load(2).await.contains("#EXT-X-START:"));
+	fixture
+		.twitch
+		.answer(|_, _| Reply::text(format!("{}#EXT-X-TWITCH-PREFETCH:a-3.ts\n", clean("a"))));
+	for _ in 0..2 {
+		let playlist = fixture.load(0).await;
+		assert!(playlist.contains("#EXT-X-START:TIME-OFFSET=3.500,PRECISE=YES\n"));
+		assert!(playlist.contains("#EXTINF:2.000,\nhttp://"));
+	}
 }
 
 #[tokio::test]
-async fn a_video_is_served_without_changes_to_its_timing() {
-	let fixture = Fixture::new(0, |_| StreamKind::Vod).await;
+async fn without_low_latency_the_player_gets_only_complete_segments() {
+	let fixture = Fixture::new(0, |fresh_master_url| StreamKind::Live {
+		low_latency: false,
+		fresh_master_url,
+	})
+	.await;
+	fixture
+		.twitch
+		.answer(|_, _| Reply::text(master(&[(HIGH, "1280x720")])));
+	fixture.load_master().await.unwrap();
+	fixture
+		.twitch
+		.answer(|_, _| Reply::text(format!("{}#EXT-X-TWITCH-PREFETCH:a-3.ts\n", clean("a"))));
+	let playlist = fixture.load(0).await;
+	assert_eq!(playlist.matches("#EXTINF:").count(), 2);
+	assert!(!playlist.contains("#EXT-X-START:"));
+}
+
+#[tokio::test]
+async fn a_video_is_served_with_its_start_and_the_part_that_is_listed() {
+	let start = Duration::from_secs(4);
+	let fixture = Fixture::new(0, |_| StreamKind::Vod { start }).await;
 	fixture
 		.twitch
 		.answer(|_, _| Reply::text(master(&[(HIGH, "1280x720")])));
@@ -468,10 +490,20 @@ async fn a_video_is_served_without_changes_to_its_timing() {
 	assert_eq!(
 		fixture.load(0).await,
 		format!(
-			"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n{}\n#EXT-X-ENDLIST\n",
+			"#EXTM3U\n#EXT-X-START:TIME-OFFSET=4.000,PRECISE=YES\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n{}\n#EXT-X-ENDLIST\n",
 			fixture.twitch.url("/0.ts"),
 		),
 	);
+	assert_eq!(fixture.status.borrow().video_part, None);
+
+	fixture.twitch.answer(|_, _| {
+		Reply::text(
+			"#EXTM3U\n#EXT-X-IVS-TOTALDURATION:60\n#EXT-X-IVS-CONTENT-OFFSET:0\n#EXT-X-PROGRAM-DATE-TIME:2026-07-28T12:00:00Z\n#EXTINF:6,\n0.ts\n",
+		)
+	});
+	fixture.load(0).await;
+	let part = fixture.status.borrow().video_part.unwrap();
+	assert_eq!(part.duration, Duration::from_mins(1));
 }
 
 #[tokio::test]

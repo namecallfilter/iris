@@ -22,6 +22,17 @@ pub struct Quality {
 	pub frame_rate: Option<u32>,
 }
 
+impl Quality {
+	/// The quality of a picture that is `height` pixels high, with `frame_rate` as it is stated.
+	#[must_use]
+	pub fn new(height: u32, frame_rate: Option<f64>) -> Self {
+		Self {
+			height,
+			frame_rate: frame_rate.and_then(round).filter(|rate| *rate > 0),
+		}
+	}
+}
+
 impl fmt::Display for Quality {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(formatter, "{}p", self.height)?;
@@ -261,10 +272,7 @@ impl Variant {
 		Self {
 			tag,
 			stable_id: text("STABLE-VARIANT-ID"),
-			quality: height.map(|height| Quality {
-				height,
-				frame_rate: frame_rate.and_then(round).filter(|rate| *rate > 0),
-			}),
+			quality: height.map(|height| Quality::new(height, frame_rate)),
 			key: VariantKey {
 				resolution,
 				frame_rate_millis: frame_rate.and_then(|rate| round(rate * 1000.0)),

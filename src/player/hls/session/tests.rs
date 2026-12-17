@@ -29,9 +29,10 @@ fn config(source: HlsSource) -> HlsSessionConfig {
 	}
 }
 
-fn live(ad_proxy: AdProxySettings) -> HlsSource {
+fn live(ad_proxy: AdProxyPreferences) -> HlsSource {
 	HlsSource::Live {
 		login: "channel".to_owned(),
+		low_latency: true,
 		ad_proxy,
 		refresh_access_token: Box::new(|| Box::pin(future::ready(Some(token("second"))))),
 	}
@@ -68,7 +69,7 @@ async fn serves_a_live_stream_to_the_player() {
 			Reply::text(MEDIA)
 		}
 	});
-	let session = start(&twitch, live(AdProxySettings::default()));
+	let session = start(&twitch, live(AdProxyPreferences::default()));
 	assert!(session.master_url().starts_with("http://127.0.0.1:"));
 	assert_eq!(twitch.requests(), []);
 
@@ -98,12 +99,14 @@ async fn serves_a_video_to_the_player() {
 	twitch.answer(|_, _| Reply::text(MASTER));
 	let session = start(&twitch, HlsSource::Vod {
 		video_id: "123".to_owned(),
+		start: Duration::from_secs(90),
 	});
 	session.set_quality(QualitySelection::AudioOnly);
 	let (_, master) = load(session.master_url()).await;
 	assert_eq!(master.matches("#EXT-X-STREAM-INF:").count(), 1);
 	let requests = twitch.requests();
 	assert!(requests[0].1.starts_with("/vod/v2/123.m3u8?"));
+	assert!(requests[0].1.contains("&start=90&"));
 	assert!(
 		requests[0]
 			.1
@@ -127,7 +130,7 @@ async fn ads_are_replaced_with_a_new_access_token() {
 	});
 	let session = start(
 		&twitch,
-		live(AdProxySettings {
+		live(AdProxyPreferences {
 			enabled: true,
 			urls: twitch.proxy_urls(),
 		}),
@@ -152,7 +155,7 @@ async fn proxies_are_used_only_if_they_are_enabled() {
 	twitch.answer(|_, _| Reply::text(MASTER));
 	let session = start(
 		&twitch,
-		live(AdProxySettings {
+		live(AdProxyPreferences {
 			enabled: false,
 			urls: twitch.proxy_urls(),
 		}),
@@ -164,7 +167,7 @@ async fn proxies_are_used_only_if_they_are_enabled() {
 #[tokio::test]
 async fn refuses_requests_without_the_secret_or_for_unknown_files() {
 	let twitch = MockTwitch::start(0).await;
-	let session = start(&twitch, live(AdProxySettings::default()));
+	let session = start(&twitch, live(AdProxyPreferences::default()));
 	let origin = Url::parse(session.master_url()).unwrap();
 	for path in ["/", "/master.m3u8", "/0123456789abcdef/master.m3u8"] {
 		let url = origin.join(path).unwrap();
@@ -182,7 +185,7 @@ async fn refuses_requests_without_the_secret_or_for_unknown_files() {
 #[tokio::test]
 async fn tells_the_player_why_a_playlist_failed() {
 	let twitch = MockTwitch::start(0).await;
-	let session = start(&twitch, live(AdProxySettings::default()));
+	let session = start(&twitch, live(AdProxyPreferences::default()));
 	twitch.answer(|_, _| Reply::Status(404));
 	assert_eq!(load(session.master_url()).await.0, StatusCode::NOT_FOUND);
 	twitch.answer(|_, _| Reply::text("<html>"));
@@ -193,7 +196,7 @@ async fn tells_the_player_why_a_playlist_failed() {
 async fn dropping_the_session_closes_the_server_and_cancels_loading() {
 	let twitch = MockTwitch::start(0).await;
 	twitch.answer(|_, _| Reply::Hang);
-	let session = start(&twitch, live(AdProxySettings::default()));
+	let session = start(&twitch, live(AdProxyPreferences::default()));
 	let url = Url::parse(session.master_url()).unwrap();
 	let address = (Ipv4Addr::LOCALHOST, url.port().unwrap());
 	let player = tokio::spawn(player().get(url).send());
@@ -217,7 +220,7 @@ async fn dropping_the_session_closes_the_server_and_cancels_loading() {
 async fn a_player_that_leaves_cancels_loading() {
 	let twitch = MockTwitch::start(0).await;
 	twitch.answer(|_, _| Reply::Hang);
-	let session = start(&twitch, live(AdProxySettings::default()));
+	let session = start(&twitch, live(AdProxyPreferences::default()));
 	let player = tokio::spawn(player().get(session.master_url()).send());
 	twitch.wait_for_hanging(1).await;
 	player.abort();
@@ -226,9 +229,9 @@ async fn a_player_that_leaves_cancels_loading() {
 
 #[test]
 fn debug_output_hides_tokens_and_proxy_passwords() {
-	let source = live(AdProxySettings {
+	let source = live(AdProxyPreferences {
 		enabled: true,
-		urls: vec!["http://user:password@proxy.example".to_owned()],
+		urls: vec!["http://user:password@proxy.example".parse().unwrap()],
 	});
 	let config = config(source);
 	let shown = format!("{config:?}");
