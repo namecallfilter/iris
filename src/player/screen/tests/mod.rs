@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::native::{DragEnded, RangeAction};
 use gpui::{Bounds, Pixels, point, px, size};
-use gpui_native_wire::PropId;
+use gpui_native_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, video};
@@ -426,6 +426,29 @@ fn a_minimized_player_plays_on_in_a_bar_until_it_is_closed() {
 	phone.tap("Close player");
 	assert!(phone.tagged("mini-player").is_none());
 	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+#[test]
+fn a_minimized_player_shows_headphones_while_only_the_sound_plays() {
+	let icons = |phone: &Phone| {
+		phone
+			.host
+			.app
+			.all(|view| view.kind == Some(NodeKind::Svg))
+			.len()
+	};
+	let mut phone = Phone::watching_stream();
+	phone.back();
+	let with_video = icons(&phone);
+
+	phone.tap("Chess all day");
+	phone.tap("Video quality");
+	phone.tap("Audio only");
+	phone.until("the sheet's closing", |phone| {
+		phone.tagged("quality-sheet").is_none()
+	});
+	phone.back();
+	assert_eq!(icons(&phone), with_video + 1);
 }
 
 #[test]

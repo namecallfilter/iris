@@ -8,7 +8,7 @@ use gpui::native::{
 use gpui::prelude::*;
 use gpui::{
 	Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription, Window,
-	black, div,
+	black, div, px,
 };
 
 use super::chat_drawer::ChatDrawer;
@@ -16,7 +16,7 @@ use super::chat_side::{ChatSide, ChatSideEvent};
 use super::chats::{Chats, tell_block_failed};
 use super::is_landscape;
 use super::mini_player::{PADDING, bar_height, mini_player};
-use super::overlay::{Overlay, OverlayEvent};
+use super::overlay::{Overlay, OverlayEvent, headphones};
 use super::seek_bar::SeekBar;
 use super::watching::{Show, Watching};
 use crate::api::{TwitchClient, User};
@@ -58,6 +58,7 @@ struct Watched {
 struct Shown {
 	state: Option<PlayerState>,
 	has_video: bool,
+	is_audio_only: bool,
 	is_in_picture_in_picture: bool,
 }
 
@@ -243,10 +244,11 @@ impl PlayerScreen {
 			return self.close(cx);
 		}
 		let player = self.player.read(cx);
+		let is_audio_only = player.quality(cx) == QualitySelection::AudioOnly;
 		let shown = Shown {
 			state: player.state(cx),
-			has_video: player.view(cx).is_some()
-				&& player.quality(cx) != QualitySelection::AudioOnly,
+			has_video: player.view(cx).is_some() && !is_audio_only,
+			is_audio_only,
 			is_in_picture_in_picture: player.is_in_picture_in_picture(),
 		};
 		let chat = self
@@ -449,6 +451,13 @@ impl Render for PlayerScreen {
 						.h_full()
 						.aspect_ratio(16. / 9.)
 						.rounded(radius::SM)
+						.when(self.shown.is_audio_only, |video| {
+							video
+								.flex()
+								.items_center()
+								.justify_center()
+								.child(headphones(px(32.), window, cx))
+						})
 						.child(over.on_click(expand())),
 				)
 				.children(beside);
