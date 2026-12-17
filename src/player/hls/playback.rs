@@ -44,8 +44,8 @@ pub struct HlsStatus {
 	pub ad_cues: Vec<AdCue>,
 	/// The part of a video that the playlists list now, or `None` if they list the whole.
 	pub video_part: Option<VideoPart>,
-	/// When what a low-latency stream starts with now was recorded, in milliseconds since the Unix
-	/// epoch.
+	/// When what Media3 starts a low-latency stream with now was recorded, in milliseconds since
+	/// the Unix epoch.
 	pub live_start_ms: Option<i64>,
 }
 

@@ -229,11 +229,18 @@ fn seeks_to_the_live_edge_never_go_back() {
 
 #[test]
 fn a_seek_to_the_live_edge_leaves_what_is_loaded_after_the_connection_was_gone() {
-	// Media3 starts this 1.5 seconds into the playlist, which is 4.5 seconds behind.
+	// The last is of a channel that does not broadcast with low latency.
+	for playlist in ["#EXT-X-TWITCH-PREFETCH:2.ts", "#EXT-X-TARGETDURATION:6"] {
+		assert_leaves_what_is_loaded(playlist);
+	}
+}
+
+fn assert_leaves_what_is_loaded(playlist: &str) {
+	// Media3 starts the streams within the first 1.5 seconds of it.
 	let playlist_start = Timestamp::now() - Duration::from_secs(6);
 	let mut stream = Stream::new(
 		true,
-		&format!("#EXT-X-PROGRAM-DATE-TIME:{playlist_start}\n#EXT-X-TWITCH-PREFETCH:2.ts\n"),
+		&format!("#EXT-X-PROGRAM-DATE-TIME:{playlist_start}\n{playlist}\n"),
 	);
 	let mut seek = |behind| {
 		stream.tells(Duration::from_secs(behind));

@@ -32,6 +32,8 @@ const PREFETCH_FRAGMENT: &str = "prefetch";
 const TWITCH_SEGMENT_SECONDS: u32 = 2;
 /// The target durations that Twitch states for low-latency streams are below this.
 const STANDARD_TARGET_SECONDS: u32 = 10;
+/// How many target durations before the end Media3 starts a live playlist by default.
+const MEDIA3_LIVE_TARGETS: f64 = 3.;
 
 /// A media playlist that a player can play from.
 #[derive(Debug)]
@@ -131,10 +133,13 @@ impl MediaPlaylist {
 		epoch_ms(self.value(PROGRAM_DATE_TIME)?)
 	}
 
-	/// When the [live edge](Self::low_latency_start_seconds) is, in milliseconds since the Unix
-	/// epoch.
+	/// When the place was recorded that Media3 starts at with [`Self::render_low_latency`], in
+	/// milliseconds since the Unix epoch.
 	pub(super) fn live_start_ms(&self) -> Option<i64> {
-		let into_playlist = Duration::try_from_secs_f64(self.low_latency_start_seconds()?).ok()?;
+		let start_seconds = self
+			.low_latency_start_seconds()
+			.or_else(|| self.default_start_seconds())?;
+		let into_playlist = Duration::try_from_secs_f64(start_seconds).ok()?;
 		Some(self.start_ms()? + i64::try_from(into_playlist.as_millis()).ok()?)
 	}
 
@@ -230,6 +235,27 @@ impl MediaPlaylist {
 		if self.ended || !self.has_prefetch {
 			return None;
 		}
+		let (last_segment_start, total) = self.complete_seconds();
+		last_segment_start.map(|start| start.max(total - 0.5))
+	}
+
+	/// Where Media3 starts a live stream whose playlist does not state that, in seconds into the
+	/// playlist.
+	fn default_start_seconds(&self) -> Option<f64> {
+		if self.ended {
+			return None;
+		}
+		let target_seconds = if self.text.lines().any(is_low_latency_target) {
+			f64::from(TWITCH_SEGMENT_SECONDS)
+		} else {
+			self.value(TARGET_DURATION)?.trim().parse().ok()?
+		};
+		let (_, total) = self.complete_seconds();
+		Some((total - MEDIA3_LIVE_TARGETS * target_seconds).max(0.))
+	}
+
+	/// Where the last complete segment starts and ends, in seconds into the playlist.
+	fn complete_seconds(&self) -> (Option<f64>, f64) {
 		let mut total = 0.0;
 		let mut last_segment_start = None;
 		let mut duration = None;
@@ -247,7 +273,7 @@ impl MediaPlaylist {
 				total += seconds;
 			}
 		}
-		last_segment_start.map(|start: f64| start.max(total - 0.5))
+		(last_segment_start, total)
 	}
 
 	/// Resolves the addresses in `line`, which are relative to where this playlist was loaded.
@@ -435,6 +461,21 @@ https://cdn.example.com/segment-43.ts#prefetch
 		let start: Timestamp = "2026-07-28T12:00:03.5Z".parse().unwrap();
 		let start_ms = parse(&stated).unwrap().live_start_ms();
 		assert_eq!(start_ms, Some(start.as_millisecond()));
+	}
+
+	#[test]
+	fn a_stream_without_low_latency_starts_where_media3_does_by_default() {
+		let start = |target: u32, end: &str| {
+			let segments = "#EXTINF:2,\na.ts\n".repeat(10);
+			let text = format!(
+				"#EXTM3U\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-PROGRAM-DATE-TIME:1970-01-01T00:00:00Z\n{segments}{end}"
+			);
+			parse(&text).unwrap().live_start_ms()
+		};
+		// The player gets a target of 2 seconds for the first.
+		assert_eq!(start(6, ""), Some(14_000));
+		assert_eq!(start(10, ""), Some(0));
+		assert_eq!(start(6, "#EXT-X-ENDLIST"), None);
 	}
 
 	#[test]
