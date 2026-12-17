@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use gpui::components::{ColorScheme, Colors, Shapes, Theme};
-use gpui::{App, Hsla, ReadGlobal, Rgba, Window, px, rgb};
+use gpui::components::{ColorScheme, Colors, MotionScheme, Shapes, Theme};
+use gpui::{App, Hsla, ReadGlobal, Rgba, Window, rgb};
 use serde::{Deserialize, Serialize};
 
-use super::typography;
+use super::{radius, typography};
 
 /// Which of the theme's two color schemes the app is in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,20 +30,26 @@ pub fn set_theme(mode: ThemeMode, cx: &mut App) {
 	Theme::set(theme, cx);
 }
 
-/// Iris's theme, which is light or dark as the system is.
+/// Iris's Material 3 Expressive theme, which is light or dark as the system is.
 ///
-/// The color roles are Material's tonal spot schemes of Twitch's purple, `0x9146ff`, on a black
-/// background in dark mode.
+/// The color roles are Material's tonal spot schemes of Twitch's purple, `0x9146ff`, on a soft
+/// white background in light mode and a black one in dark mode, with surface containers that step
+/// apart in tone from each other and from the background, so that cards stand out without borders.
+/// Its shapes are the steps of [`radius`], and it moves by Material's expressive springs.
 #[must_use]
 pub fn theme() -> Theme {
 	Theme {
 		colors: Colors::custom(light(), dark()),
 		typography: typography::type_scale(),
 		shapes: Shapes {
-			extra_small: px(12.),
+			extra_small: radius::XS,
+			small: radius::SM,
+			medium: radius::MD,
+			large: radius::LG,
+			extra_large: radius::XL,
 			..Shapes::default()
 		},
-		..Theme::default()
+		motion: MotionScheme::expressive(),
 	}
 }
 
@@ -77,12 +83,12 @@ fn light() -> ColorScheme {
 	ColorScheme {
 		primary: rgb(0x69_548d),
 		on_primary: rgb(0xff_ffff),
-		primary_container: rgb(0xec_dcff),
-		on_primary_container: rgb(0x51_3c73),
+		primary_container: rgb(0xe8_daff),
+		on_primary_container: rgb(0x4a_3471),
 		inverse_primary: rgb(0xd5_bbfc),
 		secondary: rgb(0x64_5b70),
 		on_secondary: rgb(0xff_ffff),
-		secondary_container: rgb(0xea_def7),
+		secondary_container: rgb(0xe1_d7ed),
 		on_secondary_container: rgb(0x4b_4357),
 		tertiary: rgb(0x7f_525c),
 		on_tertiary: rgb(0xff_ffff),
@@ -105,10 +111,10 @@ fn light() -> ColorScheme {
 		outline_variant: rgb(0xcb_c4cf),
 		scrim: rgb(0x00_0000),
 		surface_bright: rgb(0xfe_f7ff),
-		surface_container: rgb(0xf3_ecf4),
-		surface_container_high: rgb(0xed_e6ee),
-		surface_container_highest: rgb(0xe7_e0e8),
-		surface_container_low: rgb(0xf8_f1f9),
+		surface_container: rgb(0xec_e6f0),
+		surface_container_high: rgb(0xe6_e0ea),
+		surface_container_highest: rgb(0xe0_dae4),
+		surface_container_low: rgb(0xf2_ecf6),
 		surface_container_lowest: rgb(0xff_ffff),
 		surface_dim: rgb(0xde_d8e0),
 		primary_fixed: rgb(0xec_dcff),
@@ -130,12 +136,12 @@ fn dark() -> ColorScheme {
 	ColorScheme {
 		primary: rgb(0xd5_bbfc),
 		on_primary: rgb(0x3a_255b),
-		primary_container: rgb(0x51_3c73),
+		primary_container: rgb(0x55_3b85),
 		on_primary_container: rgb(0xec_dcff),
 		inverse_primary: rgb(0x69_548d),
 		secondary: rgb(0xce_c2db),
 		on_secondary: rgb(0x35_2d40),
-		secondary_container: rgb(0x4b_4357),
+		secondary_container: rgb(0x3e_3849),
 		on_secondary_container: rgb(0xea_def7),
 		tertiary: rgb(0xf1_b7c3),
 		on_tertiary: rgb(0x4b_252f),
@@ -158,11 +164,11 @@ fn dark() -> ColorScheme {
 		outline_variant: rgb(0x49_454e),
 		scrim: rgb(0x00_0000),
 		surface_bright: rgb(0x3b_383e),
-		surface_container: rgb(0x21_1e24),
-		surface_container_high: rgb(0x2c_292f),
-		surface_container_highest: rgb(0x37_333a),
-		surface_container_low: rgb(0x1d_1a20),
-		surface_container_lowest: rgb(0x0f_0d12),
+		surface_container: rgb(0x1e_1b24),
+		surface_container_high: rgb(0x29_2530),
+		surface_container_highest: rgb(0x34_303c),
+		surface_container_low: rgb(0x16_141a),
+		surface_container_lowest: rgb(0x0e_0c12),
 		surface_dim: rgb(0x15_1218),
 		primary_fixed: rgb(0xec_dcff),
 		primary_fixed_dim: rgb(0xd5_bbfc),
