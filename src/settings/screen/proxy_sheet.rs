@@ -1,11 +1,12 @@
 use gpui::components::{Button, ModalBottomSheet, SheetState, TextField, Theme, TypeStyleExt};
+use gpui::material_symbols::LINK;
 use gpui::native::{AccessibleElement, ImeAction, InputType, Role, TextInputEvent, TextInputState};
 use gpui::prelude::*;
 use gpui::{App, Entity, EventEmitter, ReadGlobal, Subscription, Window, div};
 
 use super::change;
 use crate::settings::{PreferencesStore, ProxyUrl};
-use crate::ui::spacing;
+use crate::ui::{TintedIcon, color_scheme, spacing};
 
 /// A sheet that adds an ad proxy, or edits one.
 pub(super) struct ProxySheet {
@@ -100,7 +101,8 @@ impl ProxySheet {
 }
 
 impl Render for ProxySheet {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let typography = &Theme::global(cx).typography;
 		let title = if self.edited.is_some() {
 			"Edit HTTP proxy"
 		} else {
@@ -126,23 +128,44 @@ impl Render for ProxySheet {
 					.pb(spacing::LG)
 					.child(
 						div()
-							.type_style(Theme::global(cx).typography.title_large)
-							.accessibility(|title| title.role(Role::Heading))
-							.child(title),
+							.flex()
+							.items_center()
+							.gap(spacing::LG)
+							.child(TintedIcon::primary(LINK.svg()))
+							.child(
+								div()
+									.flex()
+									.flex_col()
+									.flex_1()
+									.min_w_0()
+									.child(
+										div()
+											.type_style(typography.title_large)
+											.accessibility(|title| title.role(Role::Heading))
+											.child(title),
+									)
+									.child(
+										div()
+											.type_style(typography.body_medium)
+											.text_color(color_scheme(window, cx).on_surface_variant)
+											.child("Only ad requests go through it."),
+									),
+							),
 					)
 					.child(field)
 					.child(
 						div()
 							.flex()
-							.justify_end()
 							.gap(spacing::SM)
 							.child(
-								Button::text("cancel", "Cancel")
-									.on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+								Button::tonal("cancel", "Cancel")
+									.on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+									.flex_1(),
 							)
 							.child(
 								Button::filled("save", "Save")
-									.on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+									.on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+									.flex_1(),
 							),
 					),
 			)
