@@ -69,9 +69,9 @@ impl Render for CategoryStreamsScreen {
 		let callbacks = self.callbacks.clone();
 		let rows = feed_list(
 			&self.streams.feed,
-			move |_, cx| {
+			move |window, cx| {
 				div()
-					.pt(PageHeader::BACK_LAYOUT.content_top)
+					.pt(PageHeader::BACK_LAYOUT.content_top(window))
 					.child(sort_selector(&feed, &preferences, cx))
 					.into_any_element()
 			},

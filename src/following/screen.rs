@@ -198,13 +198,13 @@ impl FollowingScreen {
 		}
 	}
 
-	fn row(&self, row: usize, cx: &Context<Self>) -> Option<AnyElement> {
+	fn row(&self, row: usize, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
 		let account = self.store.read(cx).account()?;
 		let feed = account.feed.as_ref();
 		let element = match self.rows[row] {
 			Row::Header => div()
 				.safe_area_padding_at(Sides::TOP)
-				.child(div().h(PageHeader::MAIN_LAYOUT.content_top))
+				.child(div().h(PageHeader::MAIN_LAYOUT.content_top(window)))
 				.into_any_element(),
 			Row::State => match &account.state {
 				LoadState::Failed(message) => {
@@ -262,11 +262,11 @@ impl Render for FollowingScreen {
 			return LoginOfferView::new(move |_, window, cx| on_open_login(window, cx))
 				.into_any_element();
 		}
-		let rows = cx.processor(|this, row, _, cx| {
+		let rows = cx.processor(|this, row, window, cx| {
 			div()
 				.px(spacing::LG)
 				.pb(px(7.))
-				.children(this.row(row, cx))
+				.children(this.row(row, window, cx))
 				.into_any_element()
 		});
 		let list = PullToRefreshArea::new(&self.pull, PageHeader::MAIN_LAYOUT)

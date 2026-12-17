@@ -129,7 +129,7 @@ fn status(row: &Rc<ChannelRow>, window: &Window, cx: &App) -> Div {
 		let row = Rc::clone(row);
 		status
 			.text_color(scheme.primary)
-			.touch_target(px(32.))
+			.touch_target(px(48.))
 			.accessibility(|status| status.role(Role::Button).click_label("Open category"))
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();

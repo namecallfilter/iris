@@ -936,6 +936,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "gpui-native",
+ "gpui-native-layout",
  "gpui-native-video",
  "gpui-native-webview",
  "gpui-native-wire",

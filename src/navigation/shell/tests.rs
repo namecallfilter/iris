@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use gpui::WindowOptions;
 use gpui::components::Theme;
 use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
+use gpui::native::{Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
+use gpui::{WindowOptions, px, size};
 use gpui_native_wire::NodeKind;
 use serde_json::json;
 
@@ -208,6 +208,12 @@ impl Launched {
 			profile_image_url: None,
 		};
 		self.set_account(Some(user));
+	}
+
+	/// Has the phone be as `environment` is.
+	fn turn(&mut self, environment: &Environment) {
+		self.screen.app.environment_changed(environment.clone());
+		self.settle();
 	}
 
 	fn set_account(&mut self, account: Option<User>) {
@@ -575,4 +581,64 @@ fn signing_in_and_out_reaches_every_screen() {
 	launched.until_says("Sign in to follow");
 	launched.back();
 	assert!(launched.screen.says("Welcome to Iris"));
+}
+
+#[test]
+fn each_screen_has_room_for_large_text() {
+	let phone = |width, height, font_scale| Environment {
+		viewport_size: size(px(width), px(height)),
+		font_scale,
+		..Environment::default()
+	};
+	// The largest font scale on a phone as wide as most, and a large one on a small phone.
+	let phones = [phone(412., 915., 2.), phone(360., 640., 1.5)];
+	let mut misfits = Vec::new();
+	let mut check = |launched: &mut Launched, screen: &str| {
+		for phone in &phones {
+			launched.turn(phone);
+			let shown = launched.screen.misfits(phone).into_iter();
+			misfits.extend(shown.map(|misfit| {
+				let (width, scale) = (phone.viewport_size.width, phone.font_scale);
+				format!("{screen}, {width} wide at {scale}x: {misfit}")
+			}));
+		}
+	};
+	let mut launched = Launched::new();
+	launched.until_says("Welcome to Iris");
+	check(&mut launched, "welcome");
+	launched.open("Log in with Twitch");
+	check(&mut launched, "login");
+	launched.back();
+
+	launched.sign_in("ann");
+	launched.until_says("Title1");
+	check(&mut launched, "following");
+	launched.push(channel("ann"));
+	launched.until_says("ANN");
+	check(&mut launched, "channel");
+	launched.back();
+
+	launched.select(Tab::Browse);
+	launched.until_says("Chess");
+	check(&mut launched, "browse");
+	launched.open("Chess");
+	launched.until_says("Ann plays");
+	check(&mut launched, "category");
+	launched.open("Ann plays");
+	launched.until_says("Chat");
+	check(&mut launched, "player");
+	launched.back();
+	check(&mut launched, "mini-player");
+	launched.tap("Close player");
+	launched.tap("Back");
+	launched.open("Search Twitch");
+	let input = (launched.screen).only(|view| view.kind == Some(NodeKind::TextInput));
+	launched.screen.app.edit_text(input, 1, "b");
+	launched.until_says("Bob");
+	check(&mut launched, "search");
+	launched.tap("Back");
+
+	launched.select(Tab::Settings);
+	check(&mut launched, "settings");
+	assert_eq!(misfits, Vec::<String>::new());
 }

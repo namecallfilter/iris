@@ -108,7 +108,7 @@ impl PullToRefresh {
 #[must_use]
 pub struct PullToRefreshArea {
 	refresh: Entity<PullToRefresh>,
-	top: Pixels,
+	layout: PageHeaderLayout,
 	children: Vec<AnyElement>,
 }
 
@@ -116,7 +116,7 @@ impl fmt::Debug for PullToRefreshArea {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("PullToRefreshArea")
 			.field("refresh", &self.refresh)
-			.field("top", &self.top)
+			.field("layout", &self.layout)
 			.finish_non_exhaustive()
 	}
 }
@@ -126,7 +126,7 @@ impl PullToRefreshArea {
 	pub fn new(refresh: &Entity<PullToRefresh>, layout: PageHeaderLayout) -> Self {
 		Self {
 			refresh: refresh.clone(),
-			top: layout.refresh_top,
+			layout,
 			children: Vec::new(),
 		}
 	}
@@ -148,6 +148,7 @@ impl RenderOnce for PullToRefreshArea {
 		// The fling of a list moves a drag's value with what is left of it at the list's top, so a
 		// list that is on its way there has no drag for it to move.
 		let pulls = !refreshing && refresh.scroll.read(cx).is_at_top();
+		let top = self.layout.refresh_top(window);
 
 		let ring = if refreshing {
 			CircularProgressIndicator::indeterminate("refreshing", "Refreshing")
@@ -172,7 +173,7 @@ impl RenderOnce for PullToRefreshArea {
 			.right_0()
 			.safe_area_padding_at(Sides::TOP)
 			.child(
-				div().flex().justify_center().pt(self.top).child(
+				div().flex().justify_center().pt(top).child(
 					div()
 						.flex()
 						.items_center()

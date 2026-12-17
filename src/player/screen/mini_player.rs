@@ -1,12 +1,22 @@
 use gpui::components::{IconButton, TypeStyleExt};
 use gpui::material_symbols::{CLOSE, PAUSE, PLAY_ARROW};
-use gpui::native::{AccessibleElement, Role};
+use gpui::native::{AccessibleElement, Role, WindowExt};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Entity, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Entity, Pixels, Window, div, px};
 
 use super::watching::Show;
 use crate::player::{PlayerController, PlayerState};
 use crate::ui::{color_scheme, spacing, typography};
+
+/// How high the docked bar of a player is at least.
+const BAR: Pixels = px(64.);
+
+/// How high the docked bar of a player is: high enough for both lines of what it has beside the
+/// video at the window's font scale.
+pub(super) fn bar_height(window: &Window) -> Pixels {
+	let lines = typography::CARD_NAME.line_height + typography::CARD_DETAIL.line_height;
+	BAR.max(lines * window.font_scale() + spacing::LG)
+}
 
 /// What the docked bar of a player has beside the video, from left to right.
 pub(super) fn mini_player(

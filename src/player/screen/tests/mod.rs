@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::native::{DragEnded, RangeAction};
 use gpui::{Bounds, point, px, size};
+use gpui_native_wire::PropId;
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, video};
@@ -142,6 +143,34 @@ fn the_controls_hide_again_once_a_quality_is_picked() {
 	phone.until("the controls' hiding", |phone| {
 		phone.tagged("controls").is_none()
 	});
+}
+
+#[test]
+fn a_screen_reader_keeps_the_controls_and_leaves_the_video_nothing_to_do() {
+	let mut phone = Phone::watching_video();
+	phone.change(|environment| environment.touch_exploration_enabled = true);
+	thread::sleep(CONTROLS_STAY + Duration::from_millis(500));
+	phone.host.run();
+	phone.sync();
+	assert!(phone.tagged("controls").is_some());
+	let surface = phone.tagged("player-surface").unwrap();
+	let surface = phone.host.app.view(surface);
+	assert_eq!(surface.label, "Video");
+	assert!(!surface.is(PropId::Clickable), "a tap would change nothing");
+	assert!(phone.has("Place in the video"));
+}
+
+#[test]
+fn the_controls_and_why_a_stream_does_not_play_have_room_for_large_text() {
+	let mut phone = Phone::watching_stream();
+	let error = json!({"code": 2004, "message": "ERROR_CODE_IO_BAD_HTTP_STATUS"});
+	phone.player_tells(&json!({"state": "idle", "error": error}));
+	phone.until_says("Channel is offline");
+	phone.change(|environment| environment.font_scale = 2.);
+	assert!(phone.tagged("controls").is_some());
+	assert_eq!(phone.misfits(), [""; 0]);
+	phone.turn(true);
+	assert_eq!(phone.misfits(), [""; 0]);
 }
 
 #[test]
@@ -328,6 +357,21 @@ fn a_minimized_player_plays_on_in_a_bar_until_it_is_closed() {
 	phone.tap("Close player");
 	assert!(phone.tagged("mini-player").is_none());
 	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+#[test]
+fn a_minimized_player_has_room_for_large_text() {
+	let mut phone = Phone::watching_video();
+	phone.change(|environment| environment.font_scale = 2.);
+	phone.back();
+	assert!(phone.tagged("mini-player").is_some());
+	assert_eq!(phone.misfits(), [""; 0]);
+	let video = phone.host.app.only(|view| view.label == "Video");
+	assert_eq!(
+		phone.host.app.taps("Video"),
+		Some(video),
+		"a tap expands it"
+	);
 }
 
 #[test]

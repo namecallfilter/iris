@@ -2,18 +2,17 @@ use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
 use gpui::native::{
-	AppExt, BackHandlingElement, KeyboardAvoidingElement, SafeAreaElement, ScreenOrientation, Sides,
+	AccessibleElement, AppExt, BackHandlingElement, KeyboardAvoidingElement, SafeAreaElement,
+	ScreenOrientation, Sides,
 };
 use gpui::prelude::*;
-use gpui::{
-	ClickEvent, Entity, EventEmitter, Pixels, SharedString, Subscription, Window, black, div, px,
-};
+use gpui::{ClickEvent, Entity, EventEmitter, SharedString, Subscription, Window, black, div};
 
 use super::chat_drawer::ChatDrawer;
 use super::chat_side::{ChatSide, ChatSideEvent};
 use super::chats::{Chats, tell_block_failed};
 use super::is_landscape;
-use super::mini_player::mini_player;
+use super::mini_player::{bar_height, mini_player};
 use super::overlay::{Overlay, OverlayEvent};
 use super::seek_bar::SeekBar;
 use super::watching::{Show, Watching};
@@ -25,9 +24,6 @@ use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState};
 use crate::settings::PreferencesStore;
 use crate::ui::color_scheme;
-
-/// How high the bar is that the player is in while the user looks around.
-const BAR: Pixels = px(64.);
 
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
 /// parent has room for at the bottom.
@@ -393,12 +389,16 @@ impl Render for PlayerScreen {
 			let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
 			let show = watched.watching.read(cx).show();
 			let beside = mini_player(show, &self.player, expand(), close, window, cx);
-			let over = div().id("expand-video").absolute().inset_0();
+			let over = div()
+				.id("expand-video")
+				.absolute()
+				.inset_0()
+				.accessibility(|video| video.label("Video").click_label("Expand player"));
 			return root
 				.when(self.is_covered, Styled::hidden)
 				.flex_none()
 				.items_center()
-				.h(BAR)
+				.h(bar_height(window))
 				.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
 				.bg(scheme.surface_container)
 				.child(

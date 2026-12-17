@@ -383,6 +383,7 @@ impl Overlay {
 			.child(shown);
 		let stats = div()
 			.flex()
+			.flex_wrap()
 			.flex_1()
 			.min_w_0()
 			.items_center()
@@ -506,41 +507,51 @@ impl Overlay {
 			Sides::NONE
 		};
 		let is_shown = self.are_controls_shown || window.is_touch_exploration_enabled();
-		let middle = div()
-			.absolute()
-			.inset_0()
-			.flex()
-			.items_center()
-			.justify_center();
-		div()
-			.absolute()
-			.inset_0()
-			.text_color(white())
-			.when(is_shown, |controls| {
-				controls.child(
-					div()
-						.id("controls")
-						.test_tag("controls")
-						.absolute()
-						.inset_0()
-						.flex()
-						.flex_col()
-						.bg(black().opacity(0.45))
-						.safe_area_padding_at(sides)
-						.transition(Animated::Opacity, fade())
-						.entrance(|style| style.opacity(0.))
-						.exit(|style| style.opacity(0.))
-						.child(self.header(cx))
-						.children(self.category(cx))
-						.child(div().flex_1())
-						.child(self.footer(window, cx)),
-				)
-			})
-			.map(|controls| match notice {
-				Some(notice) => controls.child(middle.child(notice)),
-				None if is_shown => controls.child(middle.child(self.play_button(cx))),
-				None => controls,
-			})
+		let middle = || div().flex().flex_col().items_center().justify_center();
+		let controls = div().absolute().inset_0().text_color(white());
+		if !is_shown {
+			return controls
+				.children(notice.map(|notice| middle().absolute().inset_0().child(notice)));
+		}
+		let between = match notice {
+			// A problem can take more room than there is between the header and the footer, as
+			// with large text, and then scrolls. What scrolls takes the taps on it, so it is no
+			// wider than the problem, and a tap beside it is the video's.
+			Some(problem) if self.state != Some(PlayerState::Buffering) => div()
+				.id("problem")
+				.flex_1()
+				.min_h_0()
+				.self_center()
+				.overflow_y_scroll()
+				.child(middle().min_h_full().child(problem))
+				.into_any_element(),
+			Some(waiting) => middle()
+				.flex_1()
+				.min_h_0()
+				.child(waiting)
+				.into_any_element(),
+			None => (middle().flex_1().min_h_0())
+				.child(self.play_button(cx))
+				.into_any_element(),
+		};
+		controls.child(
+			div()
+				.id("controls")
+				.test_tag("controls")
+				.absolute()
+				.inset_0()
+				.flex()
+				.flex_col()
+				.bg(black().opacity(0.45))
+				.safe_area_padding_at(sides)
+				.transition(Animated::Opacity, fade())
+				.entrance(|style| style.opacity(0.))
+				.exit(|style| style.opacity(0.))
+				.child(self.header(cx))
+				.children(self.category(cx))
+				.child(between)
+				.child(self.footer(window, cx)),
+		)
 	}
 }
 
@@ -602,16 +613,23 @@ impl Render for Overlay {
 			.test_tag("player-surface")
 			.absolute()
 			.inset_0()
-			.accessibility(|surface| surface.label("Video").click_label(click_label))
+			.accessibility(|surface| surface.label("Video"))
 			.on_layout(
 				cx.listener(|this: &mut Self, bounds: &Bounds<Pixels>, _, _| {
 					this.bounds = *bounds;
 				}),
 			)
-			.on_click(cx.listener(|this, _, window, cx| this.toggle_controls(window, cx)))
-			.when(self.seek_bar.is_some(), |surface| {
+			// The controls stay while a screen reader is on, so a tap would change nothing, and
+			// the seek bar skips as a double tap does.
+			.when(!window.is_touch_exploration_enabled(), |surface| {
 				surface
-					.on_double_tap(cx.listener(|this, event, _, cx| this.double_tapped(*event, cx)))
+					.accessibility(|surface| surface.click_label(click_label))
+					.on_click(cx.listener(|this, _, window, cx| this.toggle_controls(window, cx)))
+					.when(self.seek_bar.is_some(), |surface| {
+						surface.on_double_tap(
+							cx.listener(|this, event, _, cx| this.double_tapped(*event, cx)),
+						)
+					})
 			});
 		let skipped = self.skipped.map(|skip| {
 			let place = div()

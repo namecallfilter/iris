@@ -217,7 +217,7 @@ impl ChannelScreen {
 			.flex_col()
 			.gap(spacing::MD)
 			.px(spacing::LG)
-			.pt(PageHeader::BACK_LAYOUT.content_top)
+			.pt(PageHeader::BACK_LAYOUT.content_top(window))
 			.pb(spacing::SM);
 		let row = match store.channel() {
 			Some(channel) => {
