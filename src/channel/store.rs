@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 use crate::api::{
 	ApiError, Channel, ChannelDetails, ChannelSubscription, ChatAccess, ChatRoom, FollowUser,
-	TwitchClient, UnfollowUser, Video,
+	TwitchClient, UnfollowUser, User, Video,
 };
 use crate::ui::LoadState;
 
@@ -16,6 +16,8 @@ use crate::ui::LoadState;
 pub enum Viewer {
 	Loading,
 	SignedOut,
+	/// The user is signed in as the channel, which is not for them to follow.
+	Owner,
 	SignedIn {
 		follows: bool,
 		is_subscribed: bool,
@@ -32,6 +34,8 @@ pub struct Problem(pub SharedString);
 pub struct ChannelStore {
 	twitch: TwitchClient,
 	login: String,
+	/// Whether the user is signed in as the channel.
+	is_own: bool,
 	channel: Option<Channel>,
 	channel_state: LoadState,
 	more_videos_state: LoadState,
@@ -47,10 +51,14 @@ pub struct ChannelStore {
 impl EventEmitter<Problem> for ChannelStore {}
 
 impl ChannelStore {
-	/// Starts to load the channel whose login is `login`.
-	pub fn new(twitch: TwitchClient, login: String, cx: &mut Context<Self>) -> Self {
+	/// Starts to load the channel whose login is `login`, and what `account`, who the user is signed
+	/// in as, or nobody, is to it.
+	pub fn new(
+		twitch: TwitchClient, login: String, account: Option<&User>, cx: &mut Context<Self>,
+	) -> Self {
 		let mut this = Self {
 			twitch,
+			is_own: is_owner(account, &login),
 			login,
 			channel: None,
 			channel_state: LoadState::Loading,
@@ -196,6 +204,12 @@ impl ChannelStore {
 		cx.notify();
 	}
 
+	/// Loads what `account`, who the user has just signed in as, or nobody, is to the channel.
+	pub fn set_account(&mut self, account: Option<&User>, cx: &mut Context<Self>) {
+		self.is_own = is_owner(account, &self.login);
+		self.load_viewer(cx);
+	}
+
 	/// Loads what the user is to the channel, unless that is changing. What another user was to it
 	/// is forgotten at once.
 	pub fn load_viewer(&mut self, cx: &mut Context<Self>) {
@@ -209,6 +223,12 @@ impl ChannelStore {
 	/// the answer comes.
 	pub fn refresh_viewer(&mut self, cx: &mut Context<Self>) {
 		if self.is_changing_follow {
+			return;
+		}
+		if self.is_own {
+			self.viewer = Viewer::Owner;
+			self.viewer_request = None;
+			cx.notify();
 			return;
 		}
 		let twitch = self.twitch.clone();
@@ -303,6 +323,10 @@ impl ChannelStore {
 		}
 		cx.notify();
 	}
+}
+
+fn is_owner(account: Option<&User>, login: &str) -> bool {
+	account.is_some_and(|account| account.login.eq_ignore_ascii_case(login))
 }
 
 /// Says `what` failed and, as far as that helps the user, why. The log has the rest of `error`.

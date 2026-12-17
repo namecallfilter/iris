@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::ChannelScreen;
 use crate::api::test_server::{Reply, Request, Server};
-use crate::api::{Session, TwitchClient};
+use crate::api::{Session, TwitchClient, User};
 use crate::ui::tests::screen::Screen;
 
 const FOLLOW: &str = "Follow";
@@ -133,16 +133,20 @@ struct Page {
 
 impl Page {
 	fn signed_out(server: &Server) -> Self {
-		Self::open(TwitchClient::with_endpoint(&server.endpoint).unwrap())
+		Self::open(TwitchClient::with_endpoint(&server.endpoint).unwrap(), None)
 	}
 
 	fn signed_in(server: &Server) -> Self {
-		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
-		sign_in(&twitch);
-		Self::open(twitch)
+		Self::signed_in_as(server, viewer("cat"))
 	}
 
-	fn open(twitch: TwitchClient) -> Self {
+	fn signed_in_as(server: &Server, account: User) -> Self {
+		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
+		sign_in(&twitch);
+		Self::open(twitch, Some(account))
+	}
+
+	fn open(twitch: TwitchClient, account: Option<User>) -> Self {
 		let opened = Rc::new(RefCell::new(Vec::new()));
 		let open = |what: String| {
 			let opened = Rc::clone(&opened);
@@ -158,7 +162,7 @@ impl Page {
 				let shown = Rc::clone(&shown);
 				move |cx| {
 					let channel = cx.new(|cx| {
-						ChannelScreen::new(client, "ann", cx)
+						ChannelScreen::new(client, "ann", account, cx)
 							.on_back(move |_, _| back())
 							.on_open_login(move |_, _| login())
 							.on_open_live_player(move |channel, _, _| {
@@ -223,18 +227,31 @@ impl Page {
 		self.screen.sync();
 	}
 
-	/// Has the page load again, as the app does once the user has signed in or out.
-	fn refresh(&mut self) {
+	/// Has the page load again for `account`, as the app does once the user has signed in or out.
+	fn set_account(&mut self, account: Option<User>) {
 		let shown = self.shown.clone();
 		self.screen.app.update(|cx| {
 			let channel = shown.read(cx).clone().unwrap();
-			channel.update(cx, ChannelScreen::refresh).detach();
+			channel
+				.update(cx, |channel, cx| channel.set_account(account, cx))
+				.detach();
 		});
 		self.screen.sync();
 	}
 
 	fn buttons(&self) -> usize {
 		self.screen.all(|view| view.is(PropId::Clickable)).len()
+	}
+}
+
+/// The user whose login is `login`, who is signed in.
+fn viewer(login: &str) -> User {
+	User {
+		id: format!("id-{login}"),
+		login: login.to_owned(),
+		display_name: login.to_uppercase(),
+		is_partner: false,
+		profile_image_url: None,
 	}
 }
 
@@ -325,6 +342,36 @@ fn an_offline_channel_has_no_stream_to_open() {
 }
 
 #[test]
+fn the_user_has_nothing_to_follow_on_their_own_channel() {
+	let server = Server::start(|request| {
+		standing(request, &Fan::No).unwrap_or_else(|| details(&channel("ann", &[])))
+	});
+	let mut page = Page::signed_in_as(&server, viewer("ann"));
+	page.until_says("ANN");
+	assert_eq!(operation(&server.received()), "ChannelDetails");
+	assert_eq!(
+		server.unseen(),
+		0,
+		"what the user is to the channel is not asked for"
+	);
+	assert_eq!(page.screen.texts(), [
+		"A",
+		"ANN",
+		"Offline",
+		"Dinner",
+		"Cooks with fire",
+		"12.3K followers",
+		"Past broadcasts",
+		"No past broadcasts.",
+		"Channel",
+	]);
+
+	page.set_account(Some(viewer("cat")));
+	page.until_says(FOLLOW);
+	assert!(page.screen.says("Not subscribed"));
+}
+
+#[test]
 fn a_channel_shows_placeholders_while_it_loads() {
 	let server = Server::script([Reply::Never]);
 	let mut page = Page::signed_out(&server);
@@ -350,7 +397,7 @@ fn a_user_who_is_signed_out_is_sent_to_sign_in_first() {
 	assert_eq!(*page.opened.borrow(), ["login"]);
 
 	sign_in(&page.twitch);
-	page.refresh();
+	page.set_account(Some(viewer("cat")));
 	assert!(!page.screen.says(SIGN_IN), "they are signed in now");
 	page.until_says(FOLLOWING);
 	assert!(page.screen.says("Subscribed"));
@@ -375,7 +422,7 @@ fn what_one_user_is_to_the_channel_is_not_shown_to_the_next() {
 	page.until_says(FOLLOWING);
 
 	sign_in(&page.twitch);
-	page.refresh();
+	page.set_account(Some(viewer("dan")));
 	assert!(!page.screen.says(FOLLOWING) && !page.screen.says("Subscribed"));
 	page.until_says(FOLLOW);
 	assert!(page.screen.says("Not subscribed"));
@@ -458,7 +505,7 @@ fn a_refresh_starts_again_from_the_first_page_of_videos() {
 	page.scroll(2, 3..10);
 	page.until_asked(&server, 4);
 
-	page.refresh();
+	page.set_account(None);
 	server.aborted();
 	page.until_asked(&server, 4);
 }
@@ -511,7 +558,7 @@ fn a_follow_shows_at_once_and_stays_once_twitch_confirms_it() {
 	page.screen.tap(FOLLOW);
 	assert!(page.screen.says(FOLLOWING));
 	assert_eq!(page.buttons(), buttons - 1, "it is not tapped again yet");
-	page.refresh();
+	page.set_account(Some(viewer("cat")));
 	assert!(page.screen.says(FOLLOWING));
 
 	confirm.send(()).unwrap();

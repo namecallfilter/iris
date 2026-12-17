@@ -13,10 +13,10 @@ use crate::ui::{
 
 const AVATAR: Pixels = px(72.);
 
-/// `channel` without its stream and videos, over `follow_button`. Says whether the user
-/// `is_subscribed` if that is known.
+/// `channel` without its stream and videos, over `follow_button` if there is one. Says whether the
+/// user `is_subscribed` if that is known.
 pub fn channel_header(
-	channel: &Channel, is_subscribed: Option<bool>, follow_button: impl IntoElement,
+	channel: &Channel, is_subscribed: Option<bool>, follow_button: Option<impl IntoElement>,
 	window: &Window, cx: &App,
 ) -> Div {
 	let scheme = color_scheme(window, cx);
@@ -48,7 +48,7 @@ pub fn channel_header(
 				.children(followers)
 				.children(subscription),
 		)
-		.child(div().flex().child(follow_button))
+		.children(follow_button.map(|button| div().flex().child(button)))
 }
 
 /// The channel's picture, with a badge over it while it is live, its name, and what it streams.

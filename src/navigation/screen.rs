@@ -36,7 +36,8 @@ impl Screens {
 				following.set_account(account.read(cx).clone(), cx);
 			})
 			.detach();
-			FollowingStore::new(twitch.clone(), account.read(cx).clone(), cx)
+			let preferences = preferences.clone();
+			FollowingStore::new(twitch.clone(), account.read(cx).clone(), preferences, cx)
 		});
 		Self {
 			twitch,
@@ -135,11 +136,12 @@ impl Screens {
 		let on_open_live_player = self.watches_stream();
 		let player = self.player.clone();
 		cx.new(|cx| {
-			cx.observe(&self.account, |channel: &mut ChannelScreen, _, cx| {
-				channel.refresh(cx).detach();
+			cx.observe(&self.account, |channel: &mut ChannelScreen, account, cx| {
+				channel.set_account(account.read(cx).clone(), cx).detach();
 			})
 			.detach();
-			ChannelScreen::new(self.twitch.clone(), login.to_string(), cx)
+			let account = self.account.read(cx).clone();
+			ChannelScreen::new(self.twitch.clone(), login.to_string(), account, cx)
 				.on_back(on_back)
 				.on_open_login(on_open_login)
 				.on_open_live_player(on_open_live_player)
