@@ -44,7 +44,7 @@ if [[ "$mode" == "all" ]]; then
 
 	"${sim[@]}" install --instance "$instance" "$apk/debug/app-debug.apk"
 	"${sim[@]}" install --instance "$instance" "$apk/androidTest/debug/app-debug-androidTest.apk"
-	output=$("${sim[@]}" am --instance "$instance" instrument -w -r --timeout 120 "$test_package/androidx.test.runner.AndroidJUnitRunner")
+	output=$("${sim[@]}" am --instance "$instance" instrument -w -r --timeout 120 -e notAnnotation io.github.namecallfilter.iris.EmulatorOnly "$test_package/androidx.test.runner.AndroidJUnitRunner")
 	printf '%s\n' "$output"
 
 	python3 - "$output" <<'PY'
