@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use gpui::components::CircularProgressIndicator;
+use gpui::components::LoadingIndicator;
 use gpui::native::{
 	AppExt, Bound, CubicBezier, Drag, DragBound, DragEnded, DrawingStops, DrivenElement,
 	DrivenValue, HapticFeedback, SafeAreaElement, Sides, StrokeTrim, StyledExt, Timing,
@@ -25,7 +25,7 @@ const SETTLE: Duration = Duration::from_millis(150);
 const EASE_OUT_CUBIC: CubicBezier = CubicBezier::new(0.215, 0.61, 0.355, 1.);
 const DISC: Pixels = px(40.);
 const RING: Pixels = px(24.);
-/// The stroke of the [`CircularProgressIndicator`] that the ring turns into.
+/// The stroke of the ring that the pull draws, before it turns into a [`LoadingIndicator`].
 const STROKE: Pixels = px(4.);
 
 type RefreshHandler = Box<dyn Fn(&mut App) -> Task<()>>;
@@ -141,7 +141,7 @@ impl ParentElement for PullToRefreshArea {
 impl RenderOnce for PullToRefreshArea {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let ring_color = scheme.primary;
+		let ring_color = scheme.on_primary_container;
 		let refresh = self.refresh.read(cx);
 		let pull = &refresh.pull;
 		let refreshing = refresh.is_refreshing();
@@ -151,8 +151,9 @@ impl RenderOnce for PullToRefreshArea {
 		let top = self.layout.refresh_top(window);
 
 		let ring = if refreshing {
-			CircularProgressIndicator::indeterminate("refreshing", "Refreshing")
-				.size(RING)
+			LoadingIndicator::indeterminate("refreshing", "Refreshing")
+				.contained()
+				.size(DISC)
 				.into_any_element()
 		} else {
 			driven_canvas(
@@ -180,7 +181,7 @@ impl RenderOnce for PullToRefreshArea {
 						.justify_center()
 						.size(DISC)
 						.rounded_full()
-						.bg(scheme.surface)
+						.bg(scheme.primary_container)
 						.elevation(px(2.))
 						.bind(pull, Bound::translate_y([(0., px(0.)), (1., TRAVEL)]))
 						.bind(pull, Bound::opacity([(0., 0.), (0.1, 1.)]))

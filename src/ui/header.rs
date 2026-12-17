@@ -97,7 +97,9 @@ impl PageHeader {
 		self
 	}
 
-	/// Puts `trailing`, such as an icon button, at the end of the header.
+	/// Puts `trailing`, such as an icon button or the user's picture, at the end of the header,
+	/// centered on the title. It takes no more height than the title, so one up to the header's
+	/// height leaves the header, and the [layout](PageHeaderLayout) under it, as they are.
 	pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
 		self.trailing = Some(trailing.into_any_element());
 		self
@@ -132,7 +134,14 @@ impl RenderOnce for PageHeader {
 					.accessibility(|title| title.role(Role::Heading))
 					.child(self.title),
 			)
-			.children(self.trailing)
+			.children(self.trailing.map(|trailing| {
+				div()
+					.flex()
+					.flex_none()
+					.items_center()
+					.h(typography::PAGE_TITLE.line_height)
+					.child(trailing)
+			}))
 	}
 }
 

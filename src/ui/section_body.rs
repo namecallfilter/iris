@@ -1,9 +1,10 @@
 //! What a section shows while it loads, when it has nothing, and when it did not load.
 
-use gpui::components::{CircularProgressIndicator, TypeStyleExt};
+use gpui::components::{LoadingIndicator, TypeStyleExt};
+use gpui::material_symbols::ERROR;
 use gpui::native::{AccessibleElement, LiveRegion};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Hsla, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Div, ElementId, SharedString, Window, div, px};
 
 use super::{color_scheme, radius, spacing, typography};
 
@@ -22,7 +23,7 @@ pub enum LoadState {
 ///
 /// | state | without content | with content |
 /// | --- | --- | --- |
-/// | [`Loading`](LoadState::Loading) | the skeleton | the content, then a spinner |
+/// | [`Loading`](LoadState::Loading) | the skeleton | the content, then a [`loading_row`] |
 /// | [`Loaded`](LoadState::Loaded) | the empty message | the content |
 /// | [`Failed`](LoadState::Failed) | an [`ErrorBanner`] | an [`ErrorBanner`], then the content |
 #[derive(Debug, IntoElement)]
@@ -65,12 +66,9 @@ impl RenderOnce for SectionBody {
 					.accessibility(|skeleton| skeleton.label("Loading"))
 					.child(self.skeleton),
 			),
-			(LoadState::Loading, Some(content)) => body.child(content).child(
-				div().flex().justify_center().p(spacing::LG).child(
-					CircularProgressIndicator::indeterminate("loading-more", "Loading")
-						.size(px(22.)),
-				),
-			),
+			(LoadState::Loading, Some(content)) => body
+				.child(content)
+				.child(loading_row("loading-more", "Loading")),
 			(LoadState::Loaded, None) => body.child(EmptyMessage::new(self.empty_message)),
 			(LoadState::Loaded, Some(content)) => body.child(content),
 			(LoadState::Failed(message), content) => body
@@ -81,13 +79,25 @@ impl RenderOnce for SectionBody {
 	}
 }
 
-/// A line that says why there is nothing to show.
+/// Material's expressive loading indicator, which morphs from shape to shape, in the middle of a
+/// row as wide as its parent, as at the end of a list that loads more. Accessibility services read
+/// `label`, and its `id` keeps its motion.
+pub fn loading_row(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Div {
+	div()
+		.flex()
+		.justify_center()
+		.w_full()
+		.py(spacing::MD)
+		.child(LoadingIndicator::indeterminate(id, label))
+}
+
+/// A panel that says why there is nothing to show.
 #[derive(Debug, IntoElement)]
 #[must_use]
 pub struct EmptyMessage(SharedString);
 
 impl EmptyMessage {
-	/// A line that says `message`.
+	/// A panel that says `message`.
 	pub fn new(message: impl Into<SharedString>) -> Self {
 		Self(message.into())
 	}
@@ -98,10 +108,12 @@ impl RenderOnce for EmptyMessage {
 		let scheme = color_scheme(window, cx);
 		div()
 			.w_full()
-			.py(spacing::LG)
+			.p(spacing::XL)
+			.rounded(radius::LG)
+			.bg(scheme.surface_container_low)
 			.type_style(typography::STATUS)
 			.text_center()
-			.text_color(Hsla::from(scheme.on_surface).alpha(0.58))
+			.text_color(scheme.on_surface_variant)
 			.child(self.0)
 	}
 }
@@ -122,13 +134,24 @@ impl RenderOnce for ErrorBanner {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
 		div()
+			.flex()
+			.items_start()
+			.gap(spacing::MD)
 			.w_full()
-			.p(spacing::MD)
-			.rounded(radius::MD)
-			.bg(scheme.error_container.alpha(0.72))
+			.px(spacing::LG)
+			.py(spacing::MD)
+			.rounded(radius::LG)
+			.bg(scheme.error_container)
 			.type_style(typography::STATUS)
 			.text_color(scheme.on_error_container)
 			.accessibility(|banner| banner.live_region(LiveRegion::Polite))
-			.child(self.0)
+			.child(
+				ERROR
+					.svg()
+					.flex_none()
+					.size(px(20.))
+					.text_color(scheme.on_error_container),
+			)
+			.child(div().flex_1().min_w_0().child(self.0))
 	}
 }
