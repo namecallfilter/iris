@@ -3,10 +3,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::native::{
-	AppExt, HostCall, HostError, HostItems, HostMethod, HostStream, MediaSession, PlaybackState,
+	AppExt, HostCall, HostError, HostItems, HostMethod, HostStream, MediaSession, PictureInPicture,
+	PlaybackState,
 };
 use gpui::prelude::*;
-use gpui::{App, Task, TaskExt};
+use gpui::{App, Bounds, Pixels, Task, TaskExt, size};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -43,8 +44,8 @@ pub(super) struct Presentation {
 	pub session: Option<MediaSession>,
 	/// Whether the screen stays on for the video.
 	pub keeps_screen_on: bool,
-	/// Whether the video goes on in picture-in-picture as the user leaves the app.
-	pub enters_picture_in_picture: bool,
+	/// How the video goes on in picture-in-picture as the user leaves the app, if it does.
+	pub picture_in_picture: Option<PictureInPicture>,
 }
 
 /// Tells Android of each change of a [`Presentation`].
@@ -72,11 +73,9 @@ impl Presenter {
 			self.told.keeps_screen_on = presentation.keeps_screen_on;
 			cx.set_keep_screen_on(presentation.keeps_screen_on);
 		}
-		if presentation.enters_picture_in_picture != self.told.enters_picture_in_picture {
-			self.told.enters_picture_in_picture = presentation.enters_picture_in_picture;
-			cx.set_picture_in_picture_on_leave(
-				(presentation.enters_picture_in_picture).then_some(PICTURE_RATIO),
-			);
+		if presentation.picture_in_picture != self.told.picture_in_picture {
+			self.told.picture_in_picture = presentation.picture_in_picture;
+			cx.set_picture_in_picture_on_leave(presentation.picture_in_picture);
 		}
 	}
 
@@ -101,9 +100,29 @@ impl Presenter {
 	}
 }
 
-pub(super) fn enter_picture_in_picture(cx: &App) {
+/// Picture-in-picture for the video at `video` in the window, if that is known, which Android then
+/// animates into the small window and out of it. A video with bars beside it fills only the middle
+/// of `video`.
+pub(super) fn picture_in_picture(video: Option<Bounds<Pixels>>) -> PictureInPicture {
+	let picture = |video: Bounds<Pixels>| {
+		let picture = size(
+			video.size.width.min(video.size.height * PICTURE_RATIO),
+			video
+				.size
+				.height
+				.min(video.size.width * PICTURE_RATIO.recip()),
+		);
+		Bounds::centered_at(video.center(), picture)
+	};
+	PictureInPicture {
+		aspect_ratio: PICTURE_RATIO,
+		source_rect_hint: video.map(picture),
+	}
+}
+
+pub(super) fn enter_picture_in_picture(picture: PictureInPicture, cx: &App) {
 	cx.foreground_executor()
-		.spawn(cx.enter_picture_in_picture(PICTURE_RATIO))
+		.spawn(cx.enter_picture_in_picture(picture))
 		.detach_and_log_err(cx);
 }
 

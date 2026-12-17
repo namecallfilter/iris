@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::native::{DragEnded, RangeAction};
-use gpui::{Bounds, point, px, size};
+use gpui::{Bounds, Pixels, point, px, size};
 use gpui_native_wire::PropId;
 use serde_json::{Value, json};
 
@@ -327,6 +327,61 @@ fn picture_in_picture_shows_the_video_alone_until_the_user_closes_it() {
 	assert_eq!(phone.video(), None);
 	assert!(phone.tagged("mini-player").is_none());
 	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+#[test]
+fn picture_in_picture_grows_out_of_where_the_video_is() {
+	let mut phone = Phone::watching_stream();
+	let bounds =
+		|x, y, width, height| Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+	let laid_out = |phone: &mut Phone, tag: &str, frame: Bounds<Pixels>| {
+		let node = phone.tagged(tag).expect("the view is shown");
+		phone.screen().app.laid_out(node, frame);
+		phone.sync();
+		let calls = told(phone, "set_picture_in_picture_on_leave");
+		calls
+			.last()
+			.map(|call| call["picture"]["source_rect_hint"].clone())
+	};
+	let under_the_status_bar = bounds(0., 24., 400., 225.);
+	assert_eq!(
+		laid_out(&mut phone, "video", under_the_status_bar),
+		Some(json!(under_the_status_bar))
+	);
+	phone.tap("Picture-in-picture");
+	let entered = told(&mut phone, "enter_picture_in_picture");
+	assert_eq!(
+		entered[0]["picture"]["source_rect_hint"],
+		json!(under_the_status_bar)
+	);
+
+	// Beside the chat of a turned phone, the video has bars above and below it.
+	phone.turn(true);
+	phone.tap("Show chat");
+	assert_eq!(
+		laid_out(&mut phone, "video", bounds(0., 0., 488., 400.)),
+		Some(json!(bounds(0., 62.75, 488., 274.5)))
+	);
+
+	phone.turn(false);
+	phone.back();
+	laid_out(&mut phone, "player", bounds(0., 728., 400., 72.));
+	assert_eq!(
+		laid_out(&mut phone, "video", bounds(0., 0., 128., 72.)),
+		Some(json!(bounds(0., 728., 128., 72.))),
+		"the mini-player's video is where the bar is"
+	);
+}
+
+#[test]
+fn android_shows_the_channel_s_picture_with_what_plays() {
+	let mut phone = Phone::new();
+	phone.watch(stream());
+	let sessions = told(&mut phone, "set_media_session");
+	assert_eq!(
+		sessions.last().unwrap()["artwork"],
+		"https://images.test/channel.png"
+	);
 }
 
 #[test]

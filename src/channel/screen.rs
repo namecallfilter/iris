@@ -366,7 +366,16 @@ impl Render for ChannelScreen {
 			self.list.clone(),
 			cx.processor(|this, row, window, cx| this.row(row, window, cx)),
 		);
+		// The page ends above the navigation bar, which snackbars at the bottom of the window cover.
+		let snackbars = div()
+			.absolute()
+			.left_0()
+			.right_0()
+			.bottom_0()
+			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
+			.child(SnackbarHost::new("snackbars", self.snackbars.clone(), CLOSE.svg()).inline());
 		div()
+			.relative()
 			.size_full()
 			.bg(color_scheme(window, cx).background)
 			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
@@ -377,10 +386,6 @@ impl Render for ChannelScreen {
 				),
 			)
 			.children(self.unfollow_dialog(cx))
-			.child(SnackbarHost::new(
-				"snackbars",
-				self.snackbars.clone(),
-				CLOSE.svg(),
-			))
+			.child(snackbars)
 	}
 }

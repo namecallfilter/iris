@@ -2,11 +2,14 @@ use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
 use gpui::native::{
-	AccessibleElement, AppExt, BackHandlingElement, KeyboardAvoidingElement, SafeAreaElement,
-	ScreenOrientation, Sides,
+	AccessibleElement, AppExt, BackHandlingElement, KeyboardAvoidingElement, MeasuredElement,
+	SafeAreaElement, ScreenOrientation, Sides,
 };
 use gpui::prelude::*;
-use gpui::{ClickEvent, Entity, EventEmitter, SharedString, Subscription, Window, black, div};
+use gpui::{
+	Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription, Window,
+	black, div,
+};
 
 use super::chat_drawer::ChatDrawer;
 use super::chat_side::{ChatSide, ChatSideEvent};
@@ -26,7 +29,7 @@ use crate::settings::PreferencesStore;
 use crate::ui::color_scheme;
 
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
-/// parent has room for at the bottom.
+/// parent has room for at the bottom. Its parent starts where the window does.
 pub struct PlayerScreen {
 	player: Entity<PlayerController>,
 	chats: Chats,
@@ -37,6 +40,7 @@ pub struct PlayerScreen {
 	/// Whether the chat is beside a landscape video. Below an upright one it always is.
 	is_chat_open: bool,
 	shown: Shown,
+	frames: Frames,
 	_block_failures: Subscription,
 	_subscriptions: [Subscription; 4],
 }
@@ -55,6 +59,13 @@ struct Shown {
 	state: Option<PlayerState>,
 	has_video: bool,
 	is_in_picture_in_picture: bool,
+}
+
+/// Where the host laid out the screen in its parent, and the video in the screen.
+#[derive(Debug, Clone, Copy, Default)]
+struct Frames {
+	screen: Point<Pixels>,
+	video: Option<Bounds<Pixels>>,
 }
 
 /// Where the user wants to go from the player.
@@ -127,6 +138,7 @@ impl PlayerScreen {
 			is_covered: false,
 			is_chat_open: false,
 			shown: Shown::default(),
+			frames: Frames::default(),
 			_subscriptions: subscriptions,
 		}
 	}
@@ -347,6 +359,19 @@ impl PlayerScreen {
 		cx.notify();
 	}
 
+	/// Tells the player where its video is in the window, once the host has laid out what `change`
+	/// says.
+	fn laid_out(&mut self, change: impl FnOnce(&mut Frames), cx: &mut Context<Self>) {
+		change(&mut self.frames);
+		if let Some(video) = self.frames.video {
+			let bounds = Bounds {
+				origin: self.frames.screen + video.origin,
+				..video
+			};
+			(self.player).update(cx, |player, cx| player.set_video_bounds(bounds, cx));
+		}
+	}
+
 	fn close(&mut self, cx: &mut Context<Self>) {
 		self.player.update(cx, PlayerController::close);
 		self.chats.close(cx);
@@ -384,6 +409,16 @@ impl Render for PlayerScreen {
 		if is_alone {
 			return root.absolute().inset_0().child(video.size_full());
 		}
+		let root = root.test_tag("player").on_layout(cx.listener(
+			|this: &mut Self, bounds: &Bounds<Pixels>, _, cx| {
+				this.laid_out(|frames| frames.screen = bounds.origin, cx);
+			},
+		));
+		let video = video.test_tag("video").on_layout(cx.listener(
+			|this: &mut Self, bounds: &Bounds<Pixels>, _, cx| {
+				this.laid_out(|frames| frames.video = Some(*bounds), cx);
+			},
+		));
 		if !self.is_expanded {
 			let expand = || cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx));
 			let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));

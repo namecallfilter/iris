@@ -75,7 +75,7 @@ pub fn details(channel: &Value) -> Reply {
 	Reply::data(&json!({"user": channel}))
 }
 
-fn follow_answer(error: &Value) -> Reply {
+pub fn follow_answer(error: &Value) -> Reply {
 	let follow = error
 		.is_null()
 		.then(|| json!({"followedAt": "2026-01-01T00:00:00Z"}));
