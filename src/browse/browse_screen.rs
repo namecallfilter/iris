@@ -5,18 +5,19 @@ use gpui::components::{ConnectedButtonGroup, Theme, ToggleButton, TypeStyleExt};
 use gpui::material_symbols::SEARCH;
 use gpui::native::{AccessibleElement, AppExt, HapticFeedback, RippleElement, Role};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Pixels, ReadGlobal, WeakEntity, Window, div, px};
+use gpui::{AnyElement, App, Div, Entity, Pixels, ReadGlobal, WeakEntity, Window, div, px};
 
 use super::BrowseCallbacks;
-use super::feed::{Listing, SortedListing};
+use super::feed::{Feed, Listing, SortedListing};
 use super::feed_list::{
 	PulledFeed, card_row, feed_list, sort_selector, stream_card, stream_skeletons,
 };
 use super::listings::{Categories, LiveStreams};
-use crate::api::{CategorySort, TwitchClient};
+use crate::api::TwitchClient;
+use crate::settings::PreferencesStore;
 use crate::ui::{
 	BrowseCategory, CategoryCard, CategoryCardSkeleton, PageHeader, PageHeaderLayout,
-	StreamCardSkeleton, StreamSort, color_scheme, spacing,
+	StreamCardSkeleton, color_scheme, spacing,
 };
 
 /// The layout under the title and the search field.
@@ -35,6 +36,7 @@ pub struct BrowseScreen {
 	section: Section,
 	categories: PulledFeed<Categories>,
 	live_channels: PulledFeed<LiveStreams>,
+	preferences: Entity<PreferencesStore>,
 	callbacks: BrowseCallbacks,
 }
 
@@ -64,20 +66,30 @@ impl fmt::Debug for BrowseScreen {
 }
 
 impl BrowseScreen {
-	/// The screen, which starts to load both of its lists.
-	pub fn new(client: TwitchClient, callbacks: BrowseCallbacks, cx: &mut Context<Self>) -> Self {
-		let categories = Categories {
-			sort: CategorySort::Recommended,
-		};
+	/// The screen, which starts to load both of its lists in the orders that `preferences` has and
+	/// keeps the orders that the user chooses there.
+	pub fn new(
+		client: TwitchClient, preferences: Entity<PreferencesStore>, callbacks: BrowseCallbacks,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let sorts = preferences.read(cx).preferences().browse;
+		let categories = Categories::default().sorted(sorts.category_sort);
 		let streams = LiveStreams {
-			sort: StreamSort::RecommendedForYou,
+			sort: sorts.live_channel_sort,
 		};
 		Self {
 			section: Section::Categories,
 			categories: PulledFeed::new(client.clone(), categories, cx),
 			live_channels: PulledFeed::new(client, streams, cx),
+			preferences,
 			callbacks,
 		}
+	}
+
+	/// Loads again what depends on who is signed in, which has changed.
+	pub fn account_changed(&mut self, cx: &mut Context<Self>) {
+		self.categories.feed.update(cx, Feed::account_changed);
+		self.live_channels.feed.update(cx, Feed::account_changed);
 	}
 
 	fn select(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -127,15 +139,16 @@ impl BrowseScreen {
 
 	/// What is above the items of `list`, which `section` shows.
 	fn top<L: SortedListing>(
-		section: Section, list: &PulledFeed<L>, cx: &Context<Self>,
+		&self, section: Section, list: &PulledFeed<L>, cx: &Context<Self>,
 	) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static + use<L> {
 		let this = cx.weak_entity();
 		let feed = list.feed.clone();
+		let preferences = self.preferences.clone();
 		move |_, cx| {
 			div()
 				.pt(LAYOUT.content_top)
 				.child(section_selector(section, &this))
-				.child(sort_selector(&feed, cx))
+				.child(sort_selector(&feed, &preferences, cx))
 				.into_any_element()
 		}
 	}
@@ -150,7 +163,7 @@ impl Render for BrowseScreen {
 				let categories = &self.categories;
 				let rows = feed_list(
 					&categories.feed,
-					Self::top(self.section, categories, cx),
+					self.top(self.section, categories, cx),
 					grid_skeleton,
 					"No categories found.",
 					move |categories| category_row(categories, &callbacks).into_any_element(),
@@ -162,7 +175,7 @@ impl Render for BrowseScreen {
 				let channels = &self.live_channels;
 				let rows = feed_list(
 					&channels.feed,
-					Self::top(self.section, channels, cx),
+					self.top(self.section, channels, cx),
 					|| stream_skeletons(StreamCardSkeleton::new),
 					"No live channels found.",
 					move |channels| {

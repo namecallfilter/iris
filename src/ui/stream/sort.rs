@@ -1,11 +1,15 @@
 //! The orders that a list of streams can be in.
 
+use serde::{Deserialize, Serialize};
+
 use super::StreamChannel;
 
 /// An order of live streams, or of categories, which have the first two.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StreamSort {
 	/// The order that Twitch recommends.
+	#[default]
 	RecommendedForYou,
 	/// The most watched first.
 	ViewersHighToLow,

@@ -1,18 +1,20 @@
 //! What the host is told to show, for the tests of the widgets and of the screens.
 
 use std::collections::HashMap;
-use std::{iter, mem};
+use std::ops::Range;
+use std::time::{Duration, Instant};
+use std::{iter, mem, thread};
 
 use gpui::components::Theme;
 use gpui::material_symbols::MaterialSymbols;
 use gpui::native::{
-	Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
+	DragEnded, Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
 use gpui_native_wire::{
-	Batch, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId, Toggled,
-	ValueSource,
+	Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId,
+	Toggled, ValueSource,
 };
 
 use crate::ui::theme;
@@ -34,6 +36,10 @@ pub(crate) struct View {
 	rows: Vec<Option<NodeId>>,
 	/// The version of the rows.
 	version: u32,
+	/// The row that the app last scrolled the list to.
+	pub first_row: u32,
+	/// Where the view's back handler comes among those of the window.
+	pub back: Option<u32>,
 	pub text: String,
 	pub label: String,
 	pub role: Option<Role>,
@@ -43,6 +49,8 @@ pub(crate) struct View {
 	pub drags: Option<ValueId>,
 	/// The value that slides it up and down, and how far down it is, in dp, at the last stop.
 	pub slides: Option<(ValueId, f32)>,
+	/// The value that hides it, and the number of the value that it is hidden at.
+	hidden_at: Option<(ValueId, f32)>,
 }
 
 impl View {
@@ -88,6 +96,12 @@ impl View {
 			}
 			PropChange::Set(Prop::TextColor(color)) => self.text_color = color.0,
 			PropChange::Set(Prop::Drag(drag)) => self.drags = drag.map(|drag| drag.value),
+			PropChange::Set(Prop::BackHandler(back)) => self.back = back,
+			PropChange::Bind(Binding {
+				value,
+				mapping: Mapping::HiddenAt(number),
+				..
+			}) => self.hidden_at = Some((value, number)),
 			PropChange::Bind(binding) => {
 				if let Mapping::Stops(stops) = binding.mapping
 					&& let Some((_, Prop::TranslateY(DefiniteLength::Dp(y)))) = stops.iter().last()
@@ -96,7 +110,12 @@ impl View {
 				}
 			}
 			PropChange::Reset(PropId::Drag) => self.drags = None,
+			PropChange::Reset(PropId::BackHandler) => self.back = None,
 			PropChange::Reset(PropId::Text) => self.text.clear(),
+			PropChange::Reset(PropId::Hidden) => {
+				self.turn(PropId::Hidden, false);
+				self.hidden_at = None;
+			}
 			PropChange::Reset(prop) => self.turn(prop, false),
 			PropChange::Set(_) => {}
 		}
@@ -110,6 +129,8 @@ pub(crate) struct Screen {
 	root: Option<NodeId>,
 	/// What moves each value.
 	pub sources: HashMap<ValueId, ValueSource>,
+	/// The number that each value is at, as long as it is not animated.
+	numbers: HashMap<ValueId, f32>,
 	/// The animations that the host was given since they were last taken, each with its token and
 	/// its target.
 	animated: Vec<(ValueId, u32, f32)>,
@@ -155,11 +176,30 @@ impl Screen {
 			views: HashMap::new(),
 			root: None,
 			sources: HashMap::new(),
+			numbers: HashMap::new(),
 			animated: Vec::new(),
 			status_bar_icons: None,
 		};
 		screen.sync();
 		screen
+	}
+
+	/// Runs the app until `is_so` holds for what it shows.
+	pub fn until(&mut self, mut is_so: impl FnMut(&mut Self) -> bool) {
+		let started = Instant::now();
+		loop {
+			self.app.run_until_parked();
+			self.sync();
+			if is_so(self) {
+				return;
+			}
+			let shown = self.texts();
+			assert!(
+				started.elapsed() < Duration::from_secs(10),
+				"the app still shows {shown:?}"
+			);
+			thread::sleep(Duration::from_millis(1));
+		}
 	}
 
 	/// Takes in what the app has told the host since the last call.
@@ -212,8 +252,20 @@ impl Screen {
 					view.rows[at] = Some(row);
 				}
 			}
-			Op::CreateValue { value, source, .. } => {
+			Op::ListScrollTo {
+				node, version, row, ..
+			} => self.scrolled(node, version, row),
+			Op::ListScrollToStart { node, version } => self.scrolled(node, version, 0),
+			Op::CreateValue {
+				value,
+				number,
+				source,
+			} => {
 				self.sources.insert(value, source);
+				self.numbers.insert(value, number);
+			}
+			Op::SetValue { value, number } => {
+				self.numbers.insert(value, number);
 			}
 			Op::AnimateValue {
 				value,
@@ -229,6 +281,12 @@ impl Screen {
 		}
 	}
 
+	fn scrolled(&mut self, node: NodeId, version: u32, first_row: u32) {
+		let list = self.view_mut(node);
+		list.version = version;
+		list.first_row = first_row;
+	}
+
 	fn view_mut(&mut self, node: NodeId) -> &mut View {
 		self.views.get_mut(&node).unwrap()
 	}
@@ -239,7 +297,8 @@ impl Screen {
 		let mut waiting = vec![(self.root.unwrap(), None)];
 		while let Some((node, takes_taps)) = waiting.pop() {
 			let view = &self.views[&node];
-			if view.is(PropId::Hidden) {
+			let is_at = |(value, number)| self.numbers[&value].total_cmp(&number).is_eq();
+			if view.is(PropId::Hidden) || view.hidden_at.is_some_and(is_at) {
 				continue;
 			}
 			let takes_taps = if view.is(PropId::Clickable) {
@@ -263,7 +322,7 @@ impl Screen {
 	/// The one view shown that `matches`.
 	pub fn only(&self, matches: impl Fn(&View) -> bool) -> NodeId {
 		let found = self.all(matches);
-		assert_eq!(found.len(), 1, "one view matches");
+		assert_eq!(found.len(), 1, "one view matches {:?}", self.texts());
 		found[0]
 	}
 
@@ -273,6 +332,16 @@ impl Screen {
 
 	pub fn view(&self, node: NodeId) -> &View {
 		&self.views[&node]
+	}
+
+	/// Whether a view says `text`.
+	pub fn says(&self, text: &str) -> bool {
+		self.has(|view| view.text == text)
+	}
+
+	/// Whether a screen reader calls a view `label`.
+	pub fn has_label(&self, label: &str) -> bool {
+		self.has(|view| view.label == label)
 	}
 
 	/// The texts shown, from the top.
@@ -313,6 +382,31 @@ impl Screen {
 		self.sync();
 	}
 
+	/// Pulls the one list shown that loads again when it is pulled all the way down.
+	pub fn pull(&mut self) {
+		let pulled = self.only(|view| view.drags.is_some());
+		let value = self.views[&pulled].drags.unwrap();
+		let ended = DragEnded::Settled {
+			snap: None,
+			number: 1.,
+		};
+		self.app.drag_ended(value, ended);
+		self.sync();
+	}
+
+	/// The one list shown.
+	pub fn list(&self) -> NodeId {
+		self.only(|view| view.kind == Some(NodeKind::List))
+	}
+
+	/// Scrolls the one list shown until its rows `in_sight` are.
+	pub fn scroll(&mut self, in_sight: Range<u32>) {
+		let list = self.list();
+		let version = self.views[&list].version;
+		self.app.list_scroll(list, version, in_sight, 0.);
+		self.sync();
+	}
+
 	/// Asks for the rows that the host has no view for, as a phone that has room for them all
 	/// does.
 	pub fn fill_lists(&mut self) {
@@ -336,6 +430,7 @@ impl Screen {
 	/// Ends each animation that the host was given at its target.
 	pub fn finish_animations(&mut self) {
 		for (value, token, target) in mem::take(&mut self.animated) {
+			self.numbers.insert(value, target);
 			let settled = Settled::Completed(target);
 			self.app.value_settled(value, token, settled);
 		}

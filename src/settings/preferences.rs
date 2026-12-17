@@ -4,8 +4,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::settings::ProxyUrl;
-use crate::ui::ThemeMode;
+use crate::settings::{ProxyUrl, SearchHistory};
+use crate::ui::{StreamSort, ThemeMode};
 
 /// Everything the user can set. Each section falls back to its defaults on its own, so one that
 /// cannot be read leaves the others as the user set them.
@@ -21,6 +21,10 @@ pub struct Preferences {
 	pub ad_proxy: AdProxyPreferences,
 	#[serde(deserialize_with = "section")]
 	pub chat: ChatPreferences,
+	#[serde(deserialize_with = "section")]
+	pub browse: BrowsePreferences,
+	#[serde(deserialize_with = "section")]
+	pub recent_searches: SearchHistory,
 }
 
 fn section<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
@@ -96,6 +100,18 @@ pub enum TimestampFormat {
 	#[default]
 	TwentyFourHour,
 	TwelveHour,
+}
+
+/// The order that the user last chose for each list of Browse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowsePreferences {
+	/// One of the two that categories can be in.
+	pub category_sort: StreamSort,
+	/// The order of the live channels of all categories.
+	pub live_channel_sort: StreamSort,
+	/// The order of the live channels of one category, whichever it is.
+	pub category_stream_sort: StreamSort,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

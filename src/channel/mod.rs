@@ -5,7 +5,7 @@ mod header;
 mod screen;
 mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod video_card;
 
 pub use screen::ChannelScreen;

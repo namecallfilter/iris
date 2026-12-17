@@ -23,7 +23,7 @@ pub struct BrowseCategory {
 	/// The address of the category's box art, as a template or at some size.
 	pub box_art_url: Option<SharedString>,
 	/// How many are watching the category's streams.
-	pub viewer_count: u32,
+	pub viewer_count: u64,
 }
 
 /// A category in a grid: its box art, its name and its viewers.

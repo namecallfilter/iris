@@ -4,11 +4,14 @@
 mod preferences;
 mod proxy_url;
 mod screen;
+mod search_history;
 mod store;
 
 pub use preferences::{
-	AdProxyPreferences, ChatPreferences, PlaybackPreferences, Preferences, TimestampFormat,
+	AdProxyPreferences, BrowsePreferences, ChatPreferences, PlaybackPreferences, Preferences,
+	TimestampFormat,
 };
 pub use proxy_url::{InvalidProxyUrl, ProxyUrl};
 pub use screen::{SettingsEvent, SettingsScreen};
+pub use search_history::SearchHistory;
 pub use store::PreferencesStore;

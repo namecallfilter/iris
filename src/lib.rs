@@ -20,14 +20,16 @@ use gpui::{
 	WindowOptions,
 };
 
+use crate::api::TwitchClient;
 use crate::navigation::Shell;
 use crate::settings::PreferencesStore;
 
 #[gpui::native::main]
 fn main() {
-	Application::new()
-		.with_assets(MaterialSymbols)
-		.run(|cx| open(cx).detach_and_log_err(cx));
+	Application::new().with_assets(MaterialSymbols).run(|cx| {
+		let twitch = TwitchClient::new().expect("the system can start a thread for the client");
+		open(twitch, cx).detach_and_log_err(cx);
+	});
 }
 
 /// Root view of the Iris application.
@@ -39,12 +41,13 @@ pub struct IrisApp {
 
 impl IrisApp {
 	fn new(
-		preferences: &Entity<PreferencesStore>, window: &mut Window, cx: &mut Context<Self>,
+		twitch: TwitchClient, preferences: &Entity<PreferencesStore>, window: &mut Window,
+		cx: &mut Context<Self>,
 	) -> Self {
 		show_system_bar_icons(window, cx);
 		let mut theme = preferences.read(cx).preferences().theme;
 		Self {
-			shell: cx.new(|cx| Shell::new(preferences, cx)),
+			shell: cx.new(|cx| Shell::new(twitch, preferences.clone(), cx)),
 			_subscriptions: [
 				cx.observe_window_appearance(window, |_, window, cx| {
 					show_system_bar_icons(window, cx);
@@ -80,12 +83,12 @@ impl Render for IrisApp {
 }
 
 /// Opens the Iris application window once it has read the user's preferences, so that the window
-/// shows in the theme that they chose from the start.
+/// shows in the theme that they chose from the start. Every screen loads with `twitch`.
 ///
 /// # Errors
 ///
 /// The task returns an error if the app already has a window.
-pub fn open(cx: &App) -> Task<Result<WindowHandle<IrisApp>>> {
+pub fn open(twitch: TwitchClient, cx: &App) -> Task<Result<WindowHandle<IrisApp>>> {
 	let preferences = PreferencesStore::load(cx);
 	cx.spawn(async move |cx| {
 		let preferences = preferences.await;
@@ -93,7 +96,7 @@ pub fn open(cx: &App) -> Task<Result<WindowHandle<IrisApp>>> {
 			ui::set_theme(preferences.preferences().theme, cx);
 			let preferences = cx.new(|_| preferences);
 			cx.open_window(WindowOptions::default(), |window, cx| {
-				cx.new(|cx| IrisApp::new(&preferences, window, cx))
+				cx.new(|cx| IrisApp::new(twitch, &preferences, window, cx))
 			})
 		})
 	})
@@ -115,7 +118,8 @@ mod tests {
 			appearance,
 			..Environment::default()
 		});
-		let opened = app.update(|cx| open(cx));
+		let twitch = TwitchClient::with_endpoint("http://127.0.0.1:0").unwrap();
+		let opened = app.update(|cx| open(twitch, cx));
 		for request in app.take_host_requests() {
 			let HostRequest::Call { request, name, .. } = request else {
 				panic!("the app reads its preferences before it opens, not {request:?}");
@@ -149,14 +153,14 @@ mod tests {
 	#[test]
 	fn launches_iris_root_screen() {
 		let mut app = launch(WindowAppearance::Light, None);
-		assert!(app.find_tag("iris-title").is_some());
+		assert!(app.find_tag("welcome-title").is_some());
 		let batches = app.take_batches();
 		let has_text = batches.iter().any(|bytes| {
 			let batch = Batch::parse(bytes).expect("the engine writes well-formed batches");
 			batch.ops().any(|op| match op {
 				Op::SetProps { props, .. } => props
 					.into_iter()
-					.any(|change| change == PropChange::Set(Prop::Text("Iris"))),
+					.any(|change| change == PropChange::Set(Prop::Text("Welcome to Iris"))),
 				_ => false,
 			})
 		});

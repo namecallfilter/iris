@@ -1,0 +1,509 @@
+use std::sync::Arc;
+
+use gpui::WindowOptions;
+use gpui::components::Theme;
+use gpui::material_symbols::MaterialSymbols;
+use gpui::native::{HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
+use gpui_native_wire::NodeKind;
+use serde_json::json;
+
+use super::*;
+use crate::api::Session;
+use crate::api::test_server::{Reply, Request, Server};
+use crate::browse::tests as browse;
+use crate::channel::tests::{self as channel_page, Fan, operation};
+use crate::following::tests as following;
+use crate::navigation::Playback;
+use crate::ui::tests::screen::Screen;
+use crate::ui::theme;
+
+/// The shell on a phone that has room for every row of a list, whose client sends its requests to
+/// a [`Server`].
+struct Launched {
+	screen: Screen,
+	shell: Entity<Shell>,
+	intents: RequestId,
+	twitch: TwitchClient,
+	server: Server,
+}
+
+impl Launched {
+	fn new() -> Self {
+		let server = Server::start(answer);
+		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
+		let mut app = TestApp::with_assets(MaterialSymbols);
+		let shell = app.update(|cx| {
+			Theme::set(theme(), cx);
+			let preferences = cx.new(|_| PreferencesStore::default());
+			let shell = cx.new(|cx| Shell::new(twitch.clone(), preferences, cx));
+			let root = shell.clone();
+			cx.open_window(WindowOptions::default(), |_, _| root)
+				.expect("the app has no window yet");
+			shell
+		});
+		let requests = app.take_host_requests();
+		let [
+			HostRequest::OpenStream {
+				request: intents,
+				name: "gpui.intents",
+				..
+			},
+		] = requests[..]
+		else {
+			panic!("the shell opens the intents, not {requests:?}");
+		};
+		Self {
+			screen: Screen::of(app),
+			shell,
+			intents,
+			twitch,
+			server,
+		}
+	}
+
+	fn selected(&mut self) -> Tab {
+		let shell = self.shell.clone();
+		let selected = (self.screen.app).update(|cx| shell.read(cx).tabs.read(cx).selected());
+		Tab::ALL[selected]
+	}
+
+	fn routes(&mut self, tab: Tab) -> Vec<Route> {
+		let shell = self.shell.clone();
+		self.screen.app.update(|cx| {
+			let tabs = shell.read(cx).tabs.read(cx);
+			let navigator = tabs.tabs()[tab as usize].read(cx);
+			navigator.routes().cloned().collect()
+		})
+	}
+
+	/// The route of the screen shown.
+	fn route(&mut self) -> Route {
+		let tab = self.selected();
+		self.routes(tab)
+			.pop()
+			.expect("a tab always has its first screen")
+	}
+
+	fn push(&mut self, route: Route) {
+		let shell = self.shell.clone();
+		self.screen.app.update(|cx| {
+			let tabs = shell.read(cx).tabs.read(cx);
+			let navigator = tabs.tabs()[tabs.selected()].clone();
+			navigator.update(cx, |navigator, cx| navigator.push(route, cx));
+		});
+		self.settle();
+	}
+
+	fn follow(&mut self, url: &str) {
+		self.screen.app.send(HostEvent::StreamItem {
+			request: self.intents,
+			value: format!(r#"{{"action":"android.intent.action.VIEW","data":"{url}"}}"#),
+		});
+		self.settle();
+	}
+
+	/// The items of the navigation bar.
+	fn bar(&self) -> Vec<NodeId> {
+		self.screen.all(|view| view.role == Some(Role::Tab))
+	}
+
+	fn select(&mut self, tab: Tab) {
+		let item = self.bar()[tab as usize];
+		self.screen.app.click(item);
+		self.settle();
+	}
+
+	/// The node that the host gives back to: the shown one whose handler was set last. Without
+	/// one, Android leaves the app.
+	fn back_handler(&self) -> Option<NodeId> {
+		let handlers = self.screen.all(|view| view.back.is_some()).into_iter();
+		handlers.max_by_key(|&node| self.screen.view(node).back)
+	}
+
+	fn back(&mut self) {
+		let handler = self.back_handler().expect("a screen takes back");
+		self.screen.app.back(handler, false);
+		self.settle();
+	}
+
+	/// Takes back with a predictive gesture that has moved the screen out.
+	fn swipe_back(&mut self) {
+		let handler = self.back_handler().expect("a screen takes back");
+		self.screen.app.settled_back(handler);
+		self.settle();
+	}
+
+	/// Has the screens stop moving, with every row of their lists.
+	fn settle(&mut self) {
+		settle(&mut self.screen);
+	}
+
+	/// Runs the app until it says `text`.
+	fn until_says(&mut self, text: &str) {
+		self.screen.until(|screen| {
+			settle(screen);
+			screen.says(text)
+		});
+	}
+
+	/// Taps `text` once the app says it.
+	fn open(&mut self, text: &str) {
+		self.until_says(text);
+		self.tap(text);
+	}
+
+	fn tap(&mut self, text: &str) {
+		self.screen.tap(text);
+		self.settle();
+	}
+
+	/// Waits for the next request for `name`.
+	fn received(&self, name: &str) -> Request {
+		loop {
+			let request = self.server.received();
+			if operation(&request) == name {
+				return request;
+			}
+		}
+	}
+
+	/// Waits until each of `names` was requested with the header `authorization`.
+	fn received_as(&self, authorization: Option<&str>, names: &[&str]) {
+		let mut missing = names.to_vec();
+		while !missing.is_empty() {
+			let request = self.server.received();
+			if request.header("authorization") == authorization {
+				missing.retain(|name| *name != operation(&request));
+			}
+		}
+	}
+
+	/// Signs `login` in to the client and the app, in place of the user before if there is one.
+	fn sign_in(&mut self, login: &str) {
+		let no_grant = Arc::new(|| Box::pin(async { None }) as _);
+		let session = Session::new(login, None, no_grant).unwrap();
+		self.twitch.sign_in(session);
+		let user = User {
+			id: format!("id-{login}"),
+			login: login.into(),
+			display_name: login.to_uppercase(),
+			is_partner: false,
+			profile_image_url: None,
+		};
+		self.set_account(Some(user));
+	}
+
+	fn set_account(&mut self, account: Option<User>) {
+		let shell = self.shell.clone();
+		(self.screen.app).update(|cx| shell.update(cx, |shell, cx| shell.set_account(account, cx)));
+		self.settle();
+	}
+}
+
+fn settle(screen: &mut Screen) {
+	screen.sync();
+	screen.fill_lists();
+	screen.finish_animations();
+}
+
+/// What stands in for Twitch says: every channel has the past broadcast 7, the user follows the
+/// live channel 1 and the channel 2, and Ann is live with Chess.
+fn answer(request: &Request) -> Reply {
+	let data = match operation(request) {
+		"TopGames" => json!({"games": browse::page(&[browse::category("Chess")], false)}),
+		"TopStreams" => json!({"streams": browse::page(&[browse::stream("Ann", 1)], false)}),
+		"GameStreams" => browse::streams_of_category(&[browse::stream("Ann", 1)], false),
+		"SearchCategories" => browse::found_categories(&["Checkers"], false),
+		"SearchChannels" => browse::channels(&[("Bob", None)]),
+		"FollowedLiveUsers" => return following::live(&["1"]),
+		"FollowedUsers" => return following::followed(["1", "2"], None),
+		"ChannelDetails" => {
+			let login = request.body["variables"]["login"].as_str().unwrap();
+			return channel_page::details(&channel_page::channel(login, &["7"]));
+		}
+		_ => {
+			return channel_page::standing(request, &Fan::Follower)
+				.unwrap_or_else(|| panic!("the test expects no request like {request:?}"));
+		}
+	};
+	Reply::data(&data)
+}
+
+fn channel(login: &'static str) -> Route {
+	Route::Channel {
+		login: login.into(),
+	}
+}
+
+fn live(login: &'static str) -> Route {
+	Route::Player(Playback::Live {
+		login: login.into(),
+	})
+}
+
+fn category(name: &'static str) -> Route {
+	Route::CategoryStreams {
+		id: name.to_lowercase().into(),
+		name: name.into(),
+	}
+}
+
+#[test]
+fn each_tab_keeps_its_screens_while_another_is_shown() {
+	let mut launched = Launched::new();
+	assert_eq!(launched.selected(), Tab::Following);
+	launched.push(channel("shroud"));
+	let screen = launched.screen.app.find_tag("channel-title");
+	assert!(screen.is_some());
+
+	launched.select(Tab::Browse);
+	assert_eq!(launched.selected(), Tab::Browse);
+	launched.push(category("Chess"));
+	launched.select(Tab::Settings);
+	assert_eq!(launched.selected(), Tab::Settings);
+
+	launched.select(Tab::Following);
+	assert_eq!(launched.selected(), Tab::Following);
+	assert_eq!(launched.routes(Tab::Following), [
+		Route::Tab(Tab::Following),
+		channel("shroud")
+	]);
+	assert_eq!(launched.routes(Tab::Browse), [
+		Route::Tab(Tab::Browse),
+		category("Chess")
+	]);
+	assert_eq!(launched.screen.app.find_tag("channel-title"), screen);
+}
+
+#[test]
+fn back_pops_the_tabs_screens_then_shows_the_first_tab_then_leaves_the_app() {
+	let mut launched = Launched::new();
+	launched.push(channel("shroud"));
+	launched.select(Tab::Browse);
+	launched.push(channel("pokimane"));
+	launched.push(Route::Report {
+		login: "pokimane".into(),
+	});
+
+	launched.swipe_back();
+	assert_eq!(launched.routes(Tab::Browse), [
+		Route::Tab(Tab::Browse),
+		channel("pokimane")
+	]);
+	assert!(launched.screen.app.find_tag("report-title").is_none());
+	launched.back();
+	assert_eq!(launched.routes(Tab::Browse), [Route::Tab(Tab::Browse)]);
+	assert_eq!(launched.selected(), Tab::Browse);
+
+	launched.back();
+	assert_eq!(launched.selected(), Tab::Following);
+	assert_eq!(
+		launched.routes(Tab::Following).last(),
+		Some(&channel("shroud"))
+	);
+
+	launched.back();
+	assert_eq!(launched.routes(Tab::Following), [Route::Tab(
+		Tab::Following
+	)]);
+	assert_eq!(launched.back_handler(), None);
+}
+
+#[test]
+fn the_navigation_bar_shows_under_the_screens_that_do_not_fill_the_window() {
+	let mut launched = Launched::new();
+	assert_eq!(launched.bar().len(), Tab::ALL.len());
+	for (route, has_bar) in [
+		(channel("shroud"), true),
+		(live("shroud"), false),
+		(category("Chess"), true),
+		(Route::Search, true),
+		(Route::Login, false),
+		(
+			Route::Report {
+				login: "shroud".into(),
+			},
+			false,
+		),
+	] {
+		launched.push(route.clone());
+		assert_eq!(!launched.bar().is_empty(), has_bar, "{route:?}");
+		launched.back();
+		assert_eq!(launched.bar().len(), Tab::ALL.len(), "{route:?}");
+	}
+}
+
+#[test]
+fn a_link_opens_its_screen_over_the_following_tab() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Settings);
+	launched.follow("https://www.twitch.tv/Shroud");
+	assert_eq!(launched.selected(), Tab::Following);
+	assert_eq!(launched.routes(Tab::Following), [
+		Route::Tab(Tab::Following),
+		channel("shroud")
+	]);
+	launched.until_says("SHROUD");
+
+	launched.follow("https://m.twitch.tv/videos/2345678901");
+	assert_eq!(launched.routes(Tab::Following), [
+		Route::Tab(Tab::Following),
+		Route::Player(Playback::Vod {
+			id: "2345678901".into()
+		})
+	]);
+	assert_eq!(launched.bar().len(), 0);
+}
+
+#[test]
+fn a_malformed_link_leaves_the_app_where_it_is_and_the_next_link_opens() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.push(channel("shroud"));
+	for url in [
+		"",
+		"https://",
+		"https://twitch.tv/%FF",
+		"https://twitch.tv/videos/x",
+	] {
+		launched.follow(url);
+		assert_eq!(launched.selected(), Tab::Browse, "{url}");
+		assert_eq!(
+			launched.routes(Tab::Browse).last(),
+			Some(&channel("shroud"))
+		);
+	}
+	launched.follow("https://twitch.tv/pokimane");
+	assert_eq!(
+		launched.routes(Tab::Following).last(),
+		Some(&channel("pokimane"))
+	);
+}
+
+#[test]
+fn browse_leads_to_the_streams_of_a_category_and_to_their_channels() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	assert_eq!(launched.route(), category("Chess"));
+
+	launched.open("Ann plays");
+	assert_eq!(launched.route(), live("ann"));
+	launched.back();
+	launched.open("Ann");
+	assert_eq!(launched.route(), channel("ann"));
+
+	launched.open("Video 7");
+	assert_eq!(
+		launched.route(),
+		Route::Player(Playback::Vod { id: "7".into() })
+	);
+	launched.back();
+	launched.open("Sign in to follow");
+	assert_eq!(launched.route(), Route::Login);
+	launched.back();
+
+	for before in [category("Chess"), Route::Tab(Tab::Browse)] {
+		launched.tap("Back");
+		assert_eq!(launched.route(), before);
+	}
+}
+
+#[test]
+fn search_opens_what_it_finds_and_remembers_what_was_searched_for() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Search Twitch");
+	assert_eq!(launched.route(), Route::Search);
+	let input = (launched.screen).only(|view| view.kind == Some(NodeKind::TextInput));
+	launched.screen.app.edit_text(input, 1, "b");
+	launched.open("Bob");
+	assert_eq!(launched.route(), channel("bob"));
+	launched.back();
+	launched.open("Checkers");
+	assert_eq!(launched.route(), category("Checkers"));
+	launched.back();
+	launched.tap("Back");
+	assert_eq!(launched.route(), Route::Tab(Tab::Browse));
+
+	launched.open("Search Twitch");
+	assert!(launched.screen.says("Recent searches"));
+	launched.open("b");
+	launched.until_says("Bob");
+}
+
+#[test]
+fn the_order_chosen_for_the_streams_of_a_category_stays_for_the_next_one() {
+	let mut launched = Launched::new();
+	let order = |request: &Request| request.body["variables"]["options"]["sort"].clone();
+	launched.push(category("Chess"));
+	launched.until_says("Ann");
+	assert_eq!(order(&launched.received("GameStreams")), "RELEVANCE");
+	launched.tap("Recommended For You");
+	launched.tap("Viewers: High to Low");
+	assert_eq!(order(&launched.received("GameStreams")), "VIEWER_COUNT");
+
+	launched.back();
+	launched.push(category("Checkers"));
+	launched.until_says("Ann");
+	assert!(launched.screen.says("Viewers: High to Low"));
+	assert_eq!(order(&launched.received("GameStreams")), "VIEWER_COUNT");
+
+	launched.sign_in("ann");
+	launched.push(category("Go"));
+	let next = launched.received("GameStreams");
+	assert_eq!(next.body["variables"]["id"], "go");
+}
+
+#[test]
+fn the_following_tab_keeps_its_channels_while_another_is_shown() {
+	let mut launched = Launched::new();
+	launched.open("Log in with Twitch");
+	assert_eq!(launched.route(), Route::Login);
+	launched.back();
+
+	launched.sign_in("ann");
+	launched.open("Title1");
+	assert_eq!(launched.route(), live("login1"));
+	launched.back();
+	launched.open("Name2");
+	assert_eq!(launched.route(), channel("login2"));
+	launched.back();
+
+	launched.select(Tab::Settings);
+	launched.select(Tab::Following);
+	assert!(launched.screen.says("Title1"));
+	assert!(launched.screen.says("Name2"));
+}
+
+#[test]
+fn signing_in_and_out_reaches_every_screen() {
+	let browse = ["TopGames", "TopStreams", "GameStreams"];
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.push(category("Chess"));
+	launched.received_as(None, &browse);
+	launched.select(Tab::Following);
+	launched.push(channel("shroud"));
+	launched.until_says("Sign in to follow");
+
+	for login in ["ann", "bob"] {
+		launched.sign_in(login);
+		let mut personal = browse.to_vec();
+		personal.push("ChatAccess");
+		launched.received_as(Some(&format!("OAuth {login}")), &personal);
+		launched.until_says("Following");
+		launched.select(Tab::Settings);
+		launched.until_says(&format!("@{login}"));
+		launched.select(Tab::Following);
+	}
+
+	launched.select(Tab::Settings);
+	launched.open("Sign out of Twitch");
+	launched.until_says("Signed out");
+	launched.received_as(None, &browse);
+	launched.select(Tab::Following);
+	launched.until_says("Sign in to follow");
+	launched.back();
+	assert!(launched.screen.says("Welcome to Iris"));
+}

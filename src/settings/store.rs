@@ -101,9 +101,10 @@ mod tests {
 
 	use super::*;
 	use crate::settings::{
-		AdProxyPreferences, ChatPreferences, PlaybackPreferences, TimestampFormat,
+		AdProxyPreferences, BrowsePreferences, ChatPreferences, PlaybackPreferences,
+		TimestampFormat,
 	};
-	use crate::ui::ThemeMode;
+	use crate::ui::{StreamSort, ThemeMode};
 
 	type Stored<'a> = Result<Option<&'a str>, HostError>;
 
@@ -192,6 +193,13 @@ mod tests {
 			preferences.chat.font_size = 18.;
 			preferences.chat.timestamp_format = TimestampFormat::TwelveHour;
 			preferences.chat.ffz_emotes = false;
+			preferences.browse = BrowsePreferences {
+				category_sort: StreamSort::ViewersHighToLow,
+				live_channel_sort: StreamSort::ViewersLowToHigh,
+				category_stream_sort: StreamSort::RecentlyStarted,
+			};
+			preferences.recent_searches.add("chess");
+			preferences.recent_searches.add("go");
 		});
 		let [
 			("gpui.write_preference", stored),
@@ -242,6 +250,8 @@ mod tests {
 			"theme": "sepia",
 			"playback": { "mini_player": false },
 			"chat": { "font_size": "large" },
+			"browse": { "live_channel_sort": "alphabetical" },
+			"recent_searches": ["chess"],
 			"later": 1,
 		});
 		let ad_proxy = json!({ "enabled": true, "urls": ["http://a.example"] });
@@ -257,6 +267,21 @@ mod tests {
 			ad_proxy: AdProxyPreferences {
 				enabled: true,
 				urls: vec!["http://a.example".parse().unwrap()],
+			},
+			recent_searches: vec!["chess".to_owned()].into(),
+			..Preferences::default()
+		});
+	}
+
+	#[test]
+	fn preferences_kept_before_browse_had_any_are_read_with_its_defaults() {
+		let stored = json!({ "theme": "dark", "chat": { "mention_sounds": false } });
+		let read = preferences(Ok(Some(&stored.to_string())), Ok(None));
+		assert_eq!(read, Preferences {
+			theme: ThemeMode::Dark,
+			chat: ChatPreferences {
+				mention_sounds: false,
+				..ChatPreferences::default()
 			},
 			..Preferences::default()
 		});

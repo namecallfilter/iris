@@ -4,18 +4,16 @@ use std::rc::Rc;
 
 use gpui::components::{Theme, TypeStyleExt};
 use gpui::native::{
-	Accessibility, AccessibleElement, ImageCachePolicy, ImageElement, RippleElement, Role,
-	TouchTargetElement,
+	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
 };
 use gpui::prelude::*;
-use gpui::{
-	App, Div, ObjectFit, Pixels, ReadGlobal, SharedString, Window, div, img, px, relative, svg,
-};
+use gpui::{App, Div, Pixels, ReadGlobal, Window, div, px, relative};
 
 use super::BrowseCallbacks;
 use super::mappers::FoundChannel;
 use crate::ui::{
-	AvatarRing, BrowseCategory, Skeleton, StreamChannel, color_scheme, live_red, radius, spacing,
+	AvatarRing, BrowseCategory, Skeleton, StreamChannel, color_scheme, live_dot, radius,
+	remote_image, sized_url, spacing, verified_icon,
 };
 
 const AVATAR: Pixels = px(42.);
@@ -94,9 +92,7 @@ fn avatar(row: &Rc<ChannelRow>) -> impl IntoElement + use<> {
 fn name(channel: &StreamChannel, window: &Window, cx: &App) -> Div {
 	let scheme = color_scheme(window, cx);
 	let verified = channel.is_partner.then(|| {
-		svg()
-			.data(include_bytes!("../ui/icons/verified.svg"))
-			.flex_none()
+		verified_icon()
 			.size(px(14.))
 			.text_color(scheme.primary.alpha(0.7))
 	});
@@ -141,8 +137,9 @@ fn status(row: &Rc<ChannelRow>, window: &Window, cx: &App) -> Div {
 					.open_category_of(&row.found.channel, window, cx);
 			})
 	};
-	let live = is_live.then(|| div().flex_none().size(px(8.)).rounded_full().bg(live_red()));
-	line().children(live).child(status)
+	line()
+		.children(is_live.then(|| live_dot(px(8.))))
+		.child(status)
 }
 
 fn line() -> Div {
@@ -172,6 +169,12 @@ impl RenderOnce for CategoryRow {
 			category,
 			callbacks,
 		} = self;
+		let box_art = category.box_art_url.as_deref();
+		let box_art = remote_image(
+			box_art.map(|url| sized_url(url, 300, 400).into()),
+			ImageCachePolicy::MemoryAndDisk,
+			|| div().into_any_element(),
+		);
 		div()
 			.id(category.id.clone())
 			.flex()
@@ -186,7 +189,7 @@ impl RenderOnce for CategoryRow {
 					.overflow_hidden()
 					.bg(scheme.surface_container_highest)
 					.accessibility(Accessibility::hidden)
-					.children(category.box_art_url.as_deref().map(box_art)),
+					.child(box_art),
 			)
 			.child(
 				div()
@@ -202,16 +205,6 @@ impl RenderOnce for CategoryRow {
 				(callbacks.on_open_category)(&category, window, cx);
 			})
 	}
-}
-
-/// The picture of a category at `url`, which has `{width}` and `{height}` in place of the size.
-fn box_art(url: &str) -> impl IntoElement + use<> {
-	let url = url.replace("{width}", "300").replace("{height}", "400");
-	img(SharedString::from(url))
-		.size_full()
-		.cache_policy(ImageCachePolicy::MemoryAndDisk)
-		.object_fit(ObjectFit::Cover)
-		.with_loading(|| Skeleton::new().size_full().into_any_element())
 }
 
 /// The placeholder of a [`ChannelRow`].

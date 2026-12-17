@@ -4,12 +4,12 @@ use gpui::components::{Theme, TypeStyleExt};
 use gpui::material_symbols::STAR;
 use gpui::native::{Accessibility, AccessibleElement};
 use gpui::prelude::*;
-use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px, svg};
+use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px};
 
-use crate::api::{Channel, Stream, User};
+use crate::api::{Channel, User};
 use crate::ui::{
-	AvatarRing, Skeleton, StreamChannel, color_scheme, compact_count, live_red, radius, spacing,
-	typography,
+	AvatarRing, Skeleton, color_scheme, compact_count, live_red, radius, spacing, typography,
+	verified_icon,
 };
 
 const AVATAR: Pixels = px(70.);
@@ -36,7 +36,7 @@ pub fn channel_header(
 	};
 	let followers = channel
 		.followers_count
-		.map(|followers| fact(format!("{} followers", count(followers)).into()));
+		.map(|followers| fact(format!("{} followers", compact_count(followers)).into()));
 	let subscription = is_subscribed.map(|is_subscribed| {
 		if is_subscribed {
 			div()
@@ -82,8 +82,7 @@ fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 			.flex_none()
 			.accessibility(|badge| badge.label("Verified"))
 			.child(
-				svg()
-					.data(include_bytes!("../ui/icons/verified.svg"))
+				verified_icon()
 					.size(px(18.))
 					.text_color(scheme.primary.alpha(0.72)),
 			)
@@ -193,39 +192,6 @@ pub fn name(user: &User) -> SharedString {
 		&user.display_name
 	};
 	name.clone().into()
-}
-
-/// `stream` as the app's widgets take it. It has 0 viewers if Twitch does not say how many.
-pub fn stream_channel(stream: &Stream) -> StreamChannel {
-	let user = &stream.broadcaster;
-	let (category_id, category) = match &stream.game {
-		Some(game) => (game.id.clone().into(), game.name.clone().into()),
-		None => Default::default(),
-	};
-	StreamChannel {
-		id: user.id.clone().into(),
-		login: user.login.clone().into(),
-		display_name: user.display_name.clone().into(),
-		avatar_url: user.profile_image_url.clone().map(Into::into),
-		is_partner: user.is_partner,
-		title: stream.title.clone().unwrap_or_default().into(),
-		category_id,
-		category,
-		viewer_count: saturated(stream.viewers_count.unwrap_or(0)),
-		thumbnail_url: stream.preview_image_url.clone().map(Into::into),
-		started_at: stream
-			.started_at
-			.and_then(|started_at| started_at.try_into().ok()),
-	}
-}
-
-/// `number` in at most four digits and a letter.
-pub fn count(number: u64) -> String {
-	compact_count(saturated(number))
-}
-
-fn saturated(number: u64) -> u32 {
-	u32::try_from(number).unwrap_or(u32::MAX)
 }
 
 fn nonblank(text: Option<&String>) -> Option<String> {

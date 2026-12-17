@@ -29,7 +29,7 @@ class AppTest {
 	@Test
 	fun launchesIrisRootScreen() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
-			awaitTitle("iris-title", "Iris")
+			awaitTitle("welcome-title", "Welcome to Iris")
 		}
 	}
 
@@ -37,7 +37,7 @@ class AppTest {
 	fun eachTabKeepsItsScreensAndBackGoesThroughThemToTheFirstTab() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
 			open("https://www.twitch.tv/Shroud")
-			awaitTitle("channel-title", "shroud")
+			awaitTitle("channel-title", "Channel")
 
 			selectTab("Browse")
 			awaitTitle("browse-title", "Browse")
@@ -45,24 +45,57 @@ class AppTest {
 			selectTab("Settings")
 			awaitTitle("settings-title", "Settings")
 			selectTab("Following")
-			awaitTitle("channel-title", "shroud")
+			awaitTitle("channel-title", "Channel")
 
 			selectTab("Settings")
 			awaitTitle("settings-title", "Settings")
 			device.pressBack()
-			awaitTitle("channel-title", "shroud")
+			awaitTitle("channel-title", "Channel")
 			device.pressBack()
-			awaitTitle("iris-title", "Iris")
+			awaitTitle("welcome-title", "Welcome to Iris")
 			awaitGone("channel-title")
+		}
+	}
+
+	@Test
+	fun theFollowingTabOffersToLogIn() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
+			awaitTitle("login-title", "Sign in")
+			awaitGone(tab("Browse"))
+			device.pressBack()
+			awaitTitle("welcome-title", "Welcome to Iris")
+		}
+	}
+
+	@Test
+	fun searchOpensOverBrowseAndRemembersWhatWasSearchedFor() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			selectTab("Browse")
+			click(By.text("Search Twitch"))
+			await(By.clazz("android.widget.EditText")).text = "chess"
+			device.pressEnter()
+			click(By.desc("Back"))
+			awaitTitle("browse-title", "Browse")
+
+			click(By.text("Search Twitch"))
+			await(By.text("Recent searches"))
+			await(By.text("chess"))
+			click(By.text("Clear"))
+			awaitGone(By.text("chess"))
+			click(By.desc("Back"))
+			awaitTitle("browse-title", "Browse")
+			selectTab("Following")
+			awaitTitle("welcome-title", "Welcome to Iris")
 		}
 	}
 
 	@Test
 	fun backAtTheFirstTabLeavesTheApp() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
-			awaitTitle("iris-title", "Iris")
+			awaitTitle("welcome-title", "Welcome to Iris")
 			device.pressBack()
-			awaitGone("iris-title")
+			awaitGone("welcome-title")
 		}
 	}
 
@@ -72,7 +105,7 @@ class AppTest {
 			awaitTitle("vod-title", "Video 2345678901")
 			awaitGone(tab("Browse"))
 			device.pressBack()
-			awaitTitle("iris-title", "Iris")
+			awaitTitle("welcome-title", "Welcome to Iris")
 			assertTrue("the navigation bar is back", device.wait(Until.hasObject(tab("Browse")), TIMEOUT))
 		}
 	}
@@ -92,7 +125,7 @@ class AppTest {
 			selectTab("Settings")
 			awaitTitle("settings-title", "Settings")
 			device.pressBack()
-			awaitTitle("iris-title", "Iris")
+			awaitTitle("welcome-title", "Welcome to Iris")
 		}
 	}
 

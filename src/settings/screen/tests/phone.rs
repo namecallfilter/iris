@@ -6,6 +6,7 @@ use gpui::{TaskExt, WindowAppearance};
 use gpui_native_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
+use crate::api::TwitchClient;
 use crate::settings::Preferences;
 use crate::ui::tests::screen::{Screen, View};
 
@@ -54,7 +55,8 @@ impl Phone {
 
 	fn start(storage: Storage) -> Self {
 		let mut app = TestApp::with_assets(MaterialSymbols);
-		app.update(|cx| crate::open(cx).detach_and_log_err(cx));
+		let twitch = TwitchClient::with_endpoint("http://127.0.0.1:0").unwrap();
+		app.update(|cx| crate::open(twitch, cx).detach_and_log_err(cx));
 		let mut phone = Self {
 			screen: Screen::of(app),
 			storage,

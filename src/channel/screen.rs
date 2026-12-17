@@ -13,9 +13,7 @@ use gpui::{
 };
 use jiff::Timestamp;
 
-use super::header::{
-	channel_header, channel_header_skeleton, follow_button_skeleton, name, stream_channel,
-};
+use super::header::{channel_header, channel_header_skeleton, follow_button_skeleton, name};
 use super::store::{ChannelStore, Problem, Viewer};
 use super::video_card::{video_card, video_card_skeleton};
 use crate::api::{TwitchClient, User, Video};
@@ -228,7 +226,7 @@ impl ChannelScreen {
 					Viewer::Loading | Viewer::SignedOut | Viewer::Unknown => None,
 				};
 				let stream = channel.stream.as_ref().map(|stream| {
-					let card = StreamCard::new(stream_channel(stream));
+					let card = StreamCard::new(stream.into());
 					match self.on_open_live_player.clone() {
 						Some(open) => card
 							.on_open_stream(move |channel, window, cx| open(channel, window, cx)),
@@ -321,17 +319,10 @@ impl ChannelScreen {
 		// The rows above have the videos themselves.
 		let content = (!store.videos().is_empty()).then(div);
 		div()
-			.safe_area_padding_at(Sides::BOTTOM)
-			.child(
-				div()
-					.px(spacing::LG)
-					.pb(spacing::XXL)
-					.child(
-						SectionBody::new(state, placeholders, "No past broadcasts.")
-							.content(content),
-					)
-					.children(retry),
-			)
+			.px(spacing::LG)
+			.pb(spacing::XXL)
+			.child(SectionBody::new(state, placeholders, "No past broadcasts.").content(content))
+			.children(retry)
 			.into_any_element()
 	}
 
@@ -370,6 +361,7 @@ impl Render for ChannelScreen {
 			Some(on_back) => header.on_back(move |_, window, cx| on_back(window, cx)),
 			None => header,
 		};
+		let header = div().test_tag("channel-title").child(header);
 		let rows = list(
 			self.list.clone(),
 			cx.processor(|this, row, window, cx| this.row(row, window, cx)),
@@ -377,6 +369,7 @@ impl Render for ChannelScreen {
 		div()
 			.size_full()
 			.bg(color_scheme(window, cx).background)
+			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
 			.child(
 				ScrollChrome::new(&self.scroll, header).child(
 					PullToRefreshArea::new(&self.refresh, PageHeader::BACK_LAYOUT)

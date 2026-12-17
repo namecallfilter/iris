@@ -1,10 +1,3 @@
-#[path = "../../ui/tests/screen.rs"]
-#[expect(
-	dead_code,
-	clippy::duplicate_mod,
-	reason = "it is private to the tests of the widgets, which use the rest of it"
-)]
-mod screen;
 mod twitch;
 
 use std::cell::RefCell;
@@ -12,17 +5,17 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::native::{DragEnded, NodeId};
 use gpui::prelude::*;
 use gpui::{App, Entity, WindowAppearance};
 use gpui_native_wire::{Batch, NodeKind, Op};
 use serde_json::{Value, json};
 
-use self::screen::Screen;
 use self::twitch::{Request, Twitch};
 use super::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
 use crate::api::TwitchClient;
-use crate::ui::BrowseCategory;
+use crate::settings::{BrowsePreferences, Preferences, PreferencesStore};
+use crate::ui::tests::screen::Screen;
+use crate::ui::{BrowseCategory, StreamSort};
 
 /// Stands for the version of a list after its last splice.
 const LATEST: u32 = u32::MAX;
@@ -37,6 +30,7 @@ struct Phone {
 	twitch: Twitch,
 	/// The requests that no test has looked at.
 	waiting: Vec<Request>,
+	preferences: Entity<PreferencesStore>,
 	/// Where the screen asked the app to go.
 	opened: Rc<RefCell<Vec<String>>>,
 	/// How often the user has edited the search field.
@@ -45,29 +39,41 @@ struct Phone {
 
 impl Phone {
 	fn open<V: Render>(
-		new: impl FnOnce(TwitchClient, BrowseCallbacks, &mut App) -> Entity<V>,
+		kept: Preferences,
+		new: impl FnOnce(TwitchClient, Entity<PreferencesStore>, BrowseCallbacks, &mut App) -> Entity<V>,
 	) -> Self {
 		let twitch = Twitch::start();
 		let client = TwitchClient::with_endpoint(&twitch.endpoint).unwrap();
 		let opened = Rc::default();
 		let callbacks = callbacks(&opened);
+		let mut store = None;
 		let screen = Screen::with_state(
 			WindowAppearance::Dark,
-			|cx| new(client, callbacks, cx),
+			|cx| {
+				let preferences = cx.new(|_| PreferencesStore::default());
+				preferences.update(cx, |store, cx| store.update(|changed| *changed = kept, cx));
+				store = Some(preferences.clone());
+				new(client, preferences, callbacks, cx)
+			},
 			|view, _, _| view.clone(),
 		);
 		Self {
 			screen,
 			twitch,
 			waiting: Vec::new(),
+			preferences: store.unwrap(),
 			opened,
 			edits: 0,
 		}
 	}
 
 	fn browse() -> Self {
-		let mut phone = Self::open(|client, callbacks, cx| {
-			cx.new(|cx| BrowseScreen::new(client, callbacks, cx))
+		Self::browse_with(Preferences::default())
+	}
+
+	fn browse_with(kept: Preferences) -> Self {
+		let mut phone = Self::open(kept, |client, preferences, callbacks, cx| {
+			cx.new(|cx| BrowseScreen::new(client, preferences, callbacks, cx))
 		});
 		phone.look_at(0..2);
 		phone
@@ -79,24 +85,28 @@ impl Phone {
 			name: "Chess".into(),
 			..BrowseCategory::default()
 		};
-		let mut phone = Self::open(|client, callbacks, cx| {
-			cx.new(|cx| CategoryStreamsScreen::new(client, chess, callbacks, cx))
-		});
+		let mut phone = Self::open(
+			Preferences::default(),
+			|client, preferences, callbacks, cx| {
+				cx.new(|cx| CategoryStreamsScreen::new(client, preferences, chess, callbacks, cx))
+			},
+		);
 		phone.look_at(0..2);
 		phone
 	}
 
 	fn search() -> Self {
-		Self::open(|client, callbacks, cx| cx.new(|cx| SearchScreen::new(client, callbacks, cx)))
-	}
-
-	fn list(&self) -> NodeId {
-		self.screen.only(|view| view.kind == Some(NodeKind::List))
+		Self::open(
+			Preferences::default(),
+			|client, preferences, callbacks, cx| {
+				cx.new(|cx| SearchScreen::new(client, preferences, callbacks, cx))
+			},
+		)
 	}
 
 	/// Has the host show the rows `rows` of the list.
 	fn look_at(&mut self, rows: Range<u32>) {
-		let list = self.list();
+		let list = self.screen.list();
 		self.screen.app.list_range(list, LATEST, rows);
 		self.screen.sync();
 	}
@@ -174,20 +184,24 @@ impl Phone {
 		self.screen.sync();
 	}
 
-	fn pull_to_refresh(&mut self) {
-		let area = self.screen.only(|view| view.drags.is_some());
-		let value = self.screen.view(area).drags.unwrap();
-		let all_the_way = DragEnded::Settled {
-			snap: None,
-			number: 1.,
-		};
-		self.screen.app.drag_ended(value, all_the_way);
-		self.screen.sync();
-	}
-
 	fn choose_sort(&mut self, from: &str, to: &str) {
 		self.screen.tap(from);
 		self.screen.tap(to);
+	}
+
+	/// The preferences as the app has them now.
+	fn kept(&mut self) -> Preferences {
+		let store = self.preferences.clone();
+		(self.screen.app).update(|cx| store.read(cx).preferences().clone())
+	}
+
+	/// Presses the keyboard's search key in the search field, which says `text`. What the app makes
+	/// of it is left for the next sync.
+	fn submit(&mut self, text: &str) {
+		let field = self
+			.screen
+			.only(|view| view.kind == Some(NodeKind::TextInput));
+		self.screen.app.submit_text(field, self.edits, text);
 	}
 
 	fn take_opened(&self) -> Vec<String> {
@@ -214,7 +228,7 @@ fn callbacks(opened: &Rc<RefCell<Vec<String>>>) -> BrowseCallbacks {
 }
 
 /// A page of `nodes`, the cursor of each of which is its id.
-fn page(nodes: &[Value], has_next_page: bool) -> Value {
+pub fn page(nodes: &[Value], has_next_page: bool) -> Value {
 	let edges = nodes
 		.iter()
 		.map(|node| json!({"cursor": node["id"], "node": node}));
@@ -228,7 +242,7 @@ fn categories(ids: Range<u32>) -> Vec<Value> {
 	ids.map(|id| category(&id.to_string())).collect()
 }
 
-fn category(name: &str) -> Value {
+pub fn category(name: &str) -> Value {
 	json!({
 		"id": name.to_lowercase(),
 		"displayName": name,
@@ -247,7 +261,7 @@ fn user(name: &str) -> Value {
 	})
 }
 
-fn stream(name: &str, viewers: u32) -> Value {
+pub fn stream(name: &str, viewers: u32) -> Value {
 	let mut broadcaster = user(name);
 	broadcaster["broadcastSettings"] = json!({"title": format!("{name} plays")});
 	json!({
@@ -261,12 +275,12 @@ fn stream(name: &str, viewers: u32) -> Value {
 	})
 }
 
-fn streams_of_category(streams: &[Value], has_next_page: bool) -> Value {
+pub fn streams_of_category(streams: &[Value], has_next_page: bool) -> Value {
 	json!({"game": {"streams": page(streams, has_next_page)}})
 }
 
 /// The channels that a search finds, each with its stream if it is live.
-fn channels(found: &[(&str, Option<u32>)]) -> Value {
+pub fn channels(found: &[(&str, Option<u32>)]) -> Value {
 	let edges = found.iter().map(|&(name, viewers)| {
 		let mut user = user(name);
 		user["stream"] = viewers.map_or(Value::Null, |viewers| stream(name, viewers));
@@ -279,7 +293,7 @@ fn channels(found: &[(&str, Option<u32>)]) -> Value {
 	json!({"searchSuggestions": {"edges": edges.collect::<Vec<_>>()}})
 }
 
-fn found_categories(names: &[&str], has_next_page: bool) -> Value {
+pub fn found_categories(names: &[&str], has_next_page: bool) -> Value {
 	let found: Vec<_> = names.iter().map(|name| category(name)).collect();
 	json!({"searchCategories": page(&found, has_next_page)})
 }
@@ -295,7 +309,7 @@ fn pages_of_recommended_categories_that_overlap_show_each_category_once() {
 	assert!(!phone.is_loading());
 
 	phone.look_at(0..6);
-	let list = phone.list();
+	let list = phone.screen.list();
 	phone.screen.app.list_at_start(list, LATEST, 0..4);
 	let second = phone.request("TopGames");
 	assert_eq!(second.variables["after"], "8");
@@ -320,7 +334,7 @@ fn the_next_page_loads_once_the_user_nears_the_end() {
 	phone.look_at(0..32);
 	phone.assert_sends_nothing();
 
-	let list = phone.list();
+	let list = phone.screen.list();
 	phone.screen.app.list_scroll(list, LATEST, 20..28, 0.);
 	phone.screen.sync();
 	assert!(phone.is_loading());
@@ -402,7 +416,7 @@ fn a_pull_loads_again_and_keeps_what_is_shown_until_then() {
 	let next = phone.request("GameStreams");
 	phone.wait_for("Ann");
 
-	phone.pull_to_refresh();
+	phone.screen.pull();
 	next.assert_aborted();
 	let failing = phone.request("GameStreams");
 	assert_eq!(failing.variables["after"], Value::Null);
@@ -418,7 +432,7 @@ fn a_pull_loads_again_and_keeps_what_is_shown_until_then() {
 	assert!(phone.shows("Ann"));
 	assert!(phone.shows(UNAVAILABLE));
 
-	phone.pull_to_refresh();
+	phone.screen.pull();
 	phone
 		.request("GameStreams")
 		.answer(&streams_of_category(&[stream("Cat", 1)], false));
@@ -503,6 +517,28 @@ fn browse_keeps_both_of_its_lists() {
 	assert!(phone.shows(RECOMMENDED));
 	assert!(phone.shows("Chess"));
 	phone.assert_sends_nothing();
+}
+
+#[test]
+fn each_list_of_browse_starts_in_the_order_that_the_user_chose_for_it() {
+	let mut phone = Phone::browse();
+	phone.choose_sort(RECOMMENDED, MOST_VIEWERS);
+	phone.screen.tap("Live Channels");
+	phone.look_at(0..2);
+	phone.choose_sort(RECOMMENDED, "Recently Started");
+	let kept = phone.kept();
+	assert_eq!(kept.browse, BrowsePreferences {
+		category_sort: StreamSort::ViewersHighToLow,
+		live_channel_sort: StreamSort::RecentlyStarted,
+		category_stream_sort: StreamSort::RecommendedForYou,
+	});
+
+	let mut phone = Phone::browse_with(kept);
+	assert!(phone.shows(MOST_VIEWERS));
+	let categories = phone.request("TopGames");
+	assert_eq!(categories.variables["options"]["sort"], "VIEWER_COUNT");
+	let streams = phone.request("TopStreams");
+	assert_eq!(streams.variables["options"]["sort"], "RECENT");
 }
 
 #[test]
@@ -621,6 +657,43 @@ fn results_of_the_query_before_are_gone_with_it() {
 }
 
 #[test]
+fn a_query_is_remembered_once_it_is_submitted_or_one_of_its_results_is_opened() {
+	let mut phone = Phone::search();
+	phone.type_text("chess");
+	phone.submit("chess");
+	phone.type_text("go");
+	phone
+		.request("SearchChannels")
+		.answer(&channels(&[("Gopher", None)]));
+	phone.look_at(0..2);
+	phone.wait_for("Gopher");
+	assert_eq!(phone.kept().recent_searches.queries(), ["chess"]);
+	phone.screen.tap("Gopher");
+	phone.type_text("typed but not searched for");
+	phone.type_text("");
+	assert_eq!(phone.kept().recent_searches.queries(), ["go", "chess"]);
+	assert_eq!(phone.shown_of(&["go", "chess"]), ["go", "chess"]);
+}
+
+#[test]
+fn a_recent_search_is_searched_for_again_until_the_user_clears_them() {
+	let mut phone = Phone::search();
+	phone.type_text("chess");
+	phone.submit("chess");
+	phone.type_text("");
+	phone.screen.tap("chess");
+	assert!(!phone.shows("Recent searches"));
+	let searched = phone.request("SearchCategories");
+	assert_eq!(searched.variables["query"], "chess");
+
+	phone.screen.tap("Clear");
+	assert!(phone.shows("Recent searches"));
+	phone.screen.tap("Clear");
+	assert!(phone.shows("Find channels and categories on Twitch."));
+	assert_eq!(phone.kept().recent_searches.queries(), [""; 0]);
+}
+
+#[test]
 fn the_search_bar_is_back_once_the_query_is_empty() {
 	let mut phone = Phone::search();
 	let slid_by = |phone: &Phone| {
@@ -705,11 +778,8 @@ fn each_half_of_a_search_loads_on_its_own() {
 #[test]
 fn the_keyboard_s_search_key_hides_the_keyboard() {
 	let mut phone = Phone::search();
-	let field = phone
-		.screen
-		.only(|view| view.kind == Some(NodeKind::TextInput));
 	phone.type_text("chess");
-	phone.screen.app.submit_text(field, phone.edits, "chess");
+	phone.submit("chess");
 	let batches = phone.screen.app.take_batches();
 	let mut batches = batches.iter().map(|bytes| Batch::parse(bytes).unwrap());
 	assert!(batches.any(|batch| batch.ops().any(|op| matches!(op, Op::Blur { .. }))));
