@@ -1,30 +1,61 @@
 use std::rc::Rc;
 
-use gpui::components::{ListItem, ModalBottomSheet, SheetState};
-use gpui::native::AccessibleElement;
+use gpui::components::{ModalBottomSheet, SheetState, Theme, TypeStyleExt};
+use gpui::material_symbols::CHECK;
+use gpui::native::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::prelude::*;
-use gpui::{App, Entity, SharedString, Window, div};
+use gpui::{App, Entity, FontWeight, Hsla, ReadGlobal, SharedString, Window, div, px};
 
 use crate::player::hls::{Quality, QualitySelection};
-use crate::ui::{SectionHeader, spacing};
+use crate::ui::{color_scheme, radius, spacing, typography};
 
-/// A sheet that offers `qualities`, of which the user has chosen `selected`.
+/// A sheet that offers `qualities`, of which the user has chosen `selected`, which stands out on a
+/// tonal pill.
 pub(super) fn quality_sheet(
 	state: &Entity<SheetState>, qualities: &[Quality], selected: QualitySelection,
 	on_select: impl Fn(&QualitySelection, &mut Window, &mut App) + 'static,
-	on_dismiss: impl Fn(&(), &mut Window, &mut App) + 'static,
+	on_dismiss: impl Fn(&(), &mut Window, &mut App) + 'static, window: &Window, cx: &App,
 ) -> ModalBottomSheet {
+	let scheme = color_scheme(window, cx);
+	let body_large = Theme::global(cx).typography.body_large;
 	let on_select = Rc::new(on_select);
 	let fixed = qualities.iter().copied().map(QualitySelection::Fixed);
 	let choices = [QualitySelection::Auto]
 		.into_iter()
 		.chain(fixed)
 		.chain([QualitySelection::AudioOnly]);
-	let items = choices.map(|quality| {
+	let rows = choices.map(|quality| {
 		let on_select = Rc::clone(&on_select);
 		let name = name(quality);
-		ListItem::selectable(name.clone(), name, quality == selected)
+		let is_selected = quality == selected;
+		let (background, color) = if is_selected {
+			(scheme.primary_container, scheme.on_primary_container)
+		} else {
+			(scheme.surface_container_low, scheme.on_surface)
+		};
+		let check = is_selected.then(|| {
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(CHECK.svg().size(px(24.)).text_color(color))
+		});
+		div()
+			.id(name.clone())
+			.flex()
+			.items_center()
+			.gap(spacing::MD)
+			.min_h(px(56.))
+			.px(spacing::XL)
+			.rounded(radius::MD)
+			.bg(background)
+			.type_style(body_large)
+			.when(is_selected, |row| row.font_weight(FontWeight::BOLD))
+			.text_color(color)
+			.ripple(Hsla::from(color).alpha(0.1))
+			.accessibility(|row| row.role(Role::RadioButton).selected(is_selected))
 			.on_click(move |_, window, cx| on_select(&quality, window, cx))
+			.child(div().flex_1().min_w_0().child(name))
+			.children(check)
 	});
 	ModalBottomSheet::new(state, move |_, window, cx| on_dismiss(&(), window, cx))
 		.pane_title("Video quality")
@@ -36,8 +67,16 @@ pub(super) fn quality_sheet(
 				.gap(spacing::XS)
 				.px(spacing::LG)
 				.pb(spacing::LG)
-				.child(SectionHeader::new("Video quality"))
-				.children(items),
+				.child(
+					div()
+						.px(spacing::SM)
+						.pb(spacing::MD)
+						.type_style(typography::SECTION_TITLE)
+						.text_color(scheme.on_surface)
+						.accessibility(|title| title.role(Role::Heading))
+						.child("Quality"),
+				)
+				.children(rows),
 		)
 }
 

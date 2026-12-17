@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::native::{
 	AccessibleElement, AppExt, BackHandlingElement, KeyboardAvoidingElement, MeasuredElement,
-	SafeAreaElement, ScreenOrientation, Sides,
+	SafeAreaElement, ScreenOrientation, Sides, WindowExt,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -15,7 +15,7 @@ use super::chat_drawer::ChatDrawer;
 use super::chat_side::{ChatSide, ChatSideEvent};
 use super::chats::{Chats, tell_block_failed};
 use super::is_landscape;
-use super::mini_player::{bar_height, mini_player};
+use super::mini_player::{PADDING, bar_height, mini_player};
 use super::overlay::{Overlay, OverlayEvent};
 use super::seek_bar::SeekBar;
 use super::watching::{Show, Watching};
@@ -26,7 +26,7 @@ use crate::moderation::BlockFailed;
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::color_scheme;
+use crate::ui::{color_scheme, radius, spacing};
 
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
 /// parent has room for at the bottom. Its parent starts where the window does.
@@ -429,17 +429,26 @@ impl Render for PlayerScreen {
 				.absolute()
 				.inset_0()
 				.accessibility(|video| video.label("Video").click_label("Expand player"));
+			// The video is the card's own child, so that its frame is where it is in the card.
+			let insets = window.safe_area_insets();
 			return root
 				.when(self.is_covered, Styled::hidden)
 				.flex_none()
 				.items_center()
 				.h(bar_height(window))
-				.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
-				.bg(scheme.surface_container)
+				.ml(insets.left + spacing::SM)
+				.mr(insets.right + spacing::SM)
+				.mb(spacing::SM)
+				.p(PADDING)
+				.pr(spacing::XS)
+				.rounded(radius::LG)
+				.bg(scheme.surface_container_high)
+				.shadow_md()
 				.child(
 					video
 						.h_full()
 						.aspect_ratio(16. / 9.)
+						.rounded(radius::SM)
 						.child(over.on_click(expand())),
 				)
 				.children(beside);

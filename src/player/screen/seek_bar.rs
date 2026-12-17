@@ -7,21 +7,22 @@ use gpui::native::{
 };
 use gpui::prelude::*;
 use gpui::{
-	Axis, Bounds, Div, Entity, Hsla, Pixels, Subscription, Task, Window, black, div, px, relative,
-	white,
+	Axis, Bounds, Div, Entity, Hsla, Pixels, Size, Subscription, Task, Window, black, div, px,
+	relative, size, white,
 };
 
 use super::format::clock;
 use super::storyboard::Storyboard;
 use crate::api::{MutedSegment, TwitchClient, VodSeekMetadata};
 use crate::player::{PlayerController, PlayerState};
-use crate::ui::{live_red, radius, spacing, typography};
+use crate::ui::{color_scheme, live_red, radius, spacing, typography};
 
 /// How far a double tap or an accessibility service's step moves a video.
 const STEP: Duration = Duration::from_secs(10);
 const PREVIEW_WIDTH: Pixels = px(160.);
-const THUMB: Pixels = px(16.);
-const LINE: Pixels = px(4.);
+/// The handle on the line, which stands up from it as Material's expressive slider's does.
+const HANDLE: Size<Pixels> = size(px(4.), px(28.));
+const LINE: Pixels = px(8.);
 
 /// Where a video is, and what the user moves it with: a line from its start to its end, with the
 /// parts that have no sound and a picture of where the finger is.
@@ -185,7 +186,7 @@ impl SeekBar {
 		position.div_duration_f32(duration).min(1.)
 	}
 
-	fn line(&self, cx: &Context<Self>) -> Div {
+	fn line(&self, played: Hsla, cx: &Context<Self>) -> Div {
 		let part = |from: f32, to: f32, color: Hsla| {
 			div()
 				.absolute()
@@ -217,13 +218,14 @@ impl SeekBar {
 					.top_0()
 					.bottom_0()
 					.left_0()
-					.bg(white())
+					.rounded(radius::PILL)
+					.bg(played)
 					.bind(&self.thumb, Bound::width(whole)),
 			)
 			.children(muted)
 	}
 
-	fn thumb(&self) -> Div {
+	fn thumb(&self, color: Hsla) -> Div {
 		let whole = [(0., relative(0.)), (self.end().max(1.), relative(1.))];
 		div()
 			.absolute()
@@ -232,12 +234,13 @@ impl SeekBar {
 			.child(
 				div()
 					.absolute()
-					.left(-THUMB / 2.)
+					.left(-HANDLE.width / 2.)
 					.top(relative(0.5))
-					.mt(-THUMB / 2.)
-					.size(THUMB)
-					.rounded_full()
-					.bg(white()),
+					.mt(-HANDLE.height / 2.)
+					.w(HANDLE.width)
+					.h(HANDLE.height)
+					.rounded(radius::PILL)
+					.bg(color),
 			)
 	}
 
@@ -297,7 +300,8 @@ fn load_metadata(client: TwitchClient, video_id: String, cx: &Context<SeekBar>) 
 }
 
 impl Render for SeekBar {
-	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let primary = Hsla::from(color_scheme(window, cx).primary);
 		let shown = self.seeking.unwrap_or_else(|| self.position(cx));
 		let length = self.duration.map_or_else(|| "--:--".to_owned(), clock);
 		let end = self.end();
@@ -325,8 +329,8 @@ impl Render for SeekBar {
 			.mx(spacing::MD)
 			.occlude()
 			.on_layout(measured)
-			.child(self.line(cx))
-			.child(self.thumb())
+			.child(self.line(primary, cx))
+			.child(self.thumb(primary))
 			.when(self.duration.is_some(), |track| {
 				let drag = Drag::position(Axis::Horizontal, &self.thumb);
 				track

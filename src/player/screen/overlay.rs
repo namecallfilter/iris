@@ -1,19 +1,20 @@
 use std::time::{Duration, SystemTime};
 
-use gpui::components::{Button, CircularProgressIndicator, SheetState, TypeStyleExt};
+use gpui::components::{Button, LoadingIndicator, SheetState, TypeStyleExt};
 use gpui::material_symbols::{
 	ARROW_BACK, CHAT, FULLSCREEN, FULLSCREEN_EXIT, KEYBOARD_ARROW_DOWN, PAUSE, PLAY_ARROW, REFRESH,
-	SETTINGS, SKIP_NEXT,
+	SETTINGS, VISIBILITY,
 };
 use gpui::native::{
-	AccessibleElement, Animated, CubicBezier, DoubleTapEvent, GestureElement, LiveRegion,
-	MeasuredElement, RippleElement, Role, SafeAreaElement, Sides, TimedContent, Timing,
+	Accessibility, AccessibleElement, Animated, CubicBezier, DoubleTapEvent, GestureElement,
+	LiveRegion, MeasuredElement, RippleElement, Role, SafeAreaElement, Sides, TimedContent, Timing,
 	TouchTargetElement, TransitionElement, WindowExt,
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Bounds, ClickEvent, Div, Entity, EventEmitter, Pixels, SharedString, Stateful,
-	Subscription, Svg, Task, Window, black, div, px, svg, white,
+	AnyElement, App, Bounds, ClickEvent, Div, Entity, EventEmitter, FontWeight, Pixels,
+	SharedString, Stateful, Subscription, Svg, Task, Window, black, div, linear_color_stop,
+	linear_gradient, px, relative, svg, white,
 };
 
 use super::format::clock;
@@ -25,12 +26,16 @@ use super::watching::{Show, Watching};
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::{AvatarRing, compact_count, live_dot, radius, spacing, typography};
+use crate::ui::{AvatarRing, color_scheme, compact_count, live_dot, radius, spacing, typography};
 
 /// How long the controls stay after the user last used them, while the program plays.
 pub(super) const CONTROLS_STAY: Duration = Duration::from_secs(3);
 /// How long what a double tap did is shown.
 const SKIP_STAYS: Duration = Duration::from_millis(600);
+/// How large a button over the video is.
+const CONTROL: Pixels = px(48.);
+/// How large the picture of the channel is in the header.
+const AVATAR: Pixels = px(40.);
 
 /// What is over the video: the controls, which a tap shows and which hide by themselves, and what
 /// keeps the video from playing.
@@ -268,7 +273,8 @@ impl Overlay {
 		};
 		let title = div()
 			.test_tag(tag)
-			.type_style(typography::CARD_DETAIL)
+			.type_style(typography::CARD_TITLE)
+			.text_color(white().opacity(0.85))
 			.truncate()
 			.child(show.title());
 		let Some(channel) = show.channel() else {
@@ -281,13 +287,14 @@ impl Overlay {
 			.flex_1()
 			.min_w_0()
 			.items_center()
-			.gap(spacing::SM)
+			.gap(spacing::MD)
 			.min_h(px(48.))
-			.rounded(radius::SM)
+			.pr(spacing::SM)
+			.rounded(radius::MD)
 			.ripple(white().opacity(0.2))
 			.accessibility(|channel| channel.role(Role::Button).click_label("Open the channel"))
 			.on_click(Self::asks(OverlayEvent::OpenChannel, cx))
-			.child(AvatarRing::new(name.clone(), px(36.)).image_url(channel.avatar_url.clone()))
+			.child(AvatarRing::new(name.clone(), AVATAR).image_url(channel.avatar_url.clone()))
 			.child(
 				div()
 					.flex_1()
@@ -295,6 +302,7 @@ impl Overlay {
 					.child(
 						div()
 							.type_style(typography::CARD_NAME)
+							.font_weight(FontWeight::EXTRA_BOLD)
 							.truncate()
 							.child(name),
 					)
@@ -302,27 +310,39 @@ impl Overlay {
 			)
 	}
 
-	fn category(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-		let category = &self.watching.read(cx).show().channel()?.category;
-		(!category.is_empty()).then(|| {
-			div()
+	/// The chips under the header: whether only the sound plays, and the category, which opens its
+	/// streams, unless a problem needs the room.
+	fn chips(&self, is_problem: bool, cx: &Context<Self>) -> Option<Div> {
+		let channel = self.watching.read(cx).show().channel();
+		let category = channel.map(|channel| &channel.category);
+		let category = category.filter(|category| !is_problem && !category.is_empty());
+		let category = category.map(|category| {
+			let icon = svg().data(include_bytes!("icons/category.svg"));
+			chip(icon, category.clone())
 				.id("category")
-				.flex_none()
-				.self_start()
 				.max_w_full()
-				.ml(spacing::LG)
-				.px(spacing::MD)
-				.py(spacing::XS)
-				.rounded(radius::PILL)
-				.bg(white().opacity(0.2))
-				.type_style(typography::TILE_LABEL)
-				.truncate()
 				.touch_target(px(48.))
 				.ripple(white().opacity(0.2))
 				.accessibility(|chip| chip.role(Role::Button).click_label("Open the category"))
 				.on_click(Self::asks(OverlayEvent::OpenCategory, cx))
-				.child(category.clone())
-		})
+		});
+		let audio = self.is_audio_only(cx).then(|| {
+			let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
+			chip(icon, "Audio only".into())
+		});
+		if category.is_none() && audio.is_none() {
+			return None;
+		}
+		let chips = div()
+			.flex()
+			.flex_wrap()
+			.gap(spacing::SM)
+			// Under the channel's name, past the button before the picture.
+			.pl(spacing::XS + CONTROL + AVATAR + spacing::MD - spacing::SM)
+			.pr(spacing::LG)
+			.children(category)
+			.children(audio);
+		Some(chips)
 	}
 
 	fn footer(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -349,7 +369,12 @@ impl Overlay {
 		match &self.seek_bar {
 			Some(bar) => footer.child(bar.clone()),
 			None => footer.children(self.stats(cx)).children([
-				control("live-edge", "Go to live", SKIP_NEXT.svg()).on_click(Self::does(
+				control(
+					"live-edge",
+					"Go to live",
+					svg().data(include_bytes!("icons/fast_forward.svg")),
+				)
+				.on_click(Self::does(
 					|this, cx| this.player.update(cx, PlayerController::seek_to_live),
 					cx,
 				)),
@@ -376,10 +401,30 @@ impl Overlay {
 				)
 			},
 		);
+		let stat = |icon: Div, text: String| {
+			div()
+				.flex()
+				.items_center()
+				.gap(px(6.))
+				.child(icon)
+				.child(text)
+		};
+		let icon = |icon: Svg| {
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(icon.size(px(16.)).text_color(white()))
+		};
+		let uptime = channel.uptime(SystemTime::now());
+		let viewers = format!("{} viewers", compact_count(channel.viewer_count));
 		let latency = div()
 			.test_tag("latency")
 			.id("latency")
+			.flex()
+			.items_center()
+			.gap(px(6.))
 			.accessibility(|latency| latency.label(read))
+			.child(icon(svg().data(include_bytes!("icons/speed.svg"))))
 			.child(shown);
 		let stats = div()
 			.flex()
@@ -387,11 +432,12 @@ impl Overlay {
 			.flex_1()
 			.min_w_0()
 			.items_center()
-			.gap(spacing::SM)
+			.gap_x(spacing::MD)
+			.gap_y(spacing::XS)
 			.type_style(typography::TILE_LABEL)
-			.child(live_dot(px(8.)))
-			.children(channel.uptime(SystemTime::now()))
-			.child(format!("{} viewers", compact_count(channel.viewer_count)))
+			.font_weight(FontWeight::EXTRA_BOLD)
+			.children(uptime.map(|uptime| stat(live_dot(px(8.)), uptime)))
+			.child(stat(icon(VISIBILITY.svg()), viewers))
 			.child(latency);
 		Some(stats)
 	}
@@ -400,7 +446,7 @@ impl Overlay {
 	fn notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
 		let show = self.watching.read(cx).show();
 		let retry = |label: &'static str| {
-			Button::tonal("retry", label)
+			Button::filled("retry", label)
 				.icon(REFRESH.svg())
 				.on_click(Self::does(
 					|this, cx| this.player.update(cx, PlayerController::retry),
@@ -427,13 +473,8 @@ impl Overlay {
 					.flex_col()
 					.items_center()
 					.gap(spacing::SM)
-					.child(CircularProgressIndicator::indeterminate(
-						"buffering",
-						label.clone(),
-					))
-					.when(target.is_some(), |waiting| {
-						waiting.child(div().type_style(typography::STATUS).child(label))
-					})
+					.child(LoadingIndicator::indeterminate("buffering", label.clone()).contained())
+					.when(target.is_some(), |waiting| waiting.child(pill(label)))
 			}
 			_ => return None,
 		};
@@ -450,9 +491,17 @@ impl Overlay {
 			|this, cx| this.player.update(cx, PlayerController::toggle_playing),
 			cx,
 		);
-		control("play", label, icon.filled().size(px(40.)))
-			.size(px(64.))
-			.bg(black().opacity(0.4))
+		div()
+			.id("play")
+			.flex()
+			.flex_none()
+			.items_center()
+			.justify_center()
+			.size(px(72.))
+			.rounded_full()
+			.ripple(white().opacity(0.2))
+			.accessibility(|play| play.role(Role::Button).label(label))
+			.child(icon.filled().size(px(56.)).text_color(white()))
 			.on_click(toggle)
 	}
 
@@ -473,23 +522,37 @@ impl Overlay {
 		)
 	}
 
-	fn audio_art(&self, cx: &App) -> Option<Div> {
-		let is_audio = self.player.read(cx).quality(cx) == QualitySelection::AudioOnly;
-		is_audio.then(|| {
+	fn is_audio_only(&self, cx: &App) -> bool {
+		self.player.read(cx).quality(cx) == QualitySelection::AudioOnly
+	}
+
+	/// What is in the place of the picture while only the sound plays and the controls, which say
+	/// so too, are hidden.
+	fn audio_art(&self, window: &Window, cx: &App) -> Option<Div> {
+		let is_hidden = self.are_controls_shown || window.is_touch_exploration_enabled();
+		(self.is_audio_only(cx) && !is_hidden).then(|| {
 			let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
+			let scheme = color_scheme(window, cx);
 			div()
 				.absolute()
-				.top(spacing::XXL)
-				.bottom(spacing::XXL)
-				.left_0()
-				.right_0()
+				.inset_0()
 				.flex()
 				.flex_col()
 				.items_center()
-				.justify_end()
+				.justify_center()
+				.gap(spacing::SM)
 				.text_color(white())
 				.type_style(typography::STATUS)
-				.child(icon.size(px(28.)).text_color(white()))
+				.child(
+					div()
+						.flex()
+						.items_center()
+						.justify_center()
+						.size(px(64.))
+						.rounded_full()
+						.bg(scheme.primary_container)
+						.child(icon.size(px(32.)).text_color(scheme.on_primary_container)),
+				)
 				.child("Audio only")
 		})
 	}
@@ -524,16 +587,18 @@ impl Overlay {
 				.inset_0()
 				.flex()
 				.flex_col()
-				.bg(black().opacity(0.45))
+				.bg(black().opacity(0.2))
 				.safe_area_padding_at(sides)
 				.transition(Animated::Opacity, fade())
 				.entrance(|style| style.opacity(0.))
 				.exit(|style| style.opacity(0.))
+				.child(scrim(Edge::Top))
+				.child(scrim(Edge::Bottom))
 				.child(self.header(cx))
 				// A problem leaves little to do but what it offers, and an upright phone has room for it
 				// only under the header. A turned one keeps the footer, which has the way back upright
 				// and the chat.
-				.when(!is_problem, |controls| controls.children(self.category(cx)))
+				.children(self.chips(is_problem, cx))
 				.child(between)
 				.when(!is_problem || is_landscape(window), |controls| {
 					controls.child(self.footer(window, cx))
@@ -546,6 +611,25 @@ fn fade() -> Timing {
 	Timing::tween(Duration::from_millis(150), CubicBezier::EASE)
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Edge {
+	Top,
+	Bottom,
+}
+
+/// A shade that darkens the video from `edge` toward its middle, under what is there.
+fn scrim(edge: Edge) -> Div {
+	let (angle, place): (f32, fn(Div) -> Div) = match edge {
+		Edge::Top => (180., Styled::top_0),
+		Edge::Bottom => (0., Styled::bottom_0),
+	};
+	place(div().absolute().left_0().right_0().h(relative(0.45))).bg(linear_gradient(
+		angle,
+		linear_color_stop(black().opacity(0.6), 0.),
+		linear_color_stop(black().opacity(0.), 1.),
+	))
+}
+
 /// A button over the video, whose icon is white in every theme.
 fn control(id: &'static str, label: &'static str, icon: Svg) -> Stateful<Div> {
 	div()
@@ -554,17 +638,38 @@ fn control(id: &'static str, label: &'static str, icon: Svg) -> Stateful<Div> {
 		.flex_none()
 		.items_center()
 		.justify_center()
-		.size(px(48.))
+		.size(CONTROL)
 		.rounded_full()
 		.ripple(white().opacity(0.2))
 		.accessibility(|control| control.role(Role::Button).label(label))
 		.child(icon.size(px(24.)).text_color(white()))
 }
 
+/// A small label over the video, with `icon` before it.
+fn chip(icon: Svg, text: SharedString) -> Div {
+	div()
+		.flex()
+		.flex_none()
+		.items_center()
+		.gap(px(6.))
+		.px(spacing::SM)
+		.py(spacing::XS)
+		.rounded(radius::PILL)
+		.bg(white().opacity(0.16))
+		.type_style(typography::TILE_LABEL)
+		.child(
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(icon.size(px(14.)).text_color(white())),
+		)
+		.child(div().min_w_0().truncate().child(text))
+}
+
 fn pill(text: impl Into<SharedString>) -> Div {
 	div()
 		.px(spacing::MD)
-		.py(spacing::XS)
+		.py(px(6.))
 		.rounded(radius::PILL)
 		.bg(black().opacity(0.7))
 		.text_color(white())
@@ -580,9 +685,14 @@ fn message(title: SharedString, advice: Option<&'static str>, action: Button) ->
 			.flex()
 			.flex_col()
 			.items_center()
-			.gap(spacing::SM)
+			.gap(spacing::XS)
 			.child(div().type_style(typography::CARD_NAME).child(title))
-			.children(advice.map(|advice| div().type_style(typography::CARD_DETAIL).child(advice))),
+			.children(advice.map(|advice| {
+				div()
+					.type_style(typography::CARD_TITLE)
+					.text_color(white().opacity(0.85))
+					.child(advice)
+			})),
 	);
 	div()
 		.flex()
@@ -590,10 +700,11 @@ fn message(title: SharedString, advice: Option<&'static str>, action: Button) ->
 		.items_center()
 		.min_h_0()
 		.max_w(px(320.))
-		.gap(spacing::SM)
-		.p(spacing::LG)
-		.rounded(radius::MD)
-		.bg(black().opacity(0.7))
+		.gap(spacing::MD)
+		.px(spacing::XL)
+		.py(spacing::LG)
+		.rounded(radius::LG)
+		.bg(black().opacity(0.6))
 		.text_center()
 		.accessibility(|message| message.live_region(LiveRegion::Polite))
 		.child(words)
@@ -658,12 +769,14 @@ impl Render for Overlay {
 					this.quality_sheet = None;
 					this.show_controls(window, cx);
 				}),
+				window,
+				cx,
 			)
 		});
 		div()
 			.absolute()
 			.inset_0()
-			.children(self.audio_art(cx))
+			.children(self.audio_art(window, cx))
 			.child(surface)
 			.child(self.controls(window, cx))
 			.children(self.ad(cx))
