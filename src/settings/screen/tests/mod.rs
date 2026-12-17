@@ -4,8 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::WindowAppearance;
-use gpui::native::SystemBarIcons;
+use gpui::native::{Role, SystemBarIcons};
 use gpui::prelude::*;
+use gpui_native_wire::{NodeKind, PropId};
 use serde_json::json;
 
 use self::phone::Phone;
@@ -337,6 +338,28 @@ fn the_proxies_are_edited_moved_and_removed() {
 	}
 	assert!(phone.has(NO_PROXIES));
 	assert_eq!(phone.kept_secret()["urls"], json!([]));
+}
+
+#[test]
+fn the_menu_of_timestamp_formats_tells_which_is_chosen_and_closes_without_a_choice() {
+	let mut phone = unfolded();
+	phone.tap("Timestamps");
+	for (chosen, other) in [("24-hour", "12-hour"), ("12-hour", "24-hour")] {
+		phone.tap("Timestamp format");
+		let selected = phone
+			.screen
+			.only(|view| view.is(PropId::Selected) && view.role == Some(Role::Button));
+		assert_ne!(phone.screen.taps(other), Some(selected), "{chosen}");
+
+		let menu = phone
+			.screen
+			.only(|view| view.kind == Some(NodeKind::Overlay));
+		phone.screen.app.click_outside(menu);
+		phone.settle();
+		assert!(!phone.is_covered(), "{chosen}");
+		assert!(phone.has(chosen) && !phone.has(other), "{chosen}");
+		choose_format(&mut phone, other);
+	}
 }
 
 #[test]
