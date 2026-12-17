@@ -197,6 +197,35 @@ fn a_video_starts_at_its_start_again_after_its_end() {
 }
 
 #[test]
+fn a_video_plays_on_from_where_the_user_goes_back_to_after_its_end() {
+	let mut phone = Phone::new();
+	phone.watch(video(Duration::ZERO));
+	// The player does not have the whole video.
+	phone
+		.host
+		.plays(&json!({"state": "ended", "is_playing": false, "duration_millis": null}));
+	phone.update(|player, cx| player.seek_to(Duration::from_secs(30), cx));
+	assert_eq!(phone.state(), Some(PlayerState::Buffering));
+	phone.wait_for_player();
+	assert_eq!(phone.host.stream("playback").unwrap()["playing"], true);
+}
+
+#[test]
+fn a_video_that_a_call_silences_is_paused_until_then() {
+	let mut phone = Phone::new();
+	phone.watch(video(Duration::ZERO));
+	phone.host.plays(&json!({"is_playing": false}));
+	assert_eq!(phone.state(), Some(PlayerState::Paused));
+	assert_eq!(phone.media_session()["state"], "paused");
+	phone.host.take_calls();
+	phone.update(PlayerController::toggle_playing);
+	assert_eq!(phone.host.calls("set_playing")[0]["playing"], true);
+
+	phone.host.plays(&json!({"is_playing": true}));
+	assert_eq!(phone.state(), Some(PlayerState::Playing));
+}
+
+#[test]
 fn a_live_stream_that_ended_is_loaded_again() {
 	let mut phone = Phone::watching("chess");
 	phone.request();

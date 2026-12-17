@@ -6,9 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::native::{HostError, NativeView};
 use gpui::prelude::*;
 use gpui::{Task, TaskExt};
-use gpui_native_video::{
-	Buffering, Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack,
-};
+use gpui_native_video::{Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack};
 use jiff::Timestamp;
 use tokio::sync::watch;
 
@@ -16,7 +14,7 @@ use super::error::PlayerError;
 use super::hls::{AdProgress, HlsSession, HlsStatus, Quality, QualitySelection};
 use super::host::{follow, log_end, tell};
 use super::latency::{EMSG_SCHEMES, Measurement, estimate, recorded_at_ms};
-use super::speed::SpeedControl;
+use super::speed::{LOW_LATENCY_BUFFERING, SpeedControl};
 
 /// Media3's `ERROR_CODE_BEHIND_LIVE_WINDOW`, after which a player plays on from the live edge.
 const BEHIND_LIVE_WINDOW: i32 = 1002;
@@ -26,13 +24,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const MIN_LIVE_SEEK: Duration = Duration::from_millis(100);
 /// How far a video can play on between two times that the player tells where it is.
 const MAX_STEP: Duration = Duration::from_secs(2);
-/// Keeps little loaded, for a latency below two seconds.
-const LOW_LATENCY_BUFFERING: Buffering = Buffering {
-	min: Duration::from_secs(2),
-	max: Duration::from_secs(6),
-	for_playback: Duration::from_secs(1),
-	after_rebuffer: Duration::from_millis(1500),
-};
 
 /// How an [`Engine`] plays.
 #[derive(Debug, Clone, Copy)]
@@ -213,11 +204,11 @@ impl Engine {
 			return tell(cx, self.player.seek_to_live(cx));
 		};
 		// Closer than where Media3 starts a stream, which can be further behind than this is.
-		let target = speed.target();
-		let Some(behind) = latency.checked_sub(target).filter(|b| *b > MIN_LIVE_SEEK) else {
+		let nearest = speed.nearest();
+		let Some(behind) = latency.checked_sub(nearest).filter(|b| *b > MIN_LIVE_SEEK) else {
 			return;
 		};
-		self.measurement = Some(Measurement::new(target, now));
+		self.measurement = Some(Measurement::new(nearest, now));
 		let (player, playback) = (self.player, self.player.playback(cx));
 		cx.spawn(async move |_, cx| {
 			// The position is from the start of what the stream still has, which moves on.

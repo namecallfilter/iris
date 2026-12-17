@@ -213,13 +213,14 @@ fn seeks_to_the_live_edge_never_go_back() {
 	assert_eq!(stream.host.take_calls(), ["seek_to_live"]);
 
 	stream.tells(Duration::from_secs(8));
+	stream.host.playback["buffered_millis"] = json!(63_000);
 	stream.plays_behind(Duration::from_secs(5));
 	stream.host.take_calls();
 	stream.host.playback["position_millis"] = json!(62_000);
 	seek(&mut stream);
-	// From 8 seconds behind to where 2 seconds that are loaded ahead allow, of at least 6 seconds.
+	// From 8 seconds behind with 3 of them loaded, to where 1 of those is left.
 	let position = stream.host.calls("seek_to")[0]["millis"].as_u64().unwrap();
-	assert!((63_000..=65_000).contains(&position), "{position}");
+	assert!((63_900..=64_500).contains(&position), "{position}");
 	stream.host.take_calls();
 
 	// It is there now.

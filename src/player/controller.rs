@@ -209,10 +209,10 @@ impl PlayerController {
 	}
 
 	pub fn toggle_playing(&mut self, cx: &mut Context<Self>) {
-		let is_playing = self
-			.current
-			.as_ref()
-			.is_some_and(|current| current.is_playing);
+		let is_playing = matches!(
+			self.state(cx),
+			Some(PlayerState::Buffering | PlayerState::Playing)
+		);
 		self.set_playing(!is_playing, cx);
 	}
 
@@ -228,7 +228,11 @@ impl PlayerController {
 				engine.update(cx, |engine, cx| engine.seek_to(position, cx));
 			}
 			Stream::Open { .. } | Stream::Loading { .. } => {
-				let plays = current.is_playing || current.resumes;
+				// A player that played to the end plays on from wherever it is moved.
+				let played_to_end = current
+					.playback(cx)
+					.is_some_and(|playback| playback.ended && playback.playing);
+				let plays = current.is_playing || current.resumes || played_to_end;
 				return self.load_again(plays, cx);
 			}
 			Stream::Failed(_) => {}
@@ -283,10 +287,13 @@ impl PlayerController {
 		if matches!(current.stream, Stream::Failed(_)) {
 			return Some(PlayerState::Failed);
 		}
-		let state = current.playback(cx).map(|playback| playback.state);
-		Some(match state {
+		let playback = current.playback(cx);
+		let is_silenced = playback.is_some_and(|playback| playback.playing && !playback.is_playing);
+		Some(match playback.map(|playback| playback.state) {
 			Some(PlaybackState::Ended) => PlayerState::Ended,
 			_ if !current.is_playing => PlayerState::Paused,
+			// As for a call, after which it plays on by itself.
+			Some(PlaybackState::Ready) if is_silenced => PlayerState::Paused,
 			Some(PlaybackState::Ready) => PlayerState::Playing,
 			Some(PlaybackState::Buffering | PlaybackState::Idle) | None => PlayerState::Buffering,
 		})
