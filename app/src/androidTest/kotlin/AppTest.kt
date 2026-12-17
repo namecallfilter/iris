@@ -3,6 +3,7 @@ package io.github.namecallfilter.iris
 import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -11,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -112,21 +114,26 @@ class AppTest {
 	@Test
 	fun browseListsTheCategoriesAndLiveChannelsAndACategoryItsLiveChannels() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
-			selectTab("Browse")
-			click(By.text(FakeTwitch.CATEGORY))
-			awaitTitle("category-title", FakeTwitch.CATEGORY)
-			await(By.text(FakeTwitch.STREAM_TITLE))
-			device.pressBack()
-			awaitTitle("browse-title", "Browse")
-
-			click(By.text("Live Channels"))
 			try {
+				selectTab("Browse")
+				awaitTitle("browse-title", "Browse")
+				// The first tab lists a stream of the category too, until it is out of sight.
+				awaitGone("welcome-title")
+				click(By.text(FakeTwitch.CATEGORY))
+				awaitTitle("category-title", FakeTwitch.CATEGORY)
+				await(By.text(FakeTwitch.STREAM_TITLE))
+				device.pressBack()
+				awaitTitle("browse-title", "Browse")
+
+				click(By.text("Live Channels"))
 				await(By.text(FakeTwitch.STREAM_TITLE))
 			} finally {
+				if (device.hasObject(By.res("category-title"))) device.pressBack()
+				if (device.hasObject(tab("Browse"))) selectTab("Browse")
 				click(By.text("Categories"))
+				await(By.text(FakeTwitch.CATEGORY))
+				selectTab("Live")
 			}
-			await(By.text(FakeTwitch.CATEGORY))
-			selectTab("Live")
 		}
 	}
 
@@ -457,7 +464,17 @@ class AppTest {
 
 	private fun selectTab(name: String) = click(tab(name))
 
-	private fun click(selector: BySelector) = await(selector).click()
+	// The host can replace a view between its being found and clicked while the screen settles.
+	private fun click(selector: BySelector) {
+		val deadline = SystemClock.uptimeMillis() + TIMEOUT
+		while (true) {
+			try {
+				return await(selector).click()
+			} catch (stale: StaleObjectException) {
+				if (SystemClock.uptimeMillis() > deadline) throw stale
+			}
+		}
+	}
 
 	private fun await(selector: BySelector): UiObject2 =
 		checkNotNull(device.wait(Until.findObject(selector), TIMEOUT)) { "$selector is shown" }
