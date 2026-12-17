@@ -18,7 +18,11 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
-use super::fetch::Route;
+use super::fetch::{Route, client_builder};
+use super::{
+	HlsSession, HlsSessionConfig, HlsSource, PlaybackAccessToken, QualitySelection, SupportedCodecs,
+};
+use crate::settings::{AdProxyPreferences, ProxyUrl};
 
 pub(super) enum Reply {
 	Text(String),
@@ -33,6 +37,56 @@ impl Reply {
 	pub(super) fn text(text: impl Into<String>) -> Self {
 		Self::Text(text.into())
 	}
+}
+
+/// The session of a low-latency stream, whose player has loaded the media playlist `media`.
+pub(in crate::player) async fn live_session(media: &str) -> HlsSession {
+	let source = HlsSource::Live {
+		login: "channel".to_owned(),
+		low_latency: true,
+		ad_proxy: AdProxyPreferences::default(),
+		refresh_access_token: Box::new(|| Box::pin(future::ready(None))),
+	};
+	session(source, media).await
+}
+
+/// The session of a video, whose player has loaded the media playlist `media`.
+pub(in crate::player) async fn video_session(media: &str) -> HlsSession {
+	let source = HlsSource::Vod {
+		video_id: "123".to_owned(),
+		start: Duration::ZERO,
+	};
+	session(source, media).await
+}
+
+async fn session(source: HlsSource, media: &str) -> HlsSession {
+	let twitch = MockTwitch::start(0).await;
+	let media = media.to_owned();
+	twitch.answer(move |_, path| {
+		Reply::text(if path == "/media.m3u8" {
+			&media
+		} else {
+			"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n/media.m3u8\n"
+		})
+	});
+	let token = PlaybackAccessToken {
+		value: String::new(),
+		signature: String::new(),
+	};
+	let config = HlsSessionConfig {
+		source,
+		access_token: token,
+		supported_codecs: SupportedCodecs::default(),
+		quality: QualitySelection::Auto,
+	};
+	let session = HlsSession::start_with(twitch.url("/"), config).unwrap();
+	let player = client_builder().build().unwrap();
+	for playlist in ["master.m3u8", "0.m3u8"] {
+		let url = session.master_url().replace("master.m3u8", playlist);
+		let response = player.get(url).send().await.unwrap();
+		response.error_for_status().unwrap();
+	}
+	session
 }
 
 type Answer = Box<dyn Fn(Route, &str) -> Reply + Send>;
@@ -81,10 +135,10 @@ impl MockTwitch {
 		Url::parse(&format!("http://{}{path}", self.origin)).unwrap()
 	}
 
-	pub(super) fn proxy_urls(&self) -> Vec<String> {
+	pub(super) fn proxy_urls(&self) -> Vec<ProxyUrl> {
 		self.proxies
 			.iter()
-			.map(|address| format!("http://{address}"))
+			.map(|address| format!("http://{address}").parse().unwrap())
 			.collect()
 	}
 

@@ -555,6 +555,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b6527f6ea543fa266ebd3aaf662cf7d11985c71421560773bd2ae5d08838b77"
 
 [[package]]
+name = "gpui-native-video"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8c9453693ccac31f6c720e62c6caafba2e55382607cb50733ef0eebfb34c5d3"
+dependencies = [
+ "gpui-native-core",
+ "serde",
+]
+
+[[package]]
 name = "gpui-native-webview"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -925,6 +935,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "gpui-native",
+ "gpui-native-video",
  "gpui-native-webview",
  "gpui-native-wire",
  "http-body-util",

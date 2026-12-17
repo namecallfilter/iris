@@ -1,17 +1,15 @@
-//! The ads that Twitch stitches into a live stream.
+//! The ads that Twitch stitches into a stream.
 
 use std::cmp::Reverse;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use jiff::Timestamp;
-
-use super::playlist::{parse_attributes, parse_seconds_as_ms};
+use super::playlist::{epoch_ms, parse_attributes, parse_seconds_as_ms};
 
 const AD_COUNTS: RangeInclusive<u32> = 1..=100;
 const AD_DURATIONS_MS: RangeInclusive<i64> = 1..=30 * 60 * 1000;
 
-/// One ad that is stitched into a live stream. Times are in milliseconds since the Unix epoch, on
+/// One ad that is stitched into a stream. Times are in milliseconds since the Unix epoch, on
 /// the stream's own timeline.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AdCue {
@@ -94,11 +92,6 @@ impl AdCue {
 	pub fn end_ms(&self) -> i64 {
 		self.start_ms + self.duration_ms
 	}
-}
-
-fn epoch_ms(date: &str) -> Option<i64> {
-	let time: Timestamp = date.parse().ok()?;
-	Some(time.as_millisecond())
 }
 
 /// How far playback is through an ad break.

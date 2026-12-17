@@ -9,6 +9,8 @@ use rustls::{ClientConfig, RootCertStore};
 use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
+use crate::settings::ProxyUrl;
+
 const USER_AGENT: &str = concat!("Iris/", env!("CARGO_PKG_VERSION"), " (Android Media3)");
 
 /// How long a proxy that could not be used is left out.
@@ -116,22 +118,20 @@ pub(super) struct ManifestFetcher {
 }
 
 impl ManifestFetcher {
-	/// Uses the proxies in the order of `proxy_urls`, without those that aren't HTTP proxies.
-	pub(super) fn new(proxy_urls: &[String], timeouts: Timeouts) -> reqwest::Result<Self> {
-		let mut proxies = Vec::new();
-		for (index, proxy_url) in proxy_urls.iter().enumerate() {
-			if let Some(proxy) = parse_proxy(proxy_url) {
-				proxies.push(ProxyEndpoint {
+	/// Uses the proxies in the order of `proxy_urls`.
+	pub(super) fn new(proxy_urls: &[ProxyUrl], timeouts: Timeouts) -> reqwest::Result<Self> {
+		let proxies = proxy_urls
+			.iter()
+			.map(|proxy_url| {
+				Ok(ProxyEndpoint {
 					client: client_builder()
 						.timeout(timeouts.proxy)
-						.proxy(proxy)
+						.proxy(Proxy::all(proxy_url.as_str())?)
 						.build()?,
 					unusable_until: Mutex::new(None),
-				});
-			} else {
-				log::warn!("ad proxy setting {} is not an HTTP proxy", index + 1);
-			}
-		}
+				})
+			})
+			.collect::<reqwest::Result<_>>()?;
 		Ok(Self {
 			direct: client_builder().timeout(timeouts.direct).build()?,
 			proxies,
@@ -199,22 +199,6 @@ async fn fetch(client: &Client, route: Route, url: &Url) -> Result<Manifest, Fet
 	})
 }
 
-/// Reads the address of an HTTP proxy, such as `http://user:password@proxy.example:8080`.
-fn parse_proxy(value: &str) -> Option<Proxy> {
-	let url = Url::parse(value).ok()?;
-	let has_only_a_password = url.username().is_empty() && url.password().is_some();
-	if url.scheme() != "http"
-		|| url.port() == Some(0)
-		|| url.path() != "/"
-		|| url.query().is_some()
-		|| url.fragment().is_some()
-		|| has_only_a_password
-	{
-		return None;
-	}
-	Proxy::all(url).ok()
-}
-
 #[cfg(test)]
 mod tests {
 	use std::net::TcpListener;
@@ -226,38 +210,16 @@ mod tests {
 
 	const PATH: &str = "/live.m3u8";
 
-	fn fetcher(proxy_urls: &[String]) -> ManifestFetcher {
+	fn fetcher(proxy_urls: &[ProxyUrl]) -> ManifestFetcher {
 		ManifestFetcher::new(proxy_urls, Timeouts::default()).unwrap()
 	}
 
 	/// The address of a proxy that refuses connections.
-	fn closed_proxy() -> String {
+	fn closed_proxy() -> ProxyUrl {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 		format!("http://{}", listener.local_addr().unwrap())
-	}
-
-	#[test]
-	fn accepts_only_http_proxies() {
-		for valid in [
-			"http://proxy.example:8080",
-			"http://proxy.example/",
-			"http://user:pass@proxy.example:8080",
-		] {
-			assert!(parse_proxy(valid).is_some(), "{valid}");
-		}
-		for invalid in [
-			"",
-			"not a proxy",
-			"https://proxy.example:8080",
-			"socks5://proxy.example:8080",
-			"http://proxy.example:8080/path",
-			"http://proxy.example:8080/?query",
-			"http://:pass@proxy.example:8080",
-			"http://proxy.example:99999",
-			"http://proxy.example:0",
-		] {
-			assert!(parse_proxy(invalid).is_none(), "{invalid}");
-		}
+			.parse()
+			.unwrap()
 	}
 
 	#[tokio::test]
@@ -282,7 +244,7 @@ mod tests {
 	#[tokio::test]
 	async fn loads_directly_when_every_proxy_fails() {
 		let twitch = MockTwitch::start(1).await;
-		let mut proxy_urls = vec![closed_proxy(), "https://unsupported.example".to_owned()];
+		let mut proxy_urls = vec![closed_proxy()];
 		proxy_urls.extend(twitch.proxy_urls());
 		let fetcher = fetcher(&proxy_urls);
 		twitch.answer(|route, _| match route {
@@ -373,8 +335,10 @@ mod tests {
 	#[tokio::test]
 	async fn signs_in_to_the_proxy() {
 		let twitch = MockTwitch::start(1).await;
-		let proxy_url = twitch.proxy_urls()[0].replace("http://", "http://user:p%40ss@");
-		let fetcher = fetcher(&[proxy_url]);
+		let proxy_url = twitch.proxy_urls()[0]
+			.as_str()
+			.replace("http://", "http://user:p%40ss@");
+		let fetcher = fetcher(&[proxy_url.parse().unwrap()]);
 		twitch.answer(|_, _| Reply::text("playlist"));
 
 		fetcher
@@ -391,7 +355,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn errors_do_not_name_the_address() {
-		let mut url = Url::parse(&closed_proxy()).unwrap();
+		let mut url = Url::parse(closed_proxy().as_str()).unwrap();
 		url.set_query(Some("token=secret"));
 		let error = fetcher(&[]).fetch_directly(&url).await.err().unwrap();
 		assert!(matches!(error, FetchError::Connection(_)));

@@ -1,23 +1,33 @@
 //! Media playlists, which list the segments of one rendition.
 
 use std::borrow::Cow;
+use std::time::Duration;
 
 use reqwest::Url;
 
 use super::ad_cue::AdCue;
 use super::playlist::{
-	DATE_RANGE, PlaylistError, STREAM_INF, is_header, split_uri_attribute, tag_value,
+	DATE_RANGE, PlaylistError, STREAM_INF, epoch_ms, is_header, split_uri_attribute, tag_value,
 };
+use super::video_part::VideoPart;
 
 const DISCONTINUITY_SEQUENCE: &str = "#EXT-X-DISCONTINUITY-SEQUENCE:";
 const END_LIST: &str = "#EXT-X-ENDLIST";
 const INDEPENDENT_SEGMENTS: &str = "#EXT-X-INDEPENDENT-SEGMENTS";
 const MEDIA_SEQUENCE: &str = "#EXT-X-MEDIA-SEQUENCE:";
+const PROGRAM_DATE_TIME: &str = "#EXT-X-PROGRAM-DATE-TIME:";
 const SEGMENT: &str = "#EXTINF:";
 const START: &str = "#EXT-X-START:";
 const TARGET_DURATION: &str = "#EXT-X-TARGETDURATION:";
 /// Twitch's own tag for a segment that the server is still receiving.
 const TWITCH_PREFETCH: &str = "#EXT-X-TWITCH-PREFETCH:";
+/// The tags that Twitch adds to a playlist that lists only a part of a video.
+const VIDEO_DURATION: &str = "#EXT-X-IVS-TOTALDURATION:";
+const VIDEO_OFFSET: &str = "#EXT-X-IVS-CONTENT-OFFSET:";
+
+/// The fragment that the addresses of those segments get, by which `PlayerPlugin.kt` tells them
+/// apart. A fragment is never sent to a server.
+const PREFETCH_FRAGMENT: &str = "prefetch";
 
 const TWITCH_SEGMENT_SECONDS: u32 = 2;
 /// The target durations that Twitch states for low-latency streams are below this.
@@ -112,6 +122,17 @@ impl MediaPlaylist {
 			.filter_map(|line| AdCue::parse(tag_value(line, DATE_RANGE)?))
 	}
 
+	/// The part of a video that the playlist lists, or `None` if it lists the whole.
+	pub(super) fn video_part(&self) -> Option<VideoPart> {
+		let value = |tag| self.text.lines().find_map(|line| tag_value(line, tag));
+		let seconds = |tag| Duration::try_from_secs_f64(value(tag)?.trim().parse().ok()?).ok();
+		Some(VideoPart {
+			start_ms: epoch_ms(value(PROGRAM_DATE_TIME)?)?,
+			offset: seconds(VIDEO_OFFSET)?,
+			duration: seconds(VIDEO_DURATION)?,
+		})
+	}
+
 	/// Writes the playlist for a player that loads it from another address.
 	pub(super) fn render(&self) -> String {
 		let mut rendered = String::with_capacity(self.text.len() * 2);
@@ -121,13 +142,32 @@ impl MediaPlaylist {
 		rendered
 	}
 
+	/// Writes the playlist of a video like [`Self::render`], for a player that starts `start` into
+	/// the video.
+	pub(super) fn render_video(&self, start: Duration) -> String {
+		let start_seconds = match self.video_part() {
+			// What is before the video in the part plays in full.
+			Some(_) if self.has_stitched_ad() => 0.,
+			Some(part) => start.saturating_sub(part.offset).as_secs_f64(),
+			None => start.as_secs_f64(),
+		};
+		let mut rendered = String::with_capacity(self.text.len() * 2);
+		let mut lines = self.text.lines();
+		push_line(&mut rendered, lines.next().unwrap_or_default());
+		push_start(&mut rendered, start_seconds);
+		for line in lines.filter(|line| tag_value(line, START).is_none()) {
+			push_line(&mut rendered, &self.absolute(line));
+		}
+		rendered
+	}
+
 	/// Writes the playlist like [`Self::render`], with the segments that the server is still
-	/// receiving as ordinary ones, so that the player stays close to the live edge. Playback starts
-	/// `start_seconds` into the playlist if that is given.
-	pub(super) fn render_low_latency(&self, start_seconds: Option<f64>) -> String {
+	/// receiving as ordinary ones, so that the player stays close to the live edge.
+	pub(super) fn render_low_latency(&self) -> String {
 		if self.ended {
 			return self.render();
 		}
+		let start_seconds = self.low_latency_start_seconds();
 		let mut rendered = String::with_capacity(self.text.len() * 2);
 		let mut lines = self.text.lines();
 		push_line(&mut rendered, lines.next().unwrap_or_default());
@@ -142,10 +182,7 @@ impl MediaPlaylist {
 			push_line(&mut rendered, INDEPENDENT_SEGMENTS);
 		}
 		if let Some(start) = start_seconds {
-			push_line(
-				&mut rendered,
-				&format!("{START}TIME-OFFSET={start:.3},PRECISE=YES"),
-			);
+			push_start(&mut rendered, start);
 		}
 		for line in lines {
 			if let Some(address) = prefetch_address(line) {
@@ -153,7 +190,10 @@ impl MediaPlaylist {
 					&mut rendered,
 					&format!("{SEGMENT}{TWITCH_SEGMENT_SECONDS}.000,"),
 				);
-				push_line(&mut rendered, &self.absolute(address));
+				push_line(
+					&mut rendered,
+					&format!("{}#{PREFETCH_FRAGMENT}", self.resolve(address)),
+				);
 			} else if is_low_latency_target(line) {
 				push_line(
 					&mut rendered,
@@ -166,12 +206,12 @@ impl MediaPlaylist {
 		rendered
 	}
 
-	/// Where the playback of a low-latency stream starts, in seconds into the playlist: in the last
-	/// half second of the last complete segment.
+	/// The live edge of a low-latency stream, in seconds into the playlist: in the last half second
+	/// of the last complete segment.
 	///
 	/// Loading a complete segment first lets the player measure the bandwidth, which the segments
 	/// that the server is still receiving would understate.
-	pub(super) fn low_latency_start_seconds(&self) -> Option<f64> {
+	fn low_latency_start_seconds(&self) -> Option<f64> {
 		if self.ended || !self.has_prefetch {
 			return None;
 		}
@@ -225,6 +265,14 @@ fn push_line(text: &mut String, line: &str) {
 	text.push('\n');
 }
 
+/// States where a player starts, in seconds into the playlist.
+fn push_start(text: &mut String, seconds: f64) {
+	push_line(
+		text,
+		&format!("{START}TIME-OFFSET={seconds:.3},PRECISE=YES"),
+	);
+}
+
 fn is_address(line: &str) -> bool {
 	!line.is_empty() && !line.starts_with('#')
 }
@@ -269,6 +317,20 @@ https://cdn.example.com/segment-41.ts?sig=a%2Bb
 #EXT-X-TWITCH-PREFETCH:https://cdn.example.com/segment-43.ts
 ";
 
+	const VIDEO_PART: &str = "\
+#EXTM3U
+#EXT-X-TARGETDURATION:10
+#EXT-X-MEDIA-SEQUENCE:60
+#EXT-X-IVS-TOTALDURATION:15598.134
+#EXT-X-IVS-CONTENT-OFFSET:600.000
+#EXT-X-PROGRAM-DATE-TIME:2026-07-28T12:00:00.500Z
+#EXTINF:10.000,live
+segment-60.ts
+#EXT-X-PROGRAM-DATE-TIME:2026-07-28T12:00:10.500Z
+#EXTINF:10.000,live
+segment-61.ts
+";
+
 	fn parse(text: &str) -> Result<MediaPlaylist, PlaylistError> {
 		let url = Url::parse("https://weaver.example.com/v1/playlist/live.m3u8?token=a").unwrap();
 		MediaPlaylist::parse(text.to_owned(), url)
@@ -277,10 +339,11 @@ https://cdn.example.com/segment-41.ts?sig=a%2Bb
 	#[test]
 	fn promotes_the_segments_that_are_still_arriving() {
 		assert_eq!(
-			parse(LIVE).unwrap().render_low_latency(None),
+			parse(LIVE).unwrap().render_low_latency(),
 			"\
 #EXTM3U
 #EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-START:TIME-OFFSET=3.500,PRECISE=YES
 #EXT-X-TARGETDURATION:2
 #EXT-X-MEDIA-SEQUENCE:40
 #EXT-X-DISCONTINUITY-SEQUENCE:3
@@ -292,9 +355,9 @@ https://weaver.example.com/v1/playlist/segment-40.ts
 #EXTINF:1.990,Amazon
 https://cdn.example.com/segment-41.ts?sig=a%2Bb
 #EXTINF:2.000,
-https://weaver.example.com/v1/playlist/segment-42.ts
+https://weaver.example.com/v1/playlist/segment-42.ts#prefetch
 #EXTINF:2.000,
-https://cdn.example.com/segment-43.ts
+https://cdn.example.com/segment-43.ts#prefetch
 ",
 		);
 	}
@@ -304,7 +367,7 @@ https://cdn.example.com/segment-43.ts
 		let count = |text: &str| {
 			parse(text)
 				.unwrap()
-				.render_low_latency(None)
+				.render_low_latency()
 				.matches(INDEPENDENT_SEGMENTS)
 				.count()
 		};
@@ -317,7 +380,7 @@ https://cdn.example.com/segment-43.ts
 	#[test]
 	fn keeps_the_target_duration_of_standard_streams() {
 		let standard = LIVE.replace("TARGETDURATION:6", "TARGETDURATION:10");
-		let rendered = parse(&standard).unwrap().render_low_latency(None);
+		let rendered = parse(&standard).unwrap().render_low_latency();
 		assert!(rendered.contains("#EXT-X-TARGETDURATION:10\n"));
 	}
 
@@ -325,9 +388,9 @@ https://cdn.example.com/segment-43.ts
 	fn leaves_the_timing_of_ended_playlists() {
 		let playlist = parse(&format!("{LIVE}#EXT-X-ENDLIST\n")).unwrap();
 		assert!(playlist.ended());
-		assert_eq!(playlist.low_latency_start_seconds(), None);
-		let rendered = playlist.render_low_latency(None);
+		let rendered = playlist.render_low_latency();
 		assert!(rendered.contains("#EXT-X-TARGETDURATION:6\n"));
+		assert!(!rendered.contains(START));
 		assert!(rendered.contains("#EXT-X-TWITCH-PREFETCH:segment-42.ts\n"));
 	}
 
@@ -345,14 +408,11 @@ https://cdn.example.com/segment-43.ts
 
 	#[test]
 	fn starts_in_the_last_half_second_of_the_last_complete_segment() {
-		let start = parse(LIVE).unwrap().low_latency_start_seconds().unwrap();
-		assert!((start - 3.5).abs() < 1e-9, "{start}");
-
 		let stated = LIVE.replace(
 			"#EXT-X-MEDIA-SEQUENCE",
 			"#EXT-X-START:TIME-OFFSET=-1.65,PRECISE=NO\n#EXT-X-MEDIA-SEQUENCE",
 		);
-		let rendered = parse(&stated).unwrap().render_low_latency(Some(start));
+		let rendered = parse(&stated).unwrap().render_low_latency();
 		assert!(rendered.contains("#EXT-X-START:TIME-OFFSET=3.500,PRECISE=YES\n"));
 		assert_eq!(rendered.matches(START).count(), 1);
 	}
@@ -363,6 +423,41 @@ https://cdn.example.com/segment-43.ts
 		assert_eq!(parse(short).unwrap().low_latency_start_seconds(), Some(2.0));
 		let complete = short.replace("#EXT-X-TWITCH-PREFETCH:", "#");
 		assert_eq!(parse(&complete).unwrap().low_latency_start_seconds(), None);
+	}
+
+	#[test]
+	fn reads_which_part_of_a_video_is_listed() {
+		assert_eq!(
+			parse(VIDEO_PART).unwrap().video_part(),
+			Some(VideoPart {
+				start_ms: 1_785_240_000_500,
+				offset: Duration::from_mins(10),
+				duration: Duration::from_millis(15_598_134),
+			})
+		);
+		assert_eq!(parse(LIVE).unwrap().video_part(), None);
+	}
+
+	#[test]
+	fn states_where_a_video_starts() {
+		let start = |text: &str, start: u64| {
+			let rendered = parse(text)
+				.unwrap()
+				.render_video(Duration::from_millis(start));
+			let mut starts = rendered
+				.lines()
+				.filter_map(|line| tag_value(line, START).map(str::to_owned));
+			let stated = starts.next().unwrap();
+			assert_eq!(starts.next(), None);
+			stated
+		};
+		let whole = "#EXTM3U\n#EXT-X-START:TIME-OFFSET=1\n#EXTINF:10,\n0.ts\n#EXT-X-ENDLIST\n";
+		assert_eq!(start(whole, 0), "TIME-OFFSET=0.000,PRECISE=YES");
+		assert_eq!(start(whole, 605_500), "TIME-OFFSET=605.500,PRECISE=YES");
+		assert_eq!(start(VIDEO_PART, 605_500), "TIME-OFFSET=5.500,PRECISE=YES");
+		let ad = "#EXT-X-DATERANGE:ID=\"stitched-ad-1\"\n#EXT-X-TARGETDURATION";
+		let with_ad = VIDEO_PART.replace("#EXT-X-TARGETDURATION", ad);
+		assert_eq!(start(&with_ad, 605_500), "TIME-OFFSET=0.000,PRECISE=YES");
 	}
 
 	#[test]

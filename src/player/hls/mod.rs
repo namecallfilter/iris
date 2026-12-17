@@ -14,9 +14,10 @@ mod server;
 mod server_time;
 mod session;
 mod usher;
+mod video_part;
 
 #[cfg(test)]
-mod mock_twitch;
+pub(super) mod mock_twitch;
 
 use std::pin::Pin;
 
@@ -24,8 +25,9 @@ pub use ad_cue::{AdCue, AdProgress};
 pub use codecs::SupportedCodecs;
 pub use master::{Quality, QualitySelection};
 pub use playback::HlsStatus;
-pub use session::{AdProxySettings, HlsSession, HlsSessionConfig, HlsSource, RefreshAccessToken};
+pub use session::{HlsSession, HlsSessionConfig, HlsSource, RefreshAccessToken};
 pub use usher::PlaybackAccessToken;
+pub use video_part::VideoPart;
 
 /// A future that the session's own thread runs.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
