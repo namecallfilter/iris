@@ -5,40 +5,40 @@ use gpui::native::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, Hsla, SharedString, Window, div, px};
 
-use crate::api::FollowedChannel;
-use crate::ui::{AvatarRing, color_scheme, radius, spacing, typography};
+use crate::api::User;
+use crate::ui::{AvatarRing, color_scheme, spacing, typography, verified_icon};
 
-pub(super) type ChannelHandler = Rc<dyn Fn(&FollowedChannel, &mut Window, &mut App)>;
+/// Opens the channel with the login that it is given.
+pub(super) type ChannelHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
-/// A followed channel that is not live. A tap on it opens the channel.
+/// A followed channel that is not live, as a row of a grouped list. A tap on it opens the channel.
 #[derive(IntoElement)]
 pub(super) struct ChannelRow {
-	pub channel: FollowedChannel,
+	pub user: User,
 	pub on_open: ChannelHandler,
 }
 
 impl RenderOnce for ChannelRow {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let Self { channel, on_open } = self;
+		let Self { user, on_open } = self;
 		let on_surface = Hsla::from(scheme.on_surface);
-		let user = &channel.user;
-		let login = SharedString::from(&user.login);
+		let login = SharedString::from(user.login);
 		let name = if user.display_name.is_empty() {
 			login.clone()
 		} else {
-			SharedString::from(&user.display_name)
+			SharedString::from(user.display_name)
 		};
-		let picture = user.profile_image_url.as_ref().map(SharedString::from);
+		let picture = user.profile_image_url.map(SharedString::from);
 
 		div()
-			.id(SharedString::from(&user.id))
+			.id(SharedString::from(user.id))
 			.flex()
 			.items_center()
-			.gap(px(14.))
+			.gap(spacing::LG)
 			.w_full()
-			.p(spacing::SM)
-			.rounded(radius::MD)
+			.px(spacing::XL)
+			.py(spacing::MD)
 			.child(
 				div()
 					.flex_none()
@@ -51,21 +51,32 @@ impl RenderOnce for ChannelRow {
 					.min_w_0()
 					.child(
 						div()
-							.type_style(typography::CARD_NAME)
-							.text_color(on_surface)
-							.truncate()
-							.child(name),
+							.flex()
+							.items_center()
+							.gap(px(5.))
+							.child(
+								div()
+									.min_w_0()
+									.type_style(typography::CARD_NAME)
+									.text_color(on_surface)
+									.truncate()
+									.child(name),
+							)
+							.when(user.is_partner, |identity| {
+								identity
+									.child(verified_icon().size(px(14.)).text_color(scheme.primary))
+							}),
 					)
 					.child(
 						div()
 							.type_style(typography::CARD_DETAIL)
-							.text_color(on_surface.alpha(0.58))
+							.text_color(scheme.on_surface_variant)
 							.truncate()
-							.child(login),
+							.child(login.clone()),
 					),
 			)
 			.ripple(on_surface.alpha(0.1))
 			.accessibility(|row| row.role(Role::Button).click_label("Open channel"))
-			.on_click(move |_, window, cx| on_open(&channel, window, cx))
+			.on_click(move |_, window, cx| on_open(&login, window, cx))
 	}
 }

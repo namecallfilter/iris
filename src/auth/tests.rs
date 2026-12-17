@@ -428,7 +428,7 @@ fn signing_out_aborts_requests_and_leaves_nothing_of_the_user() {
 	let anonymous = phone.received("TopStreams");
 	assert_eq!(anonymous.header("authorization"), None);
 	assert_eq!(anonymous.body.pointer(restricted), Some(&Value::Null));
-	phone.tap("Following");
+	phone.tap("Live");
 	assert!(phone.screen.says(OFFER));
 	assert_eq!(phone.device.session, None);
 }

@@ -52,7 +52,7 @@ class AppTest {
 			awaitGone("channel-title")
 			selectTab("Settings")
 			awaitTitle("settings-title", "Settings")
-			selectTab("Following")
+			selectTab("Live")
 			awaitTitle("channel-title", "Channel")
 
 			selectTab("Settings")
@@ -76,6 +76,12 @@ class AppTest {
 				awaitTitle("welcome-title", "Welcome to Iris")
 				awaitGone("login-title")
 			}
+			click(By.desc("Account"))
+			awaitTitle("login-offer-title", "Welcome to Iris")
+			awaitGone(tab("Browse"))
+			click(By.text("Continue without an account"))
+			awaitGone("login-offer-title")
+			awaitTitle("welcome-title", "Welcome to Iris")
 		}
 	}
 
@@ -98,7 +104,7 @@ class AppTest {
 			awaitGone(By.text("chess"))
 			click(backButton())
 			awaitTitle("browse-title", "Browse")
-			selectTab("Following")
+			selectTab("Live")
 			awaitTitle("welcome-title", "Welcome to Iris")
 		}
 	}
@@ -120,7 +126,7 @@ class AppTest {
 				click(By.text("Categories"))
 			}
 			await(By.text(FakeTwitch.CATEGORY))
-			selectTab("Following")
+			selectTab("Live")
 		}
 	}
 
@@ -250,7 +256,7 @@ class AppTest {
 			}
 			click(By.text("System"))
 			await(By.checked(true).hasDescendant(By.text("System")))
-			selectTab("Following")
+			selectTab("Live")
 		}
 	}
 
@@ -284,7 +290,7 @@ class AppTest {
 			}
 			await(By.text("Add at least one HTTP proxy."))
 			scroll(Direction.UP)
-			selectTab("Following")
+			selectTab("Live")
 		}
 	}
 
@@ -299,7 +305,7 @@ class AppTest {
 			awaitHeader("settings-title", shown, inSight = true)
 			awaitGone(By.text("Account"))
 			scroll(Direction.UP)
-			selectTab("Following")
+			selectTab("Live")
 		}
 	}
 
@@ -318,7 +324,7 @@ class AppTest {
 					click(By.text(next))
 					awaitHeader("browse-title", shown, inSight = true)
 				}
-				selectTab("Following")
+				selectTab("Live")
 			} finally {
 				device.setOrientationNatural()
 				device.unfreezeRotation()
@@ -350,9 +356,14 @@ class AppTest {
 				check("Settings, at its end")
 				scroll(Direction.UP)
 
-				selectTab("Following")
+				selectTab("Live")
 				awaitTitle("welcome-title", "Welcome to Iris")
-				check("Following")
+				check("Live")
+				click(By.desc("Account"))
+				awaitTitle("login-offer-title", "Welcome to Iris")
+				check("Login offer")
+				click(By.text("Continue without an account"))
+				awaitGone("login-offer-title")
 				click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
 				awaitTitle("login-title", "Sign in")
 				check("Sign in")
@@ -366,7 +377,7 @@ class AppTest {
 				check("Search")
 				click(backButton())
 				awaitTitle("browse-title", "Browse")
-				selectTab("Following")
+				selectTab("Live")
 			}
 			ActivityScenario.launch<GpuiActivity>(link("https://m.twitch.tv/videos/1")).use {
 				awaitTitle("vod-title", "Video 1")
@@ -388,7 +399,7 @@ class AppTest {
 				selectTab("Settings")
 				click(By.text("System"))
 				await(By.checked(true).hasDescendant(By.text("System")))
-				selectTab("Following")
+				selectTab("Live")
 			}
 		}
 		assertEquals("accessibility problems", "", problems.joinToString("\n"))
