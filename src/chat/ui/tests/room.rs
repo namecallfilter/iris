@@ -163,22 +163,27 @@ pub fn client(server: &Server, is_signed_in: bool) -> TwitchClient {
 /// Answers as `answer` does, and otherwise as a channel with a few emotes and no messages.
 pub fn serve(mut answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static) -> Server {
 	Server::start(move |request| {
-		answer(request).unwrap_or_else(|| {
-			Reply::data(&match operation(request) {
-				"ChatAssets" => assets(),
-				"RecentChat" => recent(&[]),
-				"PinnedChat" => json!({"channel": {"pinnedChatMessages": {"edges": []}}}),
-				"UnlockedChatEmotes" => {
-					let sets = json!({
-						"edges": [{"cursor": "", "node": {"emotes": [emote("subWave")]}}],
-						"pageInfo": {"hasNextPage": false},
-					});
-					json!({"channel": {"self": {"availableEmoteSetsPaginated": sets}}})
-				}
-				other => panic!("the panel has no use for {other}"),
-			})
-		})
+		answer(request)
+			.or_else(|| quiet_channel(request))
+			.unwrap_or_else(|| panic!("the panel has no use for {request:?}"))
 	})
+}
+
+/// The answer of a channel with a few emotes and no messages, if `request` asks for its chat.
+pub fn quiet_channel(request: &Request) -> Option<Reply> {
+	Some(Reply::data(&match operation(request) {
+		"ChatAssets" => assets(),
+		"RecentChat" => recent(&[]),
+		"PinnedChat" => json!({"channel": {"pinnedChatMessages": {"edges": []}}}),
+		"UnlockedChatEmotes" => {
+			let sets = json!({
+				"edges": [{"cursor": "", "node": {"emotes": [emote("subWave")]}}],
+				"pageInfo": {"hasNextPage": false},
+			});
+			json!({"channel": {"self": {"availableEmoteSetsPaginated": sets}}})
+		}
+		_ => return None,
+	}))
 }
 
 pub fn operation(request: &Request) -> &str {

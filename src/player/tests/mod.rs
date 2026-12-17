@@ -1,6 +1,6 @@
 mod engine;
-mod host;
+pub(super) mod host;
 mod lifecycle;
-mod phone;
+pub(super) mod phone;
 mod playback;
 mod watch_time;

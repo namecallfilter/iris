@@ -2,6 +2,8 @@
 //!
 //! A [`PlayerController`] plays a [`Program`]: an [`HlsSession`](hls::HlsSession) serves its
 //! playlists to Media3, which `gpui-native-video` runs in the app's Android host.
+//!
+//! A [`PlayerScreen`] shows it along with the chat of the channel.
 
 mod controller;
 mod engine;
@@ -10,6 +12,7 @@ pub mod hls;
 mod host;
 mod latency;
 mod program;
+mod screen;
 mod speed;
 mod watch_time;
 
@@ -19,3 +22,4 @@ mod tests;
 pub use controller::{PlayerController, PlayerEvent, PlayerState};
 pub use error::PlayerError;
 pub use program::{Program, ProgramSource};
+pub use screen::{PlayerScreen, PlayerScreenEvent, Show};

@@ -5,13 +5,32 @@ use std::time::{Duration, Instant};
 use gpui::native::{HostEvent, HostRequest, RequestId, TestApp};
 use serde_json::{Value, json};
 
+use crate::ui::tests::screen::Screen;
+
 const PATIENCE: Duration = Duration::from_secs(10);
 const VIDEO: &str = "io.github.namecallfilter.gpui.video.";
 const IRIS: &str = "io.github.namecallfilter.iris.";
 
+/// What a test has its app in.
+pub trait HoldsApp {
+	fn test_app(&mut self) -> &mut TestApp;
+}
+
+impl HoldsApp for TestApp {
+	fn test_app(&mut self) -> &mut TestApp {
+		self
+	}
+}
+
+impl HoldsApp for Screen {
+	fn test_app(&mut self) -> &mut TestApp {
+		&mut self.app
+	}
+}
+
 /// Runs an app, whose host does what the app asks without a player that plays.
-pub struct Host {
-	pub app: TestApp,
+pub struct Host<A = TestApp> {
+	pub app: A,
 	/// What the app had the host do since the last [`Host::take_calls`], by the last part of its
 	/// name and with its arguments.
 	calls: Vec<(&'static str, Value)>,
@@ -20,10 +39,10 @@ pub struct Host {
 	pub playback: Value,
 }
 
-impl Host {
-	pub fn new() -> Self {
+impl<A: HoldsApp> Host<A> {
+	pub fn new(app: A) -> Self {
 		Self {
-			app: TestApp::new(),
+			app,
 			calls: Vec::new(),
 			streams: Vec::new(),
 			playback: playback(),
@@ -33,7 +52,7 @@ impl Host {
 	/// Takes in what the app asked for, and answers it.
 	pub fn sync(&mut self) {
 		loop {
-			let requests = self.app.take_host_requests();
+			let requests = self.app.test_app().take_host_requests();
 			if requests.is_empty() {
 				return;
 			}
@@ -52,7 +71,7 @@ impl Host {
 							_ => Value::Null,
 						};
 						self.calls.push((name, arguments));
-						self.app.send(HostEvent::Reply {
+						self.app.test_app().send(HostEvent::Reply {
 							request,
 							value: value.to_string(),
 						});
@@ -104,7 +123,7 @@ impl Host {
 	/// Gives the app `item` in its open stream `name`.
 	pub fn emit(&mut self, name: &str, item: &Value) {
 		let request = self.request(name);
-		self.app.send(HostEvent::StreamItem {
+		self.app.test_app().send(HostEvent::StreamItem {
 			request,
 			value: item.to_string(),
 		});
@@ -114,7 +133,7 @@ impl Host {
 	pub fn end(&mut self, name: &str) {
 		let request = self.request(name);
 		self.streams.retain(|(_, open, _)| *open != request);
-		self.app.send(HostEvent::StreamEnded { request });
+		self.app.test_app().send(HostEvent::StreamEnded { request });
 		self.sync();
 	}
 
@@ -136,11 +155,11 @@ impl Host {
 
 	/// Runs the app for a moment.
 	pub fn run(&mut self) {
-		let moment = self.app.update(|cx| {
+		let moment = self.app.test_app().update(|cx| {
 			let executor = cx.background_executor();
 			executor.timer(Duration::from_millis(5))
 		});
-		self.app.block_on(moment);
+		self.app.test_app().block_on(moment);
 		self.sync();
 	}
 

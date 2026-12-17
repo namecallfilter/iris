@@ -12,8 +12,10 @@ use crate::api::Session;
 use crate::api::test_server::{Reply, Request, Server};
 use crate::browse::tests as browse;
 use crate::channel::tests::{self as channel_page, Fan, operation};
+use crate::chat::ChatConnector;
+use crate::chat::mock_twitch::MockTwitch;
+use crate::chat::test_room::quiet_channel;
 use crate::following::tests as following;
-use crate::navigation::Playback;
 use crate::ui::tests::screen::Screen;
 use crate::ui::theme;
 
@@ -25,41 +27,55 @@ struct Launched {
 	intents: RequestId,
 	twitch: TwitchClient,
 	server: Server,
+	/// Takes no connection to a chat, which the app tries again to make.
+	_chat: MockTwitch,
 }
 
 impl Launched {
 	fn new() -> Self {
 		let server = Server::start(answer);
 		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
+		let (chat, dial) = MockTwitch::new();
+		let connector = ChatConnector::with_dial(twitch.clone(), dial);
 		let mut app = TestApp::with_assets(MaterialSymbols);
 		let shell = app.update(|cx| {
 			Theme::set(theme(), cx);
 			let preferences = cx.new(|_| PreferencesStore::default());
 			let auth = cx.new(|cx| AuthStore::new(twitch.clone(), None, cx));
-			let shell = cx.new(|cx| Shell::new(twitch.clone(), auth, preferences, cx));
-			let root = shell.clone();
-			cx.open_window(WindowOptions::default(), |_, _| root)
-				.expect("the app has no window yet");
-			shell
+			let mut shell = None;
+			cx.open_window(WindowOptions::default(), |window, cx| {
+				let shown = cx
+					.new(|cx| Shell::new(twitch.clone(), auth, preferences, connector, window, cx));
+				shell = Some(shown.clone());
+				shown
+			})
+			.expect("the app has no window yet");
+			shell.unwrap()
 		});
 		let requests = app.take_host_requests();
-		let [
+		let intents = requests.iter().find_map(|request| match request {
 			HostRequest::OpenStream {
-				request: intents,
+				request,
 				name: "gpui.intents",
 				..
-			},
-		] = requests[..]
-		else {
-			panic!("the shell opens the intents, not {requests:?}");
-		};
+			} => Some(*request),
+			_ => None,
+		});
+		let intents = intents.expect("the shell opens the intents");
 		Self {
 			screen: Screen::of(app),
 			shell,
 			intents,
 			twitch,
 			server,
+			_chat: chat,
 		}
+	}
+
+	/// Whether the view with the tag `tag` is shown.
+	fn shows(&self, tag: &str) -> bool {
+		let title = self.screen.app.find_tag(tag);
+		title.is_some_and(|title| self.screen.all(|_| true).contains(&title))
 	}
 
 	fn selected(&mut self) -> Tab {
@@ -208,9 +224,23 @@ fn settle(screen: &mut Screen) {
 }
 
 /// What stands in for Twitch says: every channel has the past broadcast 7, the user follows the
-/// live channel 1 and the channel 2, and Ann is live with Chess.
+/// live channel 1 and the channel 2, and Ann is live with Chess. It has no streams or videos to
+/// play, and no chat but a quiet one.
 fn answer(request: &Request) -> Reply {
+	if let Some(chat) = quiet_channel(request) {
+		return chat;
+	}
 	let data = match operation(request) {
+		"PlaybackAccessToken"
+		| "Users"
+		| "VideoDetails"
+		| "VodSeekMetadata"
+		| "VodChat"
+		| "ViewablePoll"
+		| "Predictions"
+		| "AvailableChannelPoints"
+		| "WatchStreak"
+		| "SubscriptionAnniversary" => return Reply::error("there is nothing to play"),
 		"TopGames" => json!({"games": browse::page(&[browse::category("Chess")], false)}),
 		"TopStreams" => json!({"streams": browse::page(&[browse::stream("Ann", 1)], false)}),
 		"GameStreams" => browse::streams_of_category(&[browse::stream("Ann", 1)], false),
@@ -234,12 +264,6 @@ fn channel(login: &'static str) -> Route {
 	Route::Channel {
 		login: login.into(),
 	}
-}
-
-fn live(login: &'static str) -> Route {
-	Route::Player(Playback::Live {
-		login: login.into(),
-	})
 }
 
 fn category(name: &'static str) -> Route {
@@ -328,7 +352,6 @@ fn the_navigation_bar_shows_under_the_screens_that_do_not_fill_the_window() {
 	assert_eq!(launched.bar().len(), Tab::ALL.len());
 	for (route, has_bar) in [
 		(channel("shroud"), true),
-		(live("shroud"), false),
 		(category("Chess"), true),
 		(Route::Search, true),
 		(Route::Login, false),
@@ -359,13 +382,45 @@ fn a_link_opens_its_screen_over_the_following_tab() {
 	launched.until_says("SHROUD");
 
 	launched.follow("https://m.twitch.tv/videos/2345678901");
-	assert_eq!(launched.routes(Tab::Following), [
-		Route::Tab(Tab::Following),
-		Route::Player(Playback::Vod {
-			id: "2345678901".into()
-		})
-	]);
+	assert_eq!(launched.routes(Tab::Following), [Route::Tab(
+		Tab::Following
+	)]);
+	assert!(launched.shows("vod-title"));
+	assert!(launched.screen.says("Video 2345678901"));
 	assert_eq!(launched.bar().len(), 0);
+
+	launched.follow("https://twitch.tv/pokimane");
+	assert_eq!(launched.route(), channel("pokimane"));
+	assert!(!launched.shows("vod-title"));
+	assert!(launched.shows("mini-player"));
+	assert_eq!(launched.bar().len(), Tab::ALL.len());
+}
+
+#[test]
+fn the_player_makes_way_for_the_channel_and_is_covered_by_a_screen_that_fills_the_window() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	launched.open("Ann plays");
+	assert!(launched.shows("live-title"));
+	assert_eq!(launched.bar().len(), 0);
+
+	launched.tap("Ann");
+	assert_eq!(launched.route(), channel("ann"));
+	assert!(launched.shows("mini-player"));
+	assert_eq!(launched.bar().len(), Tab::ALL.len());
+
+	launched.tap("Ann plays");
+	launched.push(Route::Login);
+	assert!(!launched.shows("live-title"));
+	assert_eq!(launched.bar().len(), 0);
+	launched.back();
+	assert!(launched.shows("live-title"));
+	assert_eq!(launched.route(), channel("ann"));
+
+	launched.back();
+	assert!(launched.shows("mini-player"));
+	assert_eq!(launched.bar().len(), Tab::ALL.len());
 }
 
 #[test]
@@ -401,17 +456,17 @@ fn browse_leads_to_the_streams_of_a_category_and_to_their_channels() {
 	assert_eq!(launched.route(), category("Chess"));
 
 	launched.open("Ann plays");
-	assert_eq!(launched.route(), live("ann"));
+	assert!(launched.shows("live-title"));
+	assert_eq!(launched.route(), category("Chess"));
 	launched.back();
+	launched.tap("Close player");
 	launched.open("Ann");
 	assert_eq!(launched.route(), channel("ann"));
 
 	launched.open("Video 7");
-	assert_eq!(
-		launched.route(),
-		Route::Player(Playback::Vod { id: "7".into() })
-	);
+	assert!(launched.shows("vod-title"));
 	launched.back();
+	launched.tap("Close player");
 	launched.open("Sign in to follow");
 	assert_eq!(launched.route(), Route::Login);
 	launched.back();
@@ -477,8 +532,9 @@ fn the_following_tab_keeps_its_channels_while_another_is_shown() {
 
 	launched.sign_in("ann");
 	launched.open("Title1");
-	assert_eq!(launched.route(), live("login1"));
+	assert!(launched.shows("live-title"));
 	launched.back();
+	launched.tap("Close player");
 	launched.open("Name2");
 	assert_eq!(launched.route(), channel("login2"));
 	launched.back();

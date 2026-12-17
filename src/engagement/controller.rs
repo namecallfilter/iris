@@ -3,7 +3,7 @@ use std::mem;
 use std::time::Duration;
 
 use gpui::native::{ContextExt, WindowExt};
-use gpui::{Context, Subscription, Task, Window};
+use gpui::{Context, Entity, Subscription, Task, Window};
 use jiff::Timestamp;
 
 use super::bonus::Bonus;
@@ -15,6 +15,7 @@ use crate::api::{
 	ShareSubscriptionAnniversary, ShareWatchStreak, SubscriptionAnniversary, TwitchClient,
 	ViewablePoll, WatchStreak,
 };
+use crate::settings::PreferencesStore;
 
 /// A channel whose stream the user watches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,9 +31,10 @@ pub struct EngagementChannel {
 #[derive(Debug)]
 pub struct EngagementController {
 	client: TwitchClient,
+	preferences: Entity<PreferencesStore>,
 	is_resumed: bool,
 	watched: Option<Watched>,
-	_resumption: Subscription,
+	_subscriptions: [Subscription; 2],
 }
 
 /// What the user can do in a channel. Dropping it cancels every request for it.
@@ -86,22 +88,30 @@ impl Topic {
 }
 
 impl EngagementController {
-	/// A controller that watches no channel yet, and asks Twitch with `client`.
+	/// A controller that watches no channel yet, and asks Twitch with `client`. It claims the
+	/// bonus by itself and offers watch streaks if the user prefers so.
 	#[must_use]
-	pub fn new(client: TwitchClient, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub fn new(
+		client: TwitchClient, preferences: Entity<PreferencesStore>, window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
 		Self {
 			client,
 			is_resumed: window.is_activity_resumed(),
 			watched: None,
-			_resumption: cx.observe_activity_resumption(window, |this, window, cx| {
-				this.is_resumed = window.is_activity_resumed();
-				if this.is_resumed {
-					this.start(cx);
-				} else if let Some(watched) = &mut this.watched {
-					watched.clock = None;
-					(watched.work).retain(|_, work| matches!(work, Work::Sending { .. }));
-				}
-			}),
+			_subscriptions: [
+				cx.observe_activity_resumption(window, |this, window, cx| {
+					this.is_resumed = window.is_activity_resumed();
+					if this.is_resumed {
+						this.start(cx);
+					} else if let Some(watched) = &mut this.watched {
+						watched.clock = None;
+						(watched.work).retain(|_, work| matches!(work, Work::Sending { .. }));
+					}
+				}),
+				cx.observe(&preferences, |this, _, cx| this.follow_preferences(cx)),
+			],
+			preferences,
 		}
 	}
 
@@ -232,6 +242,19 @@ impl EngagementController {
 		}
 	}
 
+	fn follow_preferences(&mut self, cx: &mut Context<Self>) {
+		let preferences = self.preferences.read(cx).preferences().chat;
+		let Some(watched) = &mut self.watched else {
+			return;
+		};
+		watched.milestones.offers_streaks = preferences.show_watch_streak_popups;
+		// The user claims one that Twitch refused by hand.
+		if preferences.auto_claim_channel_points && watched.bonus.error().is_none() {
+			self.claim_bonus(cx);
+		}
+		cx.notify();
+	}
+
 	fn watch(&mut self, channel: Option<EngagementChannel>, cx: &mut Context<Self>) {
 		self.watched = channel.map(|channel| Watched {
 			channel,
@@ -242,6 +265,7 @@ impl EngagementController {
 			work: HashMap::new(),
 			clock: None,
 		});
+		self.follow_preferences(cx);
 		self.start(cx);
 		cx.notify();
 	}
@@ -345,7 +369,7 @@ impl EngagementController {
 						Ok(output) => {
 							if let Some(watched) = &mut this.watched {
 								loaded(watched, output);
-								cx.notify();
+								this.follow_preferences(cx);
 							}
 						}
 						Err(ApiError::SessionEnded) => this.session_changed(cx),

@@ -46,7 +46,8 @@ impl StreamChannel {
 
 	/// How long the stream has been live at `now`, as in `2h 5m`, if Twitch says when it started.
 	/// That is no time at all if the phone's clock is behind Twitch's.
-	pub(super) fn uptime(&self, now: SystemTime) -> Option<String> {
+	#[must_use]
+	pub fn uptime(&self, now: SystemTime) -> Option<String> {
 		let live_for = now.duration_since(self.started_at?).unwrap_or_default();
 		let minutes = live_for.as_secs() / 60;
 		Some(match (minutes / 60, minutes % 60) {

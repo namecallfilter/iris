@@ -14,6 +14,7 @@ use crate::engagement::{
 	ChannelPointsBonusButton, EngagementChannel, EngagementController, MilestoneShareBanner,
 	PollCard, PredictionCard,
 };
+use crate::settings::{ChatPreferences, PreferencesStore};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -23,6 +24,7 @@ pub struct Phone {
 	pub screen: Screen,
 	pub client: TwitchClient,
 	controller: Entity<EngagementController>,
+	preferences: Entity<PreferencesStore>,
 	twitch: Twitch,
 	/// The requests that no test has looked at.
 	waiting: Vec<Request>,
@@ -30,6 +32,7 @@ pub struct Phone {
 
 struct Views {
 	controller: Entity<EngagementController>,
+	preferences: Entity<PreferencesStore>,
 	poll: Entity<PollCard>,
 	prediction: Entity<PredictionCard>,
 	bonus: Entity<ChannelPointsBonusButton>,
@@ -38,13 +41,16 @@ struct Views {
 
 impl Views {
 	fn new(client: TwitchClient, window: &mut Window, cx: &mut App) -> Self {
-		let controller = cx.new(|cx| EngagementController::new(client, window, cx));
+		let preferences = cx.new(|_| PreferencesStore::default());
+		let controller =
+			cx.new(|cx| EngagementController::new(client, preferences.clone(), window, cx));
 		Self {
 			poll: cx.new(|_| PollCard::new(controller.clone())),
 			prediction: cx.new(|cx| PredictionCard::new(controller.clone(), cx)),
 			bonus: cx.new(|_| ChannelPointsBonusButton::new(controller.clone())),
 			milestone: cx.new(|_| MilestoneShareBanner::new(controller.clone())),
 			controller,
+			preferences,
 		}
 	}
 }
@@ -70,11 +76,13 @@ impl Phone {
 					.child(views.bonus.clone())
 			},
 		);
-		let controller = views.get().unwrap().controller.clone();
+		let views = views.get().unwrap();
+		let (controller, preferences) = (views.controller.clone(), views.preferences.clone());
 		let mut phone = Self {
 			screen,
 			client,
 			controller,
+			preferences,
 			twitch,
 			waiting: Vec::new(),
 		};
@@ -92,6 +100,16 @@ impl Phone {
 		let controller = &self.controller;
 		(self.screen.app).update(|cx| {
 			controller.update(cx, |controller, cx| controller.set_channel(channel, cx));
+		});
+		self.screen.sync();
+	}
+
+	pub fn prefer(&mut self, change: impl FnOnce(&mut ChatPreferences)) {
+		let preferences = &self.preferences;
+		(self.screen.app).update(|cx| {
+			preferences.update(cx, |store, cx| {
+				store.update(|preferences| change(&mut preferences.chat), cx);
+			});
 		});
 		self.screen.sync();
 	}

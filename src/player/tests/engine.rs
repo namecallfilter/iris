@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use gpui::native::TestApp;
 use gpui::prelude::*;
 use gpui::{Context, Entity};
 use jiff::Timestamp;
@@ -36,7 +37,7 @@ impl Stream {
 			.build()
 			.unwrap();
 		let playlists = runtime.block_on(playlists);
-		let mut host = Host::new();
+		let mut host = Host::new(TestApp::new());
 		let engine = host.app.update(|cx| {
 			cx.new(|cx| Engine::new(playlists, mode, QualitySelection::Auto, true, cx))
 		});

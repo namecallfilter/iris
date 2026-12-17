@@ -22,7 +22,7 @@ fn refusal() -> Value {
 }
 
 /// A poll in which the user voted for `choice`, if any.
-fn poll(status: &str, votes: [u64; 2], choice: Option<&str>) -> Value {
+pub(crate) fn poll(status: &str, votes: [u64; 2], choice: Option<&str>) -> Value {
 	let own =
 		choice.map(|id| json!({"votes": {"base": 1}, "choices": [{"pollChoice": {"id": id}}]}));
 	json!({
@@ -361,6 +361,26 @@ fn the_bonus_is_gone_at_once_and_back_if_twitch_refuses_the_claim() {
 }
 
 #[test]
+fn the_bonus_claims_itself_for_a_user_who_prefers_so_unless_twitch_refuses_it() {
+	let mut phone = Phone::watching();
+	phone.prefer(|chat| chat.auto_claim_channel_points = true);
+	phone.answer("AvailableChannelPoints", &bonus(Some("bonus")));
+	phone.request("ClaimChannelPoints").fail();
+	phone.wait_for("Claim bonus");
+	phone.answer("AvailableChannelPoints", &bonus(Some("bonus")));
+	phone.assert_does_not_send("ClaimChannelPoints");
+
+	phone.refresh();
+	phone.answer("AvailableChannelPoints", &bonus(Some("next")));
+	let claim = phone.request("ClaimChannelPoints");
+	assert_eq!(
+		claim.variables,
+		json!({"channelID": "1", "claimID": "next"})
+	);
+	assert!(phone.is_empty());
+}
+
+#[test]
 fn a_watch_streak_is_shared_with_the_message_of_the_user() {
 	let mut phone = Phone::watching();
 	let asked = phone.request("WatchStreak");
@@ -438,6 +458,18 @@ fn a_streak_that_twitch_does_not_let_the_user_share_is_not_offered() {
 	phone.answer("SubscriptionAnniversary", &anniversary(None));
 	phone.run();
 	assert!(phone.is_empty());
+}
+
+#[test]
+fn a_watch_streak_is_offered_only_to_a_user_who_wants_to_see_it() {
+	let mut phone = Phone::watching();
+	phone.prefer(|chat| chat.show_watch_streak_popups = false);
+	phone.answer("WatchStreak", &streak("CAN_SHARE"));
+	phone.answer("SubscriptionAnniversary", &anniversary(None));
+	phone.run();
+	assert!(phone.is_empty());
+	phone.prefer(|chat| chat.show_watch_streak_popups = true);
+	phone.wait_for("You have watched 5 streams in a row!");
 }
 
 /// Has the phone show and do a bit of everything, and returns the requests that are still running.

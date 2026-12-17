@@ -105,12 +105,48 @@ class AppTest {
 
 	@Test
 	fun aLinkThatStartsTheAppOpensItsVideoOverTheWholeWindow() {
-		ActivityScenario.launch<GpuiActivity>(link("https://m.twitch.tv/videos/2345678901?t=1h")).use {
-			awaitTitle("vod-title", "Video 2345678901")
+		ActivityScenario.launch<GpuiActivity>(link("https://m.twitch.tv/videos/1?t=1h")).use {
+			awaitTitle("vod-title", "Video 1")
 			awaitGone(tab("Browse"))
 			device.pressBack()
 			awaitTitle("welcome-title", "Welcome to Iris")
 			assertTrue("the navigation bar is back", device.wait(Until.hasObject(tab("Browse")), TIMEOUT))
+			closeMiniPlayer()
+		}
+	}
+
+	@Test
+	fun thePlayersControlsToggleItsQualitySheetOffersAudioAloneAndItKeepsTheVideoOnItsSide() {
+		ActivityScenario.launch<GpuiActivity>(link("https://m.twitch.tv/videos/1")).use {
+			awaitTitle("vod-title", "Video 1")
+			// The middle of the video has what keeps it from playing, so the tap is at its edge.
+			val surface = await(By.res("player-surface")).visibleBounds
+			device.click(surface.left + 8, surface.centerY())
+			awaitGone("controls")
+			device.click(surface.left + 8, surface.centerY())
+			await(By.res("controls"))
+
+			click(By.desc("Video quality"))
+			await(By.res("quality-sheet"))
+			click(By.text("Audio only"))
+			awaitGone("quality-sheet")
+			await(By.text("Audio only"))
+			// The quality stays for the other tests' programs otherwise.
+			click(By.desc("Video quality"))
+			click(By.text("Auto"))
+			awaitGone("quality-sheet")
+
+			device.setOrientationLandscape()
+			try {
+				awaitTitle("vod-title", "Video 1")
+				awaitGone(tab("Browse"))
+			} finally {
+				device.setOrientationNatural()
+				device.unfreezeRotation()
+			}
+			awaitTitle("vod-title", "Video 1")
+			click(By.desc("Minimize player"))
+			closeMiniPlayer()
 		}
 	}
 
@@ -221,6 +257,11 @@ class AppTest {
 				device.unfreezeRotation()
 			}
 		}
+	}
+
+	private fun closeMiniPlayer() {
+		click(By.desc("Close player"))
+		awaitGone("mini-player")
 	}
 
 	// `scrollUntil` would stop as soon as a part of the last section shows, since UiAutomator takes that for the end.

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::integrity::Integrity;
 use crate::api::{IntegrityGrant, InvalidCredential, Secret, Session, User};
+use crate::chat::{ChatAccount, InvalidAccount};
 
 const KEY: &str = "twitch_session";
 
@@ -53,6 +54,16 @@ impl SavedSession {
 	pub(super) fn keep(&self, cx: &App) {
 		let session = serde_json::to_string(self).expect("the session has string keys");
 		store(Some(&session), cx);
+	}
+
+	pub(super) fn chat_account(&self) -> Result<ChatAccount, InvalidAccount> {
+		let User {
+			id,
+			login,
+			display_name,
+			..
+		} = &self.user;
+		ChatAccount::new(id, login, display_name, self.web.token.expose())
 	}
 
 	/// Deletes the session that the app kept.

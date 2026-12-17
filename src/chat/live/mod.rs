@@ -20,7 +20,7 @@ use tokio::{join, select};
 
 use super::account::{Channel, ChatAccount};
 use super::message::{ChatMessage, MessageKind};
-use super::socket::{Dial, dial_twitch};
+use super::socket::Dial;
 use super::source::LiveChatSource;
 use super::worker::{self, StopOnDrop};
 
@@ -45,15 +45,10 @@ impl Debug for LiveChat {
 }
 
 impl LiveChat {
-	/// Joins the chat of `channel`, only to read if there is no `account`.
-	///
-	/// # Errors
-	///
-	/// Returns an error if the system can't start a thread.
-	pub fn join(
-		channel: Channel, account: Option<ChatAccount>, source: Arc<dyn LiveChatSource>,
+	pub(super) fn join(
+		dial: Dial, channel: Channel, account: Option<ChatAccount>, source: Arc<dyn LiveChatSource>,
 	) -> io::Result<Self> {
-		let (chat, work) = Self::prepare(dial_twitch(), channel, account, source);
+		let (chat, work) = Self::prepare(dial, channel, account, source);
 		worker::spawn("live-chat", work)?;
 		Ok(chat)
 	}

@@ -28,6 +28,8 @@ impl<'a> Milestone<'a> {
 /// The user's milestones. One that the user shares is gone at once and comes back if that fails.
 #[derive(Debug, Default)]
 pub(super) struct Milestones {
+	/// Whether the user wants to be asked to share watch streaks.
+	pub offers_streaks: bool,
 	streak: Option<WatchStreakMilestone>,
 	anniversary: Option<ResubNotification>,
 	/// The IDs of the milestones that the user shared or does not want to.
@@ -56,7 +58,8 @@ impl Milestones {
 			id: &anniversary.id,
 			months: anniversary.months,
 		});
-		let streak = self.streak.as_ref().filter(|streak| streak.can_share);
+		let streak =
+			(self.streak.as_ref()).filter(|streak| self.offers_streaks && streak.can_share);
 		let streak = streak.map(|streak| Milestone::WatchStreak {
 			id: &streak.id,
 			streams: streak.streams,

@@ -23,6 +23,7 @@ use std::pin::Pin;
 
 pub use ad_cue::{AdCue, AdProgress};
 pub use codecs::SupportedCodecs;
+pub(super) use fetch::client_builder;
 pub use master::{Quality, QualitySelection};
 pub use playback::HlsStatus;
 pub use session::{HlsSession, HlsSessionConfig, HlsSource, RefreshAccessToken};

@@ -23,6 +23,7 @@ use gpui::{
 
 use crate::api::TwitchClient;
 use crate::auth::{AuthStore, IntegrityPage, SavedSession};
+use crate::chat::ChatConnector;
 use crate::navigation::Shell;
 use crate::settings::PreferencesStore;
 
@@ -51,7 +52,17 @@ impl IrisApp {
 		let mut theme = preferences.read(cx).preferences().theme;
 		let auth = cx.new(|cx| AuthStore::new(twitch.clone(), session, cx));
 		Self {
-			shell: cx.new(|cx| Shell::new(twitch, auth.clone(), preferences.clone(), cx)),
+			shell: cx.new(|cx| {
+				let connector = ChatConnector::new(twitch.clone());
+				Shell::new(
+					twitch,
+					auth.clone(),
+					preferences.clone(),
+					connector,
+					window,
+					cx,
+				)
+			}),
 			_subscriptions: [
 				cx.observe(&auth, |_, _, cx| cx.notify()),
 				cx.observe_window_appearance(window, |_, window, cx| {
