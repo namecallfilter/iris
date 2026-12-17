@@ -36,8 +36,8 @@ impl Screens {
 				following.set_account(account.read(cx).clone(), cx);
 			})
 			.detach();
-			let preferences = preferences.clone();
-			FollowingStore::new(twitch.clone(), account.read(cx).clone(), preferences, cx)
+			let account = account.read(cx).clone();
+			FollowingStore::new(twitch.clone(), account, preferences.clone(), cx)
 		});
 		Self {
 			twitch,
