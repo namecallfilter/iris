@@ -4,7 +4,7 @@ use gpui::components::TypeStyleExt;
 use gpui::material_symbols::PLAY_ARROW;
 use gpui::native::ImageCachePolicy;
 use gpui::prelude::*;
-use gpui::{App, Div, Hsla, Pixels, Stateful, Window, black, div, px, white};
+use gpui::{App, Div, Hsla, Pixels, SharedString, Stateful, Window, black, div, px, white};
 use jiff::Timestamp;
 
 use crate::api::Video;
@@ -14,54 +14,65 @@ const THUMBNAIL_WIDTH: Pixels = px(148.);
 
 /// `video` with its length, title, age at `now`, category and views.
 pub fn video_card(video: &Video, now: Timestamp, window: &Window, cx: &App) -> Stateful<Div> {
-	let on_surface = Hsla::from(color_scheme(window, cx).on_surface);
+	let scheme = color_scheme(window, cx);
+	let muted = Hsla::from(scheme.on_surface_variant);
 	let title = video.title.as_deref().filter(|title| !title.is_empty());
 	let published = video.published_at.or(video.created_at);
-	let category = video.game.as_ref().map(|game| game.name.clone());
-	let about: Vec<String> = published
-		.map(|published| age(published, now))
-		.into_iter()
-		.chain(category)
-		.collect();
-	let detail = |text: String| {
+	let detail = |text: SharedString| {
 		div()
 			.type_style(typography::CARD_DETAIL)
-			.text_color(on_surface.alpha(0.58))
-			.truncate()
+			.text_color(muted)
 			.child(text)
 	};
+	let age = published.map(|published| detail(age(published, now).into()));
+	let category = (video.game.as_ref())
+		.map(|game| detail(game.name.clone().into()).text_color(scheme.primary));
+	let separator = (age.is_some() && category.is_some()).then(|| detail("·".into()));
+	let about = (age.is_some() || category.is_some()).then(|| {
+		div()
+			.flex()
+			.flex_wrap()
+			.gap_x(spacing::XS)
+			.children(age)
+			.children(separator)
+			.children(category)
+	});
+	let views = video
+		.view_count
+		.map(|views| detail(format!("{} views", compact_count(views)).into()));
 	shell()
 		.id(video.id.clone())
 		.rounded(radius::SM)
-		.child(thumbnail(video, on_surface))
+		.child(thumbnail(
+			video,
+			muted,
+			scheme.surface_container_highest.into(),
+		))
 		.child(
 			details()
 				.child(
 					div()
 						.type_style(typography::CARD_NAME)
-						.text_color(on_surface)
+						.text_color(scheme.on_surface)
 						.line_clamp(2)
 						.text_ellipsis()
 						.child(title.unwrap_or("Untitled broadcast").to_owned()),
 				)
-				.when(!about.is_empty(), |details| {
-					details.child(detail(about.join(" · ")))
-				})
-				.when_some(video.view_count, |details, views| {
-					details.child(detail(format!("{} views", compact_count(views))))
-				}),
+				.children(about)
+				.children(views),
 		)
 }
 
 /// The placeholder of a [`video_card`] while the list loads.
 pub fn video_card_skeleton() -> Div {
+	let line = |height: f32| Skeleton::new().h(px(height)).rounded_full();
 	shell()
 		.child(thumbnail_frame().child(Skeleton::new().size_full()))
 		.child(
 			details()
-				.child(Skeleton::new().w_full().h(px(16.)))
-				.child(Skeleton::new().w(px(120.)).h(px(13.)))
-				.child(Skeleton::new().w(px(72.)).h(px(13.))),
+				.child(line(16.).w_full())
+				.child(line(13.).w(px(120.)))
+				.child(line(13.).w(px(72.))),
 		)
 }
 
@@ -83,20 +94,17 @@ fn thumbnail_frame() -> Div {
 		.overflow_hidden()
 }
 
-fn thumbnail(video: &Video, on_surface: Hsla) -> Div {
+/// The video's picture with its length over it, or an icon on `container` in `muted` while it has
+/// none.
+fn thumbnail(video: &Video, muted: Hsla, container: Hsla) -> Div {
 	let missing = move || {
 		div()
 			.flex()
 			.items_center()
 			.justify_center()
 			.size_full()
-			.bg(on_surface.alpha(0.1))
-			.child(
-				PLAY_ARROW
-					.svg()
-					.size(px(30.))
-					.text_color(on_surface.alpha(0.58)),
-			)
+			.bg(container)
+			.child(PLAY_ARROW.svg().size(px(30.)).text_color(muted))
 			.into_any_element()
 	};
 	thumbnail_frame()
@@ -110,11 +118,11 @@ fn thumbnail(video: &Video, on_surface: Hsla) -> Div {
 				div()
 					.absolute()
 					.left(px(6.))
-					.bottom(px(5.))
-					.px(px(5.))
-					.py(px(2.))
-					.rounded(radius::SM)
-					.bg(black().alpha(0.52))
+					.bottom(px(6.))
+					.px(px(6.))
+					.py(px(3.))
+					.rounded_full()
+					.bg(black().alpha(0.6))
 					.type_style(typography::BADGE)
 					.text_color(white())
 					.child(length(seconds)),

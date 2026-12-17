@@ -3,7 +3,9 @@
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::components::{AlertDialog, Button, SnackbarHost, SnackbarHostState, SnackbarVisuals};
+use gpui::components::{
+	AlertDialog, Button, SnackbarHost, SnackbarHostState, SnackbarVisuals, ToggleButton,
+};
 use gpui::material_symbols::{CLOSE, FAVORITE, LOGIN, REFRESH};
 use gpui::native::{AccessibleElement, RippleElement, Role, SafeAreaElement, Sides};
 use gpui::prelude::*;
@@ -235,7 +237,9 @@ impl ChannelScreen {
 				});
 				let button = self.follow_button(store, cx);
 				row.child(channel_header(channel, is_subscribed, button, window, cx))
-					.children(stream)
+					.when_some(stream, |row, stream| {
+						row.child(SectionHeader::new("Live now")).child(stream)
+					})
 					.child(SectionHeader::new("Past broadcasts"))
 			}
 			None if *store.videos_state() == LoadState::Loading => {
@@ -250,36 +254,43 @@ impl ChannelScreen {
 	}
 
 	fn follow_button(&self, store: &ChannelStore, cx: &Context<Self>) -> AnyElement {
-		let button = match store.viewer() {
-			Viewer::Loading => return follow_button_skeleton().into_any_element(),
+		match store.viewer() {
+			Viewer::Loading => follow_button_skeleton().into_any_element(),
 			Viewer::SignedOut => {
 				let button = Button::tonal("follow", "Sign in to follow").icon(LOGIN.svg());
 				match self.on_open_login.clone() {
 					Some(open) => button.on_click(move |_, window, cx| open(window, cx)),
 					None => button.disabled(true),
 				}
+				.into_any_element()
 			}
 			Viewer::Unknown => Button::tonal("follow", "Retry follow status")
 				.icon(REFRESH.svg())
 				.on_click(cx.listener(|this, _, _, cx| {
 					this.store.update(cx, ChannelStore::load_viewer);
-				})),
-			Viewer::SignedIn { follows: true, .. } => Button::tonal("follow", "Following")
-				.icon(FAVORITE.filled())
-				.disabled(store.is_changing_follow())
-				.on_click(cx.listener(|this, _, _, cx| {
-					this.asks_to_unfollow = true;
-					cx.notify();
-				})),
-			Viewer::SignedIn { follows: false, .. } => Button::filled("follow", "Follow")
-				.icon(FAVORITE.svg())
-				.disabled(store.is_changing_follow())
-				.on_click(cx.listener(|this, _, _, cx| {
-					this.store
-						.update(cx, |store, cx| store.set_follows(true, cx));
-				})),
-		};
-		button.into_any_element()
+				}))
+				.into_any_element(),
+			Viewer::SignedIn { follows, .. } => {
+				let (label, icon) = if follows {
+					("Following", FAVORITE.filled())
+				} else {
+					("Follow", FAVORITE.svg())
+				};
+				ToggleButton::tonal("follow", label, follows)
+					.icon(icon)
+					.disabled(store.is_changing_follow())
+					.on_change(cx.listener(|this, &follow, _, cx| {
+						if follow {
+							this.store
+								.update(cx, |store, cx| store.set_follows(true, cx));
+						} else {
+							this.asks_to_unfollow = true;
+							cx.notify();
+						}
+					}))
+					.into_any_element()
+			}
+		}
 	}
 
 	fn video(&self, video: &Video, window: &Window, cx: &App) -> AnyElement {

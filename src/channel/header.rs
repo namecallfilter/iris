@@ -4,15 +4,14 @@ use gpui::components::{Theme, TypeStyleExt};
 use gpui::material_symbols::STAR;
 use gpui::native::{Accessibility, AccessibleElement};
 use gpui::prelude::*;
-use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px};
+use gpui::{App, Div, FontWeight, Pixels, ReadGlobal, SharedString, Window, div, px};
 
-use crate::api::{Channel, User};
+use crate::api::{Channel, Stream, User};
 use crate::ui::{
-	AvatarRing, Skeleton, color_scheme, compact_count, live_red, radius, spacing, typography,
-	verified_icon,
+	AvatarRing, Skeleton, color_scheme, compact_count, radius, spacing, typography, verified_icon,
 };
 
-const AVATAR: Pixels = px(70.);
+const AVATAR: Pixels = px(72.);
 
 /// `channel` without its stream and videos, over `follow_button`. Says whether the user
 /// `is_subscribed` if that is known.
@@ -21,34 +20,21 @@ pub fn channel_header(
 	window: &Window, cx: &App,
 ) -> Div {
 	let scheme = color_scheme(window, cx);
-	let on_surface = Hsla::from(scheme.on_surface);
+	let type_scale = &Theme::global(cx).typography;
 	let description = nonblank(channel.description.as_ref()).map(|description| {
 		div()
-			.type_style(Theme::global(cx).typography.body_large)
-			.text_color(on_surface.alpha(0.78))
+			.type_style(type_scale.body_large)
+			.text_color(scheme.on_surface_variant)
 			.child(description)
 	});
-	let fact = |text: SharedString| {
+	let followers = channel.followers_count.map(|followers| {
 		div()
-			.type_style(typography::STATUS)
-			.text_color(on_surface)
-			.child(text)
-	};
-	let followers = channel
-		.followers_count
-		.map(|followers| fact(format!("{} followers", compact_count(followers)).into()));
-	let subscription = is_subscribed.map(|is_subscribed| {
-		if is_subscribed {
-			div()
-				.flex()
-				.items_center()
-				.gap(spacing::XS)
-				.child(STAR.filled().size(px(18.)).text_color(scheme.primary))
-				.child(fact("Subscribed".into()).text_color(scheme.primary))
-		} else {
-			fact("Not subscribed".into()).text_color(on_surface.alpha(0.58))
-		}
+			.type_style(type_scale.title_small)
+			.font_weight(FontWeight::EXTRA_BOLD)
+			.text_color(scheme.on_surface)
+			.child(format!("{} followers", compact_count(followers)))
 	});
+	let subscription = is_subscribed.map(|is_subscribed| subscription(is_subscribed, window, cx));
 	panel(window, cx)
 		.child(identity(channel, window, cx))
 		.children(description)
@@ -56,36 +42,24 @@ pub fn channel_header(
 			div()
 				.flex()
 				.flex_wrap()
-				.gap_x(spacing::LG)
-				.gap_y(spacing::XS)
+				.items_center()
+				.gap_x(spacing::MD)
+				.gap_y(spacing::SM)
 				.children(followers)
 				.children(subscription),
 		)
 		.child(div().flex().child(follow_button))
 }
 
-/// The channel's picture, name and whether it is live.
+/// The channel's picture, with a badge over it while it is live, its name, and what it streams.
 fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 	let scheme = color_scheme(window, cx);
-	let on_surface = Hsla::from(scheme.on_surface);
 	let name = name(&channel.user);
-	let is_live = channel.stream.is_some();
-	let (status, status_color) = if is_live {
-		("Live now", live_red().into())
-	} else {
-		("Offline", on_surface.alpha(0.58))
-	};
-	// The card of the stream has the title while the channel is live.
-	let offline_title = nonblank(channel.title.as_ref()).filter(|_| !is_live);
 	let badge = channel.user.is_partner.then(|| {
 		div()
 			.flex_none()
 			.accessibility(|badge| badge.label("Verified"))
-			.child(
-				verified_icon()
-					.size(px(18.))
-					.text_color(scheme.primary.alpha(0.72)),
-			)
+			.child(verified_icon().size(px(20.)).text_color(scheme.primary))
 	});
 	let name_line = div()
 		.flex()
@@ -96,18 +70,22 @@ fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 				.min_w_0()
 				.type_style(Theme::global(cx).typography.title_large)
 				.font_weight(FontWeight::BLACK)
-				.text_color(on_surface)
+				.text_color(scheme.on_surface)
 				.truncate()
 				.child(name.clone()),
 		)
 		.children(badge);
 	let avatar = AvatarRing::new(name, AVATAR)
 		.image_url(channel.user.profile_image_url.clone().map(Into::into))
-		.live(is_live);
+		.live_badge(channel.stream.is_some());
+	let status = match &channel.stream {
+		Some(stream) => live_status(stream, window, cx),
+		None => offline_status(channel, window, cx),
+	};
 	div()
 		.flex()
 		.items_center()
-		.gap(spacing::MD)
+		.gap(spacing::LG)
 		.child(
 			div()
 				.flex_none()
@@ -122,43 +100,112 @@ fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 				.min_w_0()
 				.gap(spacing::XS)
 				.child(name_line)
-				.child(
-					div()
-						.type_style(typography::STATUS)
-						.text_color(status_color)
-						.child(status),
-				)
-				.children(offline_title.map(|title| {
-					div()
-						.type_style(typography::CARD_TITLE)
-						.text_color(on_surface.alpha(0.58))
-						.line_clamp(2)
-						.text_ellipsis()
-						.child(title)
-				})),
+				.child(status),
 		)
+}
+
+/// What `stream` is in and how many watch it, as in "Chess with 1.2K viewers".
+fn live_status(stream: &Stream, window: &Window, cx: &App) -> Div {
+	let scheme = color_scheme(window, cx);
+	let category = stream.game.as_ref().map(|game| game.name.clone());
+	let viewers = stream.viewers_count.map(|count| {
+		let noun = if count == 1 { "viewer" } else { "viewers" };
+		let viewers = format!("{} {noun}", compact_count(count));
+		if category.is_some() {
+			format!("with {viewers}")
+		} else {
+			viewers
+		}
+	});
+	div()
+		.flex()
+		.flex_wrap()
+		.gap_x(spacing::XS)
+		.children(
+			category.map(|category| status_text(category, window, cx).text_color(scheme.primary)),
+		)
+		.children(viewers.map(|viewers| status_text(viewers, window, cx)))
+}
+
+/// That the channel is offline, and the title of its last stream.
+fn offline_status(channel: &Channel, window: &Window, cx: &App) -> Div {
+	let title = nonblank(channel.title.as_ref()).map(|title| {
+		div()
+			.type_style(typography::CARD_TITLE)
+			.text_color(color_scheme(window, cx).on_surface_variant)
+			.line_clamp(2)
+			.text_ellipsis()
+			.child(title)
+	});
+	div()
+		.flex()
+		.flex_col()
+		.gap(spacing::XS)
+		.child(status_text("Offline", window, cx))
+		.children(title)
+}
+
+fn status_text(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
+	div()
+		.type_style(typography::STATUS)
+		.font_weight(FontWeight::BOLD)
+		.text_color(color_scheme(window, cx).on_surface_variant)
+		.child(text.into())
+}
+
+/// A pill that says whether the user is subscribed to the channel.
+fn subscription(is_subscribed: bool, window: &Window, cx: &App) -> Div {
+	let scheme = color_scheme(window, cx);
+	let (label, container, content) = if is_subscribed {
+		(
+			"Subscribed",
+			scheme.secondary_container,
+			scheme.on_secondary_container,
+		)
+	} else {
+		(
+			"Not subscribed",
+			scheme.surface_container_high,
+			scheme.on_surface_variant,
+		)
+	};
+	div()
+		.flex()
+		.items_center()
+		.gap(spacing::XS)
+		.px(spacing::MD)
+		.py(px(6.))
+		.rounded(radius::PILL)
+		.bg(container)
+		.type_style(Theme::global(cx).typography.label_large)
+		.text_color(content)
+		.when(is_subscribed, |pill| {
+			pill.child(STAR.filled().size(px(18.)).text_color(content))
+		})
+		.child(label)
 }
 
 /// The placeholder of a [`channel_header`] while the channel loads.
 pub fn channel_header_skeleton(window: &Window, cx: &App) -> Div {
+	let line = |width: f32, height: f32| Skeleton::new().w(px(width)).h(px(height)).rounded_full();
 	panel(window, cx)
 		.child(
 			div()
 				.flex()
 				.items_center()
-				.gap(spacing::MD)
+				.gap(spacing::LG)
 				.child(Skeleton::new().flex_none().size(AVATAR).rounded_full())
 				.child(
 					div()
 						.flex()
 						.flex_col()
 						.gap(spacing::SM)
-						.child(Skeleton::new().w(px(132.)).h(px(20.)))
-						.child(Skeleton::new().w(px(72.)).h(px(14.))),
+						.child(line(132., 22.))
+						.child(line(168., 14.)),
 				),
 		)
-		.child(Skeleton::new().w(px(220.)).h(px(16.)))
-		.child(Skeleton::new().w(px(104.)).h(px(14.)))
+		.child(line(220., 16.))
+		.child(line(104., 16.))
 		.child(follow_button_skeleton())
 }
 
@@ -171,17 +218,15 @@ pub fn follow_button_skeleton() -> Skeleton {
 		.rounded_full()
 }
 
+/// The card that the header is on: a tone apart from the page behind it, with no border.
 fn panel(window: &Window, cx: &App) -> Div {
-	let scheme = color_scheme(window, cx);
 	div()
 		.flex()
 		.flex_col()
-		.gap(spacing::MD)
-		.p(spacing::LG)
-		.rounded(radius::LG)
-		.border_1()
-		.border_color(scheme.outline_variant.alpha(0.42))
-		.bg(scheme.surface)
+		.gap(spacing::LG)
+		.p(spacing::XL)
+		.rounded(radius::XL)
+		.bg(color_scheme(window, cx).surface_container_low)
 }
 
 /// The name to show for `user`: their display name, or else their login.

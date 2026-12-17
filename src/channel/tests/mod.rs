@@ -258,6 +258,8 @@ fn a_live_channel_opens_its_stream_and_its_videos() {
 		.until(|screen| screen.texts().contains(&"ANN") && screen.texts().contains(&FOLLOWING));
 
 	for text in [
+		"Food",
+		"with 7K viewers",
 		"Live now",
 		"Cooks with fire",
 		"12.3K followers",
@@ -278,7 +280,7 @@ fn a_live_channel_opens_its_stream_and_its_videos() {
 	assert!(!page.screen.says("Dinner"), "the title is the stream's");
 	assert_eq!(page.videos(), ["Video v1", "Video v2"]);
 	let age = page.screen.texts();
-	assert!(age.iter().any(|text| text.ends_with("years ago · Food")));
+	assert!(age.iter().any(|text| text.ends_with("years ago")));
 
 	page.screen.tap("Grilling now");
 	page.screen.tap("Video v2");
