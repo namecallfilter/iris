@@ -1,19 +1,19 @@
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('back goes from another tab to the first one, then leaves the app', async ({ app, device }) => {
+test('back goes from another tab to the first one, then leaves the app', async ({ app, device, screen }) => {
   await device.installApp();
   await app.open();
 
-  // DroidSim gives the engine no text or test tags of the app's views: https://github.com/namecallfilter/gpui-native/issues/633
-  const followingTitle = device.locator('role=textnodeview').first();
-  const settingsIcon = device.locator('role=svgnodeview').last();
-  await expect(followingTitle).toBeVisible();
-  await settingsIcon.tap();
-  await expect(followingTitle).toBeHidden();
+  const welcome = screen.getByText('Welcome to Iris');
+  await expect(welcome).toBeVisible();
+  // The title of a tab's hidden screen says the same as the tab.
+  await screen.getByText('Settings', { visible: true }).tap();
+  await expect(screen.getByText('Appearance')).toBeVisible();
+  await expect(welcome).toBeHidden();
 
   await device.back();
-  await expect(followingTitle).toBeVisible();
+  await expect(welcome).toBeVisible();
   await device.back();
   const hasLeft = () => device.foregroundApp().then(() => false, () => true);
   await expect.poll(hasLeft).toBe(true);
@@ -23,23 +23,21 @@ test('Browse and the login open from the Following tab, and back returns to it',
   await device.installApp();
   await app.open();
 
-  const followingTitle = device.locator('role=textnodeview').first();
-  const icons = device.locator('role=svgnodeview');
-  const settingsIcon = icons.last();
-  await expect(followingTitle).toBeVisible();
-  // Browse is hidden with as many icons as it has loaded, so its tab is counted from the last icon.
-  await expect(screen.getByLabel('Loading')).toHaveCount(0);
-  await icons.nth((await icons.count()) - 2).tap();
-  await expect(followingTitle).toBeHidden();
-  await expect(settingsIcon).toBeVisible();
+  const welcome = screen.getByText('Welcome to Iris');
+  const settingsTab = screen.getByText('Settings', { visible: true });
+  await expect(welcome).toBeVisible();
+  await screen.getByText('Browse', { visible: true }).tap();
+  await expect(screen.getByText('Search Twitch')).toBeVisible();
+  await expect(welcome).toBeHidden();
+  await expect(settingsTab).toBeVisible();
   await device.back();
-  await expect(followingTitle).toBeVisible();
+  await expect(welcome).toBeVisible();
 
-  const loginIcon = icons.first();
-  await loginIcon.tap();
-  await expect(followingTitle).toBeHidden();
-  await expect(settingsIcon).toBeHidden();
+  await screen.getByText('Log in with Twitch').tap();
+  await expect(screen.getByText('Sign in')).toBeVisible();
+  await expect(welcome).toBeHidden();
+  await expect(settingsTab).toBeHidden();
   await device.back();
-  await expect(followingTitle).toBeVisible();
-  await expect(settingsIcon).toBeVisible();
+  await expect(welcome).toBeVisible();
+  await expect(settingsTab).toBeVisible();
 });

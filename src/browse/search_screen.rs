@@ -93,8 +93,8 @@ impl SearchScreen {
 		self.query = query.clone();
 		let is_blank = query.is_empty();
 		let client = self.client.clone();
-		// The header slides by the offset of the feed's list, which stands still once the hint is in
-		// the list's place, so each query has a feed that starts at its top.
+		// The header slides as the feed's list scrolls, and stands still once the hint is in the
+		// list's place, so each query has a feed that starts at its top.
 		self.categories = cx.new(|cx| {
 			let mut categories = Feed::new(client, CategorySearch { query }, cx);
 			if !is_blank {

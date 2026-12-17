@@ -436,7 +436,7 @@ fn a_list_far_from_its_top_has_a_button_back() {
 }
 
 #[test]
-fn the_header_slides_out_by_its_height_while_the_list_is_off_its_top() {
+fn the_header_slides_out_by_its_height_as_the_list_scrolls_down_and_back_as_it_scrolls_up() {
 	let (mut screen, _) = list_screen(|_| Task::ready(()));
 	let measured = screen.only(|view| view.is(PropId::ReportsLayout));
 	screen.app.laid_out(
@@ -447,13 +447,11 @@ fn the_header_slides_out_by_its_height_while_the_list_is_off_its_top() {
 	let header = screen.only(|view| view.slides.is_some_and(|(_, y)| y <= 0.));
 	let (value, hidden) = screen.view(header).slides.unwrap();
 	assert_eq!(hidden, -64.);
-	assert_eq!(
-		screen.sources[&value],
-		ValueSource::ScrollOffset {
-			axis: Axis::Vertical
-		},
-		"jumps, and rows that go away, move no other value"
-	);
+	assert_eq!(screen.sources[&value], ValueSource::ScrollMovement {
+		axis: Axis::Vertical,
+		min: 0.,
+		max: 64.
+	});
 }
 
 #[test]
