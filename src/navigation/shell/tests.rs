@@ -230,13 +230,19 @@ fn settle(screen: &mut Screen) {
 }
 
 /// What stands in for Twitch says: every channel has the past broadcast 7, the user follows the
-/// live channel 1 and the channel 2, and Ann is live with Chess. It has no streams or videos to
-/// play, and no chat but a quiet one.
+/// live channel 1 and the channel 2, every channel but `stranger` says that the user follows it,
+/// no other follow goes through, and Ann is live with Chess. It has no streams or videos to play,
+/// and no chat but a quiet one.
 fn answer(request: &Request) -> Reply {
 	if let Some(chat) = quiet_channel(request) {
 		return chat;
 	}
+	let login = request.body["variables"]["login"].as_str();
 	let data = match operation(request) {
+		"ChatAccess" | "ChannelSubscription" if login == Some("stranger") => {
+			return channel_page::standing(request, &Fan::No).unwrap();
+		}
+		"FollowUser" => return channel_page::follow_answer(&json!({"code": "FOLLOW_LIMIT"})),
 		"PlaybackAccessToken"
 		| "Users"
 		| "VideoDetails"
@@ -255,8 +261,7 @@ fn answer(request: &Request) -> Reply {
 		"FollowedLiveUsers" => return following::live(&["1"]),
 		"FollowedUsers" => return following::followed(["1", "2"], None),
 		"ChannelDetails" => {
-			let login = request.body["variables"]["login"].as_str().unwrap();
-			return channel_page::details(&channel_page::channel(login, &["7"]));
+			return channel_page::details(&channel_page::channel(login.unwrap(), &["7"]));
 		}
 		_ => {
 			return channel_page::standing(request, &Fan::Follower)
@@ -581,6 +586,28 @@ fn signing_in_and_out_reaches_every_screen() {
 	launched.until_says("Sign in to follow");
 	launched.back();
 	assert!(launched.screen.says("Welcome to Iris"));
+}
+
+#[test]
+fn a_channel_s_snackbar_shows_above_the_navigation_bar() {
+	let phone = Environment {
+		viewport_size: size(px(412.), px(915.)),
+		..Environment::default()
+	};
+	let message = "Could not follow the channel. Twitch answered with an error.";
+	let mut launched = Launched::new();
+	launched.turn(&phone);
+	launched.sign_in("ann");
+	launched.push(channel("stranger"));
+	launched.open("Follow");
+	launched.until_says(message);
+
+	let snackbar = launched.screen.only(|view| view.text == message);
+	let snackbar = launched.screen.area(&phone, snackbar);
+	for tab in launched.bar() {
+		let tab = launched.screen.area(&phone, tab);
+		assert!(snackbar.bottom <= tab.top, "{snackbar:?} covers {tab:?}");
+	}
 }
 
 #[test]

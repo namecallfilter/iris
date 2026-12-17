@@ -158,7 +158,7 @@ pub(crate) struct Area {
 	pub left: f32,
 	pub top: f32,
 	right: f32,
-	bottom: f32,
+	pub bottom: f32,
 }
 
 impl Area {

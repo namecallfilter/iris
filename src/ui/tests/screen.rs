@@ -147,6 +147,30 @@ impl View {
 	}
 }
 
+/// What a host lays out: what does not fit of each text apart from what overlaps it, where each text
+/// is, and where each view is.
+struct LaidOut<'a> {
+	misfits: Vec<String>,
+	texts: Vec<Placement<'a>>,
+	areas: HashMap<NodeId, Area>,
+}
+
+/// Measures the views that the host itself measures, as a host in which fonts are `font_scale`
+/// times their size does.
+fn measure(
+	views: &HashMap<NodeId, View>, font_scale: f32,
+) -> impl FnMut(NodeId, Size<Constraint>) -> Size<f32> {
+	move |node, constraints| {
+		let view = &views[&node];
+		match view.kind {
+			Some(NodeKind::Text | NodeKind::TextInput) => {
+				view.font.measure(&view.text, font_scale, constraints)
+			}
+			_ => Size::default(),
+		}
+	}
+}
+
 /// A view to lay out, where the view that it is in starts in the window, and what of the window
 /// the views around it leave it.
 #[derive(Debug, Clone, Copy)]
@@ -473,7 +497,9 @@ impl Screen {
 	/// cut short, that runs out of a view around it that does not scroll, that has to break up a
 	/// word, or that overlaps another, with every list scrolled to its start.
 	pub fn misfits(&mut self, environment: &Environment) -> Vec<String> {
-		let (mut misfits, texts) = self.lay_out(environment);
+		let LaidOut {
+			mut misfits, texts, ..
+		} = self.lay_out(environment);
 		misfits.extend(overlaps(&texts));
 		misfits
 	}
@@ -481,7 +507,7 @@ impl Screen {
 	/// Whether the one text shown that says `text` shows whole where a host in `environment` lays
 	/// it out, with every list and every view that scrolls at its start.
 	pub fn shows_whole(&mut self, environment: &Environment, text: &str) -> bool {
-		let (_, texts) = self.lay_out(environment);
+		let texts = self.lay_out(environment).texts;
 		let says = texts.iter().filter(|placement| placement.text == text);
 		let [placement] = says.collect::<Vec<_>>()[..] else {
 			panic!("one text shown says {text:?}");
@@ -489,9 +515,14 @@ impl Screen {
 		placement.shows.holds(placement.area)
 	}
 
-	/// Lays out what is shown as a host in `environment` does, and gives what does not fit of each
-	/// text apart from what overlaps it, and where each text is.
-	fn lay_out(&mut self, environment: &Environment) -> (Vec<String>, Vec<Placement<'_>>) {
+	/// Where the view `node` is in the window, where a host in `environment` lays it out, with every
+	/// list and every view that scrolls at its start.
+	pub fn area(&mut self, environment: &Environment, node: NodeId) -> Area {
+		self.lay_out(environment).areas[&node]
+	}
+
+	/// Lays out what is shown as a host in `environment` does.
+	fn lay_out(&mut self, environment: &Environment) -> LaidOut<'_> {
 		let font_scale = environment.font_scale;
 		let Self {
 			views,
@@ -507,15 +538,7 @@ impl Screen {
 		for (&node, _) in texts {
 			layout.measure_again(node);
 		}
-		let mut measure = |node: NodeId, constraints: Size<Constraint>| {
-			let view = &views[&node];
-			match view.kind {
-				Some(NodeKind::Text | NodeKind::TextInput) => {
-					view.font.measure(&view.text, font_scale, constraints)
-				}
-				_ => Size::default(),
-			}
-		};
+		let mut measure = measure(views, font_scale);
 		let window = Size {
 			width: Some(f32::from(environment.viewport_size.width)),
 			height: Some(f32::from(environment.viewport_size.height)),
@@ -525,6 +548,7 @@ impl Screen {
 
 		let mut misfits = Vec::new();
 		let mut texts = Vec::new();
+		let mut areas = HashMap::new();
 		let root = root.expect("the app shows a window");
 		let mut waiting = vec![Placed {
 			node: root,
@@ -553,6 +577,7 @@ impl Screen {
 				_ => placed,
 			};
 			let area = Area::of(frame, placed.origin);
+			areas.insert(placed.node, area);
 			let shows = placed.clip.map_or(area, |clip| clip.and(area));
 			if view.kind == Some(NodeKind::Text) {
 				let text = view.text.as_str();
@@ -593,7 +618,11 @@ impl Screen {
 				});
 			}
 		}
-		(misfits, texts)
+		LaidOut {
+			misfits,
+			texts,
+			areas,
+		}
 	}
 
 	/// The targets of the animations that the host was given since the last call.
