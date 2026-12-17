@@ -316,6 +316,7 @@ impl ChatPanel {
 			.size_full()
 			.items_center()
 			.justify_center()
+			.px(spacing::LG)
 			.child(content)
 			.into_any_element()
 	}
