@@ -25,7 +25,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.SocketException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -40,7 +39,8 @@ class PlayerPluginTest {
 		val playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts#prefetch\n#EXT-X-ENDLIST\n"
 		val segment = instrumentation.context.assets.open("segment.ts").use { it.readBytes() }
 		ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { server ->
-			thread { serve(server, mapOf("/media.m3u8" to playlist.toByteArray(), "/segment.ts" to segment)) }
+			val files = mapOf("/media.m3u8" to playlist.toByteArray(), "/segment.ts" to segment)
+			thread { serve(server) { path, _ -> files.getValue(path) } }
 			ActivityScenario.launch(GpuiActivity::class.java).use {
 				val uri = "http://127.0.0.1:${server.localPort}/media.m3u8"
 				val ended = CompletableFuture<Long>()
@@ -116,26 +116,6 @@ class PlayerPluginTest {
 				SystemClock.sleep(50)
 			}
 			assertFalse("the app keeps its activity", activity.isDestroyed)
-		}
-	}
-
-	private fun serve(server: ServerSocket, files: Map<String, ByteArray>) {
-		while (true) {
-			val connection = try {
-				server.accept()
-			} catch (_: SocketException) {
-				return
-			}
-			connection.use {
-				val request = it.getInputStream().bufferedReader()
-				val path = request.readLine().split(" ")[1]
-				request.lineSequence().takeWhile(String::isNotEmpty).forEach { _ -> }
-				val file = files.getValue(path)
-				val out = it.getOutputStream()
-				out.write("HTTP/1.1 200 OK\r\nContent-Length: ${file.size}\r\nConnection: close\r\n\r\n".toByteArray())
-				out.write(file)
-				out.flush()
-			}
 		}
 	}
 }

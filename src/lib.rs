@@ -13,6 +13,8 @@ pub mod player;
 pub mod settings;
 pub mod ui;
 
+use std::io;
+
 use gpui::material_symbols::MaterialSymbols;
 use gpui::native::{SystemBarIcons, WindowExt};
 use gpui::prelude::*;
@@ -30,9 +32,22 @@ use crate::settings::PreferencesStore;
 #[gpui::native::main]
 fn main() {
 	Application::new().with_assets(MaterialSymbols).run(|cx| {
-		let twitch = TwitchClient::new().expect("the system can start a thread for the client");
+		let twitch = twitch_client().expect("the system can start a thread for the client");
 		open(twitch, cx).detach_and_log_err(cx);
 	});
+}
+
+/// The client of Twitch, or, in a debug build, of the server that the instrumentation tests stand in
+/// for Twitch with, so that they run offline.
+fn twitch_client() -> io::Result<TwitchClient> {
+	#[cfg(debug_assertions)]
+	{
+		use std::env;
+		if let Ok(endpoint) = env::var("IRIS_TWITCH_ENDPOINT") {
+			return TwitchClient::with_endpoint(&endpoint);
+		}
+	}
+	TwitchClient::new()
 }
 
 /// Root view of the Iris application.
