@@ -22,6 +22,7 @@ pub struct Phone {
 	pub host: Host,
 	/// `None` once the app has dropped it.
 	pub controller: Option<Entity<PlayerController>>,
+	pub client: TwitchClient,
 	preferences: Entity<PreferencesStore>,
 	twitch: Server,
 	events: Rc<RefCell<Vec<PlayerEvent>>>,
@@ -31,19 +32,7 @@ pub struct Phone {
 impl Phone {
 	/// A phone with the app in front, which plays nothing.
 	pub fn new() -> Self {
-		Self::with_twitch(Server::start(|request| {
-			Reply::data(&if request.body["variables"]["isLive"] == true {
-				json!({
-					"streamPlaybackAccessToken": {
-						"value": TOKEN,
-						"signature": SIGNATURE,
-						"authorization": {"isForbidden": false, "forbiddenReasonCode": "NONE"},
-					},
-				})
-			} else {
-				json!({"videoPlaybackAccessToken": {"value": TOKEN, "signature": SIGNATURE}})
-			})
-		}))
+		Self::with_twitch(Server::start(access_token))
 	}
 
 	pub fn with_twitch(twitch: Server) -> Self {
@@ -51,13 +40,13 @@ impl Phone {
 		let client = TwitchClient::with_endpoint(&twitch.endpoint).unwrap();
 		let events: Rc<RefCell<Vec<PlayerEvent>>> = Rc::default();
 		let heard = Rc::clone(&events);
+		let used = client.clone();
 		let (preferences, controller, subscription) = host.app.update(|cx| {
 			let preferences = cx.new(|_| PreferencesStore::default());
 			let mut controller = None;
 			cx.open_window(WindowOptions::default(), |window: &mut Window, cx| {
-				controller = Some(
-					cx.new(|cx| PlayerController::new(client, preferences.clone(), window, cx)),
-				);
+				controller =
+					Some(cx.new(|cx| PlayerController::new(used, preferences.clone(), window, cx)));
 				cx.new(|_| Empty)
 			})
 			.unwrap();
@@ -70,6 +59,7 @@ impl Phone {
 		let mut phone = Self {
 			host,
 			controller: Some(controller),
+			client,
 			preferences,
 			twitch,
 			events,
@@ -170,6 +160,21 @@ impl Phone {
 		let sessions = self.host.calls("set_media_session");
 		sessions.last().expect("the app tells of a media session")["session"].clone()
 	}
+}
+
+/// Lets the user watch the stream or video that they ask for.
+pub fn access_token(request: &Request) -> Reply {
+	Reply::data(&if request.body["variables"]["isLive"] == true {
+		json!({
+			"streamPlaybackAccessToken": {
+				"value": TOKEN,
+				"signature": SIGNATURE,
+				"authorization": {"isForbidden": false, "forbiddenReasonCode": "NONE"},
+			},
+		})
+	} else {
+		json!({"videoPlaybackAccessToken": {"value": TOKEN, "signature": SIGNATURE}})
+	})
 }
 
 pub fn live(channel: &str) -> Program {

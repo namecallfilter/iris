@@ -11,6 +11,7 @@ mod host;
 mod latency;
 mod program;
 mod speed;
+mod watch_time;
 
 #[cfg(test)]
 mod tests;
