@@ -44,6 +44,9 @@ pub struct HlsStatus {
 	pub ad_cues: Vec<AdCue>,
 	/// The part of a video that the playlists list now, or `None` if they list the whole.
 	pub video_part: Option<VideoPart>,
+	/// When what a low-latency stream starts with now was recorded, in milliseconds since the Unix
+	/// epoch.
+	pub live_start_ms: Option<i64>,
 }
 
 #[derive(Debug, Error)]
@@ -255,7 +258,13 @@ impl Playback {
 		Ok(match self.stream.kind {
 			StreamKind::Live {
 				low_latency: true, ..
-			} => playlist.render_low_latency(),
+			} => {
+				let start = playlist.live_start_ms();
+				self.status.send_if_modified(|status| {
+					mem::replace(&mut status.live_start_ms, start) != start
+				});
+				playlist.render_low_latency()
+			}
 			StreamKind::Live { .. } => playlist.render(),
 			StreamKind::Vod { start } => {
 				let part = playlist.video_part();

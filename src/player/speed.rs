@@ -48,9 +48,7 @@ pub(super) struct SpeedControl {
 /// The latency below which the stream would stop for loading. All are in seconds.
 #[derive(Debug)]
 struct SafeLatency {
-	/// The latency that nothing loaded ahead would have now, as far as that is known.
-	latest: f32,
-	/// The same, or more if it was just more.
+	/// The latency that nothing loaded ahead would have, or more if it was just more.
 	floor: f32,
 	/// How much that varies.
 	deviation: f32,
@@ -68,7 +66,6 @@ impl SafeLatency {
 		let smooth = |past: f32, new: f32| past * memory + new * (1. - memory);
 		self.floor = floor.max(smooth(self.floor, floor));
 		self.deviation = smooth(self.deviation, (floor - self.floor).abs());
-		self.latest = floor;
 		self.at = now;
 	}
 }
@@ -83,17 +80,10 @@ impl SpeedControl {
 	}
 
 	/// The latency that the control aims for.
-	fn target(&self) -> Duration {
+	pub(super) fn target(&self) -> Duration {
 		let safe = self.safe.as_ref();
 		let safe = safe.map_or(0., |safe| safe.floor + 3. * safe.deviation);
 		Duration::from_secs_f32(safe.max(IDEAL_LATENCY))
-	}
-
-	/// The lowest latency that the stream can go to at once and then play on.
-	pub(super) fn nearest(&self) -> Duration {
-		let latest = self.safe.as_ref().map_or(0., |safe| safe.latest);
-		let playable = latest + LOW_LATENCY_BUFFERING.for_playback.as_secs_f32();
-		Duration::from_secs_f32(playable.max(IDEAL_LATENCY))
 	}
 
 	/// Adjusts to the stream, which plays on with `latency` and with `ahead` loaded. Returns the new
@@ -104,7 +94,6 @@ impl SpeedControl {
 		let latency = latency.as_secs_f32();
 		self.safe
 			.get_or_insert(SafeLatency {
-				latest: 0.,
 				floor: 0.,
 				deviation: 0.,
 				at: now,
@@ -266,16 +255,17 @@ mod tests {
 	}
 
 	#[test]
-	fn can_go_to_the_live_edge_soon_after_the_connection_was_gone() {
-		let mut stream = Simulation::new(1.6);
-		stream.play(60, 0.9, 0.);
-		stream.control.suspend();
-		stream.latency = 7.;
-		stream.measured = 7.;
-		stream.ahead = LOW_LATENCY_BUFFERING.after_rebuffer.as_secs_f32();
-		stream.play(3, 0.9, 0.);
-		let nearest = stream.control.nearest().as_secs_f32();
-		assert!((1.6..2.5).contains(&nearest), "{nearest}");
+	fn catches_up_after_the_connection_was_gone() {
+		for latency in [7., 12., 22.] {
+			let mut stream = Simulation::new(1.6);
+			stream.play(60, 0.9, 0.2);
+			stream.control.suspend();
+			stream.latency = latency;
+			stream.measured = latency;
+			stream.ahead = LOW_LATENCY_BUFFERING.after_rebuffer.as_secs_f32();
+			stream.play(300, 0.9, 0.2);
+			stream.assert_latency(1.6);
+		}
 	}
 
 	#[test]

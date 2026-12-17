@@ -122,12 +122,27 @@ impl MediaPlaylist {
 			.filter_map(|line| AdCue::parse(tag_value(line, DATE_RANGE)?))
 	}
 
+	fn value(&self, tag: &str) -> Option<&str> {
+		self.text.lines().find_map(|line| tag_value(line, tag))
+	}
+
+	/// When the first segment starts, in milliseconds since the Unix epoch.
+	fn start_ms(&self) -> Option<i64> {
+		epoch_ms(self.value(PROGRAM_DATE_TIME)?)
+	}
+
+	/// When the [live edge](Self::low_latency_start_seconds) is, in milliseconds since the Unix
+	/// epoch.
+	pub(super) fn live_start_ms(&self) -> Option<i64> {
+		let into_playlist = Duration::try_from_secs_f64(self.low_latency_start_seconds()?).ok()?;
+		Some(self.start_ms()? + i64::try_from(into_playlist.as_millis()).ok()?)
+	}
+
 	/// The part of a video that the playlist lists, or `None` if it lists the whole.
 	pub(super) fn video_part(&self) -> Option<VideoPart> {
-		let value = |tag| self.text.lines().find_map(|line| tag_value(line, tag));
-		let seconds = |tag| Duration::try_from_secs_f64(value(tag)?.trim().parse().ok()?).ok();
+		let seconds = |tag| Duration::try_from_secs_f64(self.value(tag)?.trim().parse().ok()?).ok();
 		Some(VideoPart {
-			start_ms: epoch_ms(value(PROGRAM_DATE_TIME)?)?,
+			start_ms: self.start_ms()?,
 			offset: seconds(VIDEO_OFFSET)?,
 			duration: seconds(VIDEO_DURATION)?,
 		})
@@ -299,6 +314,8 @@ fn read_sequence(value: &str, is_stated: &mut bool) -> Result<(), PlaylistError>
 
 #[cfg(test)]
 mod tests {
+	use jiff::Timestamp;
+
 	use super::*;
 
 	const LIVE: &str = "\
@@ -415,6 +432,9 @@ https://cdn.example.com/segment-43.ts#prefetch
 		let rendered = parse(&stated).unwrap().render_low_latency();
 		assert!(rendered.contains("#EXT-X-START:TIME-OFFSET=3.500,PRECISE=YES\n"));
 		assert_eq!(rendered.matches(START).count(), 1);
+		let start: Timestamp = "2026-07-28T12:00:03.5Z".parse().unwrap();
+		let start_ms = parse(&stated).unwrap().live_start_ms();
+		assert_eq!(start_ms, Some(start.as_millisecond()));
 	}
 
 	#[test]

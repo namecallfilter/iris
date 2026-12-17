@@ -213,19 +213,40 @@ fn seeks_to_the_live_edge_never_go_back() {
 	assert_eq!(stream.host.take_calls(), ["seek_to_live"]);
 
 	stream.tells(Duration::from_secs(8));
-	stream.host.playback["buffered_millis"] = json!(63_000);
 	stream.plays_behind(Duration::from_secs(5));
 	stream.host.take_calls();
 	stream.host.playback["position_millis"] = json!(62_000);
 	seek(&mut stream);
-	// From 8 seconds behind with 3 of them loaded, to where 1 of those is left.
+	// From 8 seconds behind to where 2 seconds that are loaded ahead allow, of at least 6 seconds.
 	let position = stream.host.calls("seek_to")[0]["millis"].as_u64().unwrap();
-	assert!((63_900..=64_500).contains(&position), "{position}");
+	assert!((63_000..=65_000).contains(&position), "{position}");
 	stream.host.take_calls();
 
 	// It is there now.
 	seek(&mut stream);
 	assert_eq!(stream.host.take_calls(), [""; 0]);
+}
+
+#[test]
+fn a_seek_to_the_live_edge_leaves_what_is_loaded_after_the_connection_was_gone() {
+	// Media3 starts this 1.5 seconds into the playlist, which is 4.5 seconds behind.
+	let playlist_start = Timestamp::now() - Duration::from_secs(6);
+	let mut stream = Stream::new(
+		true,
+		&format!("#EXT-X-PROGRAM-DATE-TIME:{playlist_start}\n#EXT-X-TWITCH-PREFETCH:2.ts\n"),
+	);
+	let mut seek = |behind| {
+		stream.tells(Duration::from_secs(behind));
+		stream.plays_behind(Duration::from_secs(behind));
+		stream.host.take_calls();
+		stream.update(|engine, cx| engine.seek_to_live(cx));
+		stream.host.run();
+		stream.host.take_calls()
+	};
+	assert_eq!(seek(20), ["seek_to_live"]);
+	// The target is still further behind than these, and loading takes what a seek would gain.
+	assert_eq!(seek(6), [""; 0]);
+	assert_eq!(seek(3), [""; 0]);
 }
 
 /// When the part of the video starts that the playlists list, and the ad in it.

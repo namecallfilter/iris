@@ -22,6 +22,9 @@ const BEHIND_LIVE_WINDOW: i32 = 1002;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// A seek to the live edge by less than this is not worth the pause that it takes.
 const MIN_LIVE_SEEK: Duration = Duration::from_millis(100);
+/// The same for a seek to where Media3 starts a stream. That place moves on by a segment of two
+/// seconds at a time, and the player loads for about a second there.
+const MIN_RESTART: Duration = Duration::from_secs(3);
 /// How far a video can play on between two times that the player tells where it is.
 const MAX_STEP: Duration = Duration::from_secs(2);
 
@@ -203,12 +206,18 @@ impl Engine {
 		let Some((latency, speed)) = measured.zip(self.speed.as_ref()) else {
 			return tell(cx, self.player.seek_to_live(cx));
 		};
-		// Closer than where Media3 starts a stream, which can be further behind than this is.
-		let nearest = speed.nearest();
-		let Some(behind) = latency.checked_sub(nearest).filter(|b| *b > MIN_LIVE_SEEK) else {
+		let target = speed.target();
+		let behind = latency.saturating_sub(target);
+		// Media3 starts a stream further behind than a good connection allows. But the target can be
+		// further behind still, such as just after the connection was gone.
+		if (self.behind_live_start()).is_some_and(|start| start > behind.max(MIN_RESTART)) {
+			self.measurement = None;
+			return tell(cx, self.player.seek_to_live(cx));
+		}
+		if behind <= MIN_LIVE_SEEK {
 			return;
-		};
-		self.measurement = Some(Measurement::new(nearest, now));
+		}
+		self.measurement = Some(Measurement::new(target, now));
 		let (player, playback) = (self.player, self.player.playback(cx));
 		cx.spawn(async move |_, cx| {
 			// The position is from the start of what the stream still has, which moves on.
@@ -216,6 +225,16 @@ impl Engine {
 			cx.update(|cx| player.seek_to(cx, position + behind)).await
 		})
 		.detach_and_log_err(cx);
+	}
+
+	/// How far what plays is behind where Media3 starts the stream.
+	fn behind_live_start(&self) -> Option<Duration> {
+		let playback = self.playback.as_ref()?;
+		let playback_ms = recorded_at_ms(playback.live?, playback.position)?;
+		let start_ms = self.status.borrow().live_start_ms?;
+		u64::try_from(start_ms - playback_ms)
+			.ok()
+			.map(Duration::from_millis)
 	}
 
 	fn pick_video(&mut self, cx: &Context<Self>) {
