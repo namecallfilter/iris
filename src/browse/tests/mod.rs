@@ -694,6 +694,19 @@ fn a_recent_search_is_searched_for_again_until_the_user_clears_them() {
 }
 
 #[test]
+fn a_recent_search_can_be_removed_without_searching_for_it() {
+	let mut phone = Phone::search();
+	for query in ["chess", "go"] {
+		phone.type_text(query);
+		phone.submit(query);
+	}
+	phone.type_text("");
+	phone.screen.tap("Remove chess");
+	assert_eq!(phone.kept().recent_searches.queries(), ["go"]);
+	assert_eq!(phone.shown_of(&["go", "chess"]), ["go"]);
+}
+
+#[test]
 fn the_search_bar_is_back_once_the_query_is_empty() {
 	let mut phone = Phone::search();
 	let slid_by = |phone: &Phone| {

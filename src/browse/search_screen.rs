@@ -23,7 +23,9 @@ use super::mappers::{FoundChannel, found_channel};
 use super::search_results::{CategoryRow, ChannelRow, category_skeleton, channel_skeleton};
 use crate::api::{SearchChannels, TwitchClient};
 use crate::settings::{PreferencesStore, SearchHistory};
-use crate::ui::{LoadState, SectionBody, SectionHeader, color_scheme, radius, spacing};
+use crate::ui::{
+	LoadState, SectionBody, SectionHeader, SegmentedGroup, TintedIcon, color_scheme, spacing,
+};
 
 /// How long the query has to stay the same before it is sent.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -142,6 +144,22 @@ impl SearchScreen {
 		});
 	}
 
+	/// Takes `query` out of the recent searches.
+	fn forget_query(&self, query: &str, cx: &mut Context<Self>) {
+		self.preferences.update(cx, |preferences, cx| {
+			preferences.update(
+				|kept| {
+					let queries = kept.recent_searches.queries().iter();
+					let left: Vec<String> =
+						queries.filter(|other| *other != query).cloned().collect();
+					kept.recent_searches = SearchHistory::from(left);
+				},
+				cx,
+			);
+		});
+		cx.notify();
+	}
+
 	fn header(&self, cx: &Context<Self>) -> impl IntoElement {
 		let on_back = Rc::clone(&self.callbacks.on_back);
 		let back = IconButton::standard("back", "Back", ARROW_BACK.svg().auto_mirrored())
@@ -154,15 +172,19 @@ impl SearchScreen {
 			},
 		));
 		let bar = SearchBar::docked("search", &self.input, false, |_, _, _| {})
-			.w_full()
+			.flex_1()
+			.min_w_0()
 			.placeholder("Search channels or categories")
-			.leading_icon(back);
+			.leading_icon(SEARCH.svg().size(px(24.)));
 		let is_empty = self.input.read(cx).text().is_empty();
 		div()
 			.flex()
-			.justify_center()
-			.px(spacing::LG)
+			.items_center()
+			.gap(spacing::XS)
+			.pl(spacing::XS)
+			.pr(spacing::LG)
 			.pt(spacing::SM)
+			.child(back)
 			.child(if is_empty {
 				bar
 			} else {
@@ -190,14 +212,20 @@ impl SearchScreen {
 		});
 		let rows = recent.iter().map(|query| {
 			let query = SharedString::from(query);
-			let searched = query.clone();
+			let (searched, removed) = (query.clone(), query.clone());
+			let remove = IconButton::standard("remove", format!("Remove {query}"), CLOSE.svg())
+				.on_click(cx.listener(move |this, _, _, cx| {
+					cx.stop_propagation();
+					this.forget_query(&removed, cx);
+				}));
 			div()
 				.id(query.clone())
 				.flex()
 				.items_center()
-				.gap(spacing::MD)
-				.min_h(px(48.))
-				.rounded(radius::SM)
+				.gap(spacing::LG)
+				.min_h(px(64.))
+				.pl(spacing::LG)
+				.pr(spacing::XS)
 				.ripple(scheme.on_surface.alpha(0.1))
 				.accessibility(|row| row.role(Role::Button).click_label("Search again"))
 				.on_click(cx.listener(move |this, _, _, cx| {
@@ -205,13 +233,7 @@ impl SearchScreen {
 						.update(cx, |input, cx| input.replace_text(&searched, cx));
 					this.search(cx);
 				}))
-				.child(
-					HISTORY
-						.svg()
-						.flex_none()
-						.size(px(24.))
-						.text_color(scheme.on_surface_variant),
-				)
+				.child(TintedIcon::secondary(HISTORY.svg()))
 				.child(
 					div()
 						.flex_1()
@@ -221,6 +243,7 @@ impl SearchScreen {
 						.truncate()
 						.child(query),
 				)
+				.child(remove)
 		});
 		let header = div()
 			.flex()
@@ -243,8 +266,9 @@ impl SearchScreen {
 					div()
 						.px(spacing::LG)
 						.pt(CONTENT_TOP)
+						.pb(spacing::XXL)
 						.child(header)
-						.children(rows),
+						.child(SegmentedGroup::new().children(rows)),
 				)
 				.into_any_element(),
 		)
@@ -262,10 +286,10 @@ impl SearchScreen {
 			let rows = channels
 				.iter()
 				.map(|found| ChannelRow::new(found.clone(), callbacks.clone()));
-			let content = (!channels.is_empty()).then(|| div().children(rows));
+			let content = (!channels.is_empty()).then(|| SegmentedGroup::new().children(rows));
 			let body = SectionBody::new(
 				state.clone(),
-				skeletons(CHANNEL_SKELETONS, channel_skeleton),
+				SegmentedGroup::new().children((0..CHANNEL_SKELETONS).map(|_| channel_skeleton())),
 				"No matching channels.",
 			);
 			let this = this.clone();
@@ -290,7 +314,11 @@ impl SearchScreen {
 		feed_list(
 			&self.categories,
 			top,
-			|| skeletons(CATEGORY_SKELETONS, category_skeleton).into_any_element(),
+			|| {
+				div()
+					.children((0..CATEGORY_SKELETONS).map(|_| category_skeleton()))
+					.into_any_element()
+			},
 			"No matching categories.",
 			move |categories| {
 				let rows = categories
@@ -341,23 +369,18 @@ impl Render for SearchScreen {
 
 /// What is shown before there is a query, or any recent search.
 fn hint(window: &Window, cx: &App) -> Div {
-	let color = color_scheme(window, cx).on_surface_variant;
 	div().size_full().safe_area_padding_at(Sides::TOP).child(
 		div()
 			.flex()
 			.flex_col()
 			.items_center()
-			.gap(spacing::MD)
+			.gap(spacing::LG)
 			.pt(CONTENT_TOP + spacing::XXXL)
 			.px(spacing::XXL)
 			.type_style(Theme::global(cx).typography.body_large)
 			.text_center()
-			.text_color(color)
-			.child(SEARCH.svg().size(px(40.)).text_color(color))
+			.text_color(color_scheme(window, cx).on_surface_variant)
+			.child(TintedIcon::primary(SEARCH.svg()))
 			.child("Find channels and categories on Twitch."),
 	)
-}
-
-fn skeletons(count: usize, row: fn() -> Div) -> Div {
-	div().children((0..count).map(|_| row()))
 }

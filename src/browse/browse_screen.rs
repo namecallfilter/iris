@@ -144,6 +144,9 @@ impl BrowseScreen {
 		let preferences = self.preferences.clone();
 		move |window, cx| {
 			div()
+				.flex()
+				.flex_col()
+				.gap(spacing::SM)
 				.pt(LAYOUT.content_top(window))
 				.child(section_selector(section, &this))
 				.child(sort_selector(&feed, &preferences, cx))

@@ -2,25 +2,26 @@
 
 use std::rc::Rc;
 
-use gpui::components::{Theme, TypeStyleExt};
+use gpui::components::TypeStyleExt;
 use gpui::native::{
 	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
 };
 use gpui::prelude::*;
-use gpui::{App, Div, Pixels, ReadGlobal, Window, div, px, relative};
+use gpui::{App, Div, Pixels, Window, div, px, relative};
 
 use super::BrowseCallbacks;
 use super::mappers::FoundChannel;
 use crate::ui::{
-	AvatarRing, BrowseCategory, Skeleton, StreamChannel, color_scheme, live_dot, radius,
-	remote_image, sized_url, spacing, verified_icon,
+	AvatarRing, BrowseCategory, Skeleton, StreamChannel, color_scheme, compact_count, live_dot,
+	radius, remote_image, sized_url, spacing, typography, verified_icon,
 };
 
-const AVATAR: Pixels = px(42.);
-const BOX_ART_WIDTH: Pixels = px(96.);
+const AVATAR: Pixels = px(48.);
+const BOX_ART_WIDTH: Pixels = px(88.);
 
-/// A channel that a search found. A tap on it opens its stream if it is live, one on its picture
-/// the channel, and one on what it streams the category.
+/// A channel that a search found, as a row of a [`SegmentedGroup`](crate::ui::SegmentedGroup). A
+/// tap on it opens its stream if it is live, one on its picture the channel, and one on what it
+/// streams the category.
 #[derive(IntoElement)]
 pub(super) struct ChannelRow {
 	found: FoundChannel,
@@ -43,13 +44,8 @@ impl RenderOnce for ChannelRow {
 		} else {
 			"Open channel"
 		};
-		div()
+		channel_shell()
 			.id(channel.id.clone())
-			.flex()
-			.items_center()
-			.gap(spacing::LG)
-			.py(spacing::SM)
-			.rounded(radius::SM)
 			.ripple(on_surface.alpha(0.1))
 			.accessibility(|row| row.role(Role::Button).click_label(label))
 			.child(avatar(&row))
@@ -69,7 +65,7 @@ impl RenderOnce for ChannelRow {
 	}
 }
 
-/// The channel's picture, which opens the channel.
+/// The channel's picture, with the ring of a channel that is live, which opens the channel.
 fn avatar(row: &Rc<ChannelRow>) -> impl IntoElement + use<> {
 	let FoundChannel { channel, is_live } = &row.found;
 	let name = channel.name();
@@ -91,16 +87,14 @@ fn avatar(row: &Rc<ChannelRow>) -> impl IntoElement + use<> {
 
 fn name(channel: &StreamChannel, window: &Window, cx: &App) -> Div {
 	let scheme = color_scheme(window, cx);
-	let verified = channel.is_partner.then(|| {
-		verified_icon()
-			.size(px(14.))
-			.text_color(scheme.primary.alpha(0.7))
-	});
+	let verified = channel
+		.is_partner
+		.then(|| verified_icon().size(px(16.)).text_color(scheme.primary));
 	line()
 		.child(
 			div()
 				.min_w_0()
-				.type_style(Theme::global(cx).typography.title_medium)
+				.type_style(typography::CARD_NAME)
 				.text_color(scheme.on_surface)
 				.truncate()
 				.child(channel.name().clone()),
@@ -120,11 +114,11 @@ fn status(row: &Rc<ChannelRow>, window: &Window, cx: &App) -> Div {
 	let status = div()
 		.id("category")
 		.min_w_0()
-		.type_style(Theme::global(cx).typography.body_medium)
+		.type_style(typography::CARD_DETAIL)
 		.truncate()
 		.child(text);
 	let status = if channel.category_id.is_empty() {
-		status.text_color(scheme.on_surface.alpha(0.58))
+		status.text_color(scheme.on_surface_variant)
 	} else {
 		let row = Rc::clone(row);
 		status
@@ -143,10 +137,10 @@ fn status(row: &Rc<ChannelRow>, window: &Window, cx: &App) -> Div {
 }
 
 fn line() -> Div {
-	div().flex().items_center().gap(px(5.))
+	div().flex().items_center().gap(px(6.))
 }
 
-/// A category that a search found.
+/// A category that a search found: its box art, its name and how many watch it.
 #[derive(IntoElement)]
 pub(super) struct CategoryRow {
 	category: BrowseCategory,
@@ -175,31 +169,42 @@ impl RenderOnce for CategoryRow {
 			ImageCachePolicy::MemoryAndDisk,
 			|| div().into_any_element(),
 		);
-		div()
+		let viewers = category.viewer_count;
+		category_shell()
 			.id(category.id.clone())
-			.flex()
-			.items_center()
-			.gap(spacing::MD)
-			.py(spacing::SM)
-			.rounded(radius::SM)
+			.rounded(radius::MD)
 			.ripple(scheme.on_surface.alpha(0.1))
 			.accessibility(|row| row.role(Role::Button).click_label("Open category"))
 			.child(
 				art_frame()
-					.overflow_hidden()
 					.bg(scheme.surface_container_highest)
 					.accessibility(Accessibility::hidden)
 					.child(box_art),
 			)
 			.child(
-				div()
-					.flex_1()
-					.min_w_0()
-					.type_style(Theme::global(cx).typography.title_medium)
-					.text_color(scheme.on_surface)
-					.line_clamp(2)
-					.text_ellipsis()
-					.child(category.name.clone()),
+				details()
+					.gap(spacing::XS)
+					.child(
+						div()
+							.type_style(typography::CARD_NAME)
+							.text_color(scheme.on_surface)
+							.line_clamp(2)
+							.text_ellipsis()
+							.child(category.name.clone()),
+					)
+					.when(viewers > 0, |details| {
+						details.child(
+							line().child(live_dot(px(8.))).child(
+								div()
+									.type_style(typography::CARD_DETAIL)
+									.text_color(scheme.on_surface_variant)
+									.accessibility(|count| {
+										count.label(format!("{viewers} viewers"))
+									})
+									.child(compact_count(viewers)),
+							),
+						)
+					}),
 			)
 			.on_click(move |_, window, cx| {
 				(callbacks.on_open_category)(&category, window, cx);
@@ -209,29 +214,39 @@ impl RenderOnce for CategoryRow {
 
 /// The placeholder of a [`ChannelRow`].
 pub(super) fn channel_skeleton() -> Div {
-	div()
-		.flex()
-		.items_center()
-		.gap(spacing::LG)
-		.py(spacing::SM)
+	channel_shell()
 		.child(Skeleton::new().flex_none().size(AVATAR).rounded_full())
 		.child(
 			details()
 				.gap(spacing::SM)
-				.child(Skeleton::new().w(relative(0.5)).h(px(16.)))
-				.child(Skeleton::new().w(relative(0.35)).h(px(12.))),
+				.child(Skeleton::new().w(relative(0.5)).h(px(16.)).rounded_full())
+				.child(Skeleton::new().w(relative(0.35)).h(px(12.)).rounded_full()),
 		)
 }
 
 /// The placeholder of a [`CategoryRow`].
 pub(super) fn category_skeleton() -> Div {
+	category_shell()
+		.child(art_frame().child(Skeleton::new().size_full()))
+		.child(
+			details()
+				.gap(spacing::SM)
+				.child(Skeleton::new().w(relative(0.6)).h(px(16.)).rounded_full())
+				.child(Skeleton::new().w(px(56.)).h(px(12.)).rounded_full()),
+		)
+}
+
+fn channel_shell() -> Div {
 	div()
 		.flex()
 		.items_center()
-		.gap(spacing::MD)
-		.py(spacing::SM)
-		.child(art_frame().child(Skeleton::new().size_full()))
-		.child(Skeleton::new().w(relative(0.5)).h(px(16.)))
+		.gap(spacing::LG)
+		.px(spacing::LG)
+		.py(spacing::MD)
+}
+
+fn category_shell() -> Div {
+	div().flex().items_center().gap(spacing::LG).py(spacing::SM)
 }
 
 fn art_frame() -> Div {
@@ -240,6 +255,7 @@ fn art_frame() -> Div {
 		.w(BOX_ART_WIDTH)
 		.aspect_ratio(3. / 4.)
 		.rounded(radius::SM)
+		.overflow_hidden()
 }
 
 fn details() -> Div {
