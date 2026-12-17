@@ -211,6 +211,7 @@ impl FollowingStore {
 					paged.append(first, page);
 					*channels = Some(paged);
 				}
+				self.arrange();
 			}
 			Err(error) => self.failed(&error, cx, |this| {
 				this.state = LoadState::Failed("Couldn't load the live channels.".into());
@@ -246,6 +247,7 @@ impl FollowingStore {
 				if let Some(paged) = O::paged(&mut self.shown) {
 					paged.append(asked, page);
 				}
+				self.arrange();
 			}
 			Err(error) => self.failed(&error, cx, |this| {
 				if let Some(paged) = O::paged(&mut this.shown) {
@@ -254,6 +256,13 @@ impl FollowingStore {
 			}),
 		}
 		cx.notify();
+	}
+
+	/// Puts the live channels of Twitch in the store's order, which Twitch's can lag behind.
+	fn arrange(&mut self) {
+		if let Shown::LiveChannels(Some(channels)) = &mut self.shown {
+			self.sort.sort(&mut channels.items);
+		}
 	}
 
 	/// Shows the live channels if `error` says that the client has signed out, and has `show` show

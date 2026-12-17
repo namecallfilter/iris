@@ -228,9 +228,14 @@ fn held(reply: Reply) -> (Sender<()>, impl Iterator<Item = Reply> + Send + 'stat
 
 /// A page of the live channels of Twitch, those of `names`.
 fn top<S: AsRef<str>>(names: impl IntoIterator<Item = S>, has_next_page: bool) -> Reply {
-	let streams = names
-		.into_iter()
-		.map(|name| browse::stream(name.as_ref(), 1));
+	let names: Vec<S> = names.into_iter().collect();
+	watched(names.iter().map(|name| (name.as_ref(), 1)), has_next_page)
+}
+
+/// A page of the live channels of Twitch, each with how many watch it.
+fn watched<'a>(channels: impl IntoIterator<Item = (&'a str, u32)>, has_next_page: bool) -> Reply {
+	let streams = channels.into_iter();
+	let streams = streams.map(|(name, viewers)| browse::stream(name, viewers));
 	let streams = streams.collect::<Vec<_>>();
 	Reply::data(&json!({"streams": browse::page(&streams, has_next_page)}))
 }
@@ -331,16 +336,31 @@ fn the_live_channels_load_again_in_the_order_chosen() {
 }
 
 #[test]
+fn the_live_channels_keep_the_order_chosen_where_twitch_lags_behind_it() {
+	let pages = [
+		top(["Cat"], false),
+		watched([("Eve", 7), ("Bob", 9)], true),
+		watched([("Ann", 5), ("Dan", 12)], false),
+	];
+	let server = serve_all(pages, [], []);
+	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Cat plays");
+	tab.screen.tap("Recommended For You");
+	tab.screen.tap("Viewers: High to Low");
+	tab.wait_for_text("Dan plays");
+	assert_eq!(tab.live_channels(), ["dan", "bob", "eve", "ann"]);
+}
+
+#[test]
 fn more_live_channels_load_near_the_end_without_repetitions() {
 	let names = |range: Range<u32>| range.map(|number| format!("Ann{number}"));
 	let ids = |range: Range<u32>| names(range).map(|name| name.to_lowercase());
 	let pages = [top(names(0..8), true), top(names(4..30), false)];
 	let server = serve_all(pages, [], []);
 	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Ann29 plays");
 	assert!(server.received().body["variables"]["after"].is_null());
 	assert_eq!(server.received().body["variables"]["after"], "ann3");
-
-	tab.wait_for_text("Ann29 plays");
 	assert_eq!(tab.live_channels(), ids(0..30).collect::<Vec<_>>());
 	assert!(!tab.screen.has_label("Loading"));
 	assert_eq!(server.unseen(), 0, "there are no more");
