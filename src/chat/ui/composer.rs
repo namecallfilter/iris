@@ -4,8 +4,8 @@ use std::sync::Arc;
 use gpui::components::{Button, IconButton, Theme, TypeStyleExt};
 use gpui::material_symbols::{CLOSE, SEND};
 use gpui::native::{
-	AccessibleElement, BackHandlingElement, ImeAction, LiveRegion, StyledExt, TextInputEvent,
-	TextInputState, WindowExt, text_input,
+	Accessibility, AccessibleElement, BackHandlingElement, ImeAction, LiveRegion, StyledExt,
+	TextInputEvent, TextInputState, WindowExt, text_input,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -20,9 +20,10 @@ use super::super::message::ChatMessage;
 use super::emote_picker::{EmotePicked, EmotePicker};
 use super::handlers::Handler;
 use super::notice_text::{DELETED_PARENT, duration_text, sender_name};
-use crate::ui::{color_scheme, spacing, typography};
+use crate::ui::{color_scheme, radius, spacing, typography};
 
 const PICKER_HEIGHT: Pixels = px(280.);
+const FIELD_HEIGHT: Pixels = px(52.);
 
 /// Where the user writes messages, or is asked to sign in.
 pub struct Composer {
@@ -233,7 +234,10 @@ impl Composer {
 		cx.notify();
 	}
 
-	fn login_prompt(&self, message: &'static str, action: &'static str) -> AnyElement {
+	fn login_prompt(
+		&self, message: &'static str, action: &'static str, window: &Window, cx: &Context<Self>,
+	) -> AnyElement {
+		let scheme = color_scheme(window, cx);
 		let button = self.on_open_login.clone().map(|open_login| {
 			Button::filled("sign-in", action).on_click(move |_, window, cx| open_login(window, cx))
 		});
@@ -241,12 +245,19 @@ impl Composer {
 			.flex()
 			.items_center()
 			.gap(spacing::MD)
-			.px(spacing::LG)
+			.mx(spacing::MD)
+			.min_h(FIELD_HEIGHT)
+			.py(spacing::SM)
+			.pl(spacing::XL)
+			.pr(spacing::SM)
+			.rounded(radius::PILL)
+			.bg(scheme.surface_container_high)
 			.child(
 				div()
 					.flex_1()
 					.min_w(px(0.))
 					.type_style(typography::STATUS)
+					.text_color(scheme.on_surface_variant)
 					.child(message),
 			)
 			.children(button)
@@ -263,13 +274,24 @@ impl Composer {
 			None => message.body.text(),
 		};
 		let close = IconButton::standard("cancel-reply", "Cancel the reply", CLOSE.svg());
+		let icon = svg().data(include_bytes!("icons/reply.svg"));
 		let banner = div()
 			.id("reply")
 			.test_tag("reply")
 			.accessibility(|banner| banner.live_region(LiveRegion::Polite))
 			.flex()
 			.items_center()
+			.gap(spacing::MD)
+			.mx(spacing::MD)
 			.pl(spacing::LG)
+			.rounded(radius::LG)
+			.bg(scheme.surface_container)
+			.child(
+				div()
+					.flex_none()
+					.accessibility(Accessibility::hidden)
+					.child(icon.size(px(20.)).text_color(scheme.primary)),
+			)
 			.child(
 				div()
 					.flex_1()
@@ -321,9 +343,10 @@ impl Composer {
 			.flex_1()
 			.min_w(px(0.))
 			.items_center()
-			.min_h(px(48.))
-			.px(spacing::LG)
-			.rounded(px(24.))
+			.min_h(FIELD_HEIGHT)
+			.pl(spacing::XL)
+			.pr(spacing::XS)
+			.rounded(radius::PILL)
 			.bg(scheme.surface_container_high)
 			.child(
 				text_input(&self.input)
@@ -333,20 +356,23 @@ impl Composer {
 					.cursor_color(scheme.primary)
 					.ime_action(ImeAction::Send)
 					.disabled(self.room.status == ChatStatus::Unavailable)
-					.w_full()
+					.flex_1()
+					.min_w(px(0.))
 					.type_style(Theme::global(cx).typography.body_large)
 					.text_color(scheme.on_surface),
-			);
+			)
+			.child(IconButton::standard("emotes", label, mood).on_click(
+				cx.listener(|composer, _, window, cx| composer.toggle_picker(window, cx)),
+			));
 		div()
 			.flex()
 			.items_center()
-			.px(spacing::XS)
-			.child(IconButton::standard("emotes", label, mood).on_click(
-				cx.listener(|composer, _, window, cx| composer.toggle_picker(window, cx)),
-			))
+			.gap(spacing::XS)
+			.pl(spacing::MD)
+			.pr(spacing::XS)
 			.child(field)
 			.child(
-				IconButton::standard("send", "Send", SEND.svg().auto_mirrored())
+				IconButton::filled("send", "Send", SEND.svg().auto_mirrored())
 					.disabled(!self.can_send(text))
 					.on_click(cx.listener(|composer, _, _, cx| composer.send(cx))),
 			)
@@ -367,11 +393,14 @@ impl Render for Composer {
 			.text_color(color_scheme(window, cx).on_surface);
 		match self.room.account {
 			AccountStatus::SignedOut => {
-				composer.child(self.login_prompt("Sign in to chat.", "Sign in"))
+				composer.child(self.login_prompt("Sign in to chat.", "Sign in", window, cx))
 			}
-			AccountStatus::Refused => {
-				composer.child(self.login_prompt("Your Twitch session has ended.", "Sign in again"))
-			}
+			AccountStatus::Refused => composer.child(self.login_prompt(
+				"Your Twitch session has ended.",
+				"Sign in again",
+				window,
+				cx,
+			)),
 			AccountStatus::SignedIn => {
 				let picker = shows_picker.then(|| {
 					let close = cx.listener(|composer: &mut Self, _: &_, _, cx| {
