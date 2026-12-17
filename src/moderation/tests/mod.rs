@@ -148,6 +148,7 @@ impl<V: Render> Phone<V> {
 			*last += 1;
 			self.screen.app.send(HostEvent::Attached {
 				attachment: AttachmentId(*last),
+				window: None,
 				environment: Environment::default(),
 			});
 		}
