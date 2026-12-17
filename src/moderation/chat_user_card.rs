@@ -32,6 +32,8 @@ use crate::ui::{
 const AVATAR: Pixels = px(64.);
 const BADGE: Pixels = px(24.);
 const BADGE_TILE: Pixels = px(40.);
+/// How many of the user's badges are shown until the user of the app asks for all of them.
+const BADGES_SHOWN: usize = 16;
 const TILE: Pixels = px(56.);
 /// How many of the user's messages are shown at most.
 const MESSAGES: usize = 50;
@@ -48,6 +50,7 @@ pub struct ChatUserCard {
 	profile: ProfileState,
 	/// The latest messages of the user, newest first.
 	messages: Vec<Arc<ChatMessage>>,
+	shows_all_badges: bool,
 	asks_to_block: bool,
 	block_failed: Option<BlockFailed>,
 	sheet: Entity<SheetState>,
@@ -84,6 +87,7 @@ impl ChatUserCard {
 			blocked: blocked.clone(),
 			target,
 			messages: Vec::new(),
+			shows_all_badges: false,
 			asks_to_block: false,
 			block_failed: None,
 			sheet: cx.new(|cx| SheetState::new(cx).skip_partially_expanded()),
@@ -278,22 +282,31 @@ impl ChatUserCard {
 						})),
 				),
 			ProfileState::Loaded(profile) => {
-				let badges = profile.badges.iter().enumerate().map(|(at, badge)| {
-					div()
-						.id(("badge", at))
-						.accessibility(|image| image.label(badge.title.clone()))
-						.flex()
-						.items_center()
-						.justify_center()
-						.size(BADGE_TILE)
-						.rounded(radius::SM)
-						.bg(scheme.surface_container_high)
-						.child(
-							img(badge.image_url.clone())
-								.size(BADGE)
-								.cache_policy(ImageCachePolicy::Memory),
-						)
-				});
+				let count = profile.badges.len();
+				let shown = if self.shows_all_badges {
+					count
+				} else {
+					count.min(BADGES_SHOWN)
+				};
+				let badges = profile.badges[..shown]
+					.iter()
+					.enumerate()
+					.map(|(at, badge)| {
+						div()
+							.id(("badge", at))
+							.accessibility(|image| image.label(badge.title.clone()))
+							.flex()
+							.items_center()
+							.justify_center()
+							.size(BADGE_TILE)
+							.rounded(radius::SM)
+							.bg(scheme.surface_container_high)
+							.child(
+								img(badge.image_url.clone())
+									.size(BADGE)
+									.cache_policy(ImageCachePolicy::Memory),
+							)
+					});
 				let facts = facts(profile).into_iter().map(|(icon, fact)| {
 					tile(window, cx)
 						.child(TintedIcon::secondary(icon))
@@ -301,8 +314,24 @@ impl ChatUserCard {
 				});
 				let badges = (!profile.badges.is_empty())
 					.then(|| div().flex().flex_wrap().gap(spacing::SM).children(badges));
+				let toggle = (count > BADGES_SHOWN).then(|| {
+					let label = if self.shows_all_badges {
+						SharedString::from("Show fewer badges")
+					} else {
+						format!("Show all {count} badges").into()
+					};
+					let toggle = cx.listener(|this, _, _, cx| {
+						this.shows_all_badges = !this.shows_all_badges;
+						cx.notify();
+					});
+					div()
+						.flex()
+						.justify_center()
+						.child(Button::text("badges", label).on_click(toggle))
+				});
 				details
 					.children(badges)
+					.children(toggle)
 					.child(SegmentedGroup::new().children(facts))
 			}
 		}

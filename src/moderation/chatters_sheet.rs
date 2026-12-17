@@ -175,7 +175,7 @@ impl ChattersSheet {
 						div()
 							.type_style(typography::CARD_DETAIL)
 							.text_color(scheme.on_surface_variant)
-							.child(format!("Twitch names only {listed} of them."))
+							.child(format!("Twitch lists only {listed} of them."))
 					})),
 			)
 			.child(refresh)
