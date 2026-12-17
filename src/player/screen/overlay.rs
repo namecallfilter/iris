@@ -530,11 +530,12 @@ impl Overlay {
 				.entrance(|style| style.opacity(0.))
 				.exit(|style| style.opacity(0.))
 				.child(self.header(cx))
-				// A problem leaves nothing to do below the header but what it offers, and an upright
-				// phone has room for it only without the rest.
+				// A problem leaves little to do but what it offers, and an upright phone has room for it
+				// only under the header. A turned one keeps the footer, which has the way back upright
+				// and the chat.
 				.when(!is_problem, |controls| controls.children(self.category(cx)))
 				.child(between)
-				.when(!is_problem, |controls| {
+				.when(!is_problem || is_landscape(window), |controls| {
 					controls.child(self.footer(window, cx))
 				}),
 		)

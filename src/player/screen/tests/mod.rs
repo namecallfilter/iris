@@ -183,6 +183,8 @@ fn why_a_stream_does_not_play_and_what_to_do_have_room_under_the_header() {
 		assert_eq!(phone.misfits(), [""; 0], "landscape: {is_landscape}");
 		assert!(phone.shows_whole("Try again"), "landscape: {is_landscape}");
 	}
+	assert!(phone.has("Exit landscape"), "the phone turns upright again");
+	assert!(phone.has("Show chat"));
 }
 
 #[test]
