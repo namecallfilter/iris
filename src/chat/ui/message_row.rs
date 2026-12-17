@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use gpui::components::{ColorScheme, TypeStyleExt};
-use gpui::material_symbols::LOCK;
+use gpui::material_symbols::{LOCK, STAR};
+use gpui::native::{Accessibility, AccessibleElement};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, Size,
-	Stateful, UnderlineStyle, div, px, size,
+	Stateful, Svg, UnderlineStyle, div, px, size, svg,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -146,10 +147,11 @@ impl MessageLook<'_> {
 			content.push(self.label(&moderation_label(moderation)));
 		}
 		if message.is_first && self.preferences.highlight_first_messages {
-			content.push(self.label("First message in this chat"));
+			let sparkle = svg().data(include_bytes!("../../ui/icons/auto_awesome.svg"));
+			content.push(self.marked(sparkle, self.label("First message in this chat")));
 		}
 		if message.is_highlighted {
-			content.push(self.label("Highlighted message"));
+			content.push(self.marked(STAR.svg(), self.label("Highlighted message")));
 		}
 		if let Some(reply) = &message.reply {
 			let parent = reply.parent_sender.as_ref().map(display_name);
@@ -159,13 +161,15 @@ impl MessageLook<'_> {
 			);
 			let is_blocked = (self.blocked).is_some_and(|blocked| blocked.hides_parent(reply));
 			let is_hidden = reply.is_parent_moderated && !self.preferences.show_deleted_messages;
-			content.push(if is_blocked {
+			let parent = if is_blocked {
 				self.label("Replying to a blocked user")
 			} else if is_hidden {
 				self.label(&format!("{prefix}{DELETED_PARENT}"))
 			} else {
 				self.preview("parent", &prefix, None, &reply.parent_body)
-			});
+			};
+			let quote = svg().data(include_bytes!("icons/format_quote.svg"));
+			content.push(self.marked(quote, parent));
 		}
 		let text = self.message_text(message, tokens, background);
 		content.push(text.into_element("text", self.handlers).into_any_element());
@@ -340,13 +344,25 @@ impl MessageLook<'_> {
 	}
 
 	fn private_label(&self) -> AnyElement {
-		let lock = LOCK.svg().size(px(self.font_size() - 2.));
+		self.marked(LOCK.svg(), self.label("Only visible to you"))
+	}
+
+	/// `line` after `icon`, which says what it is about.
+	pub fn marked(&self, icon: Svg, line: AnyElement) -> AnyElement {
+		let icon = icon
+			.size(px(self.font_size() - 2.))
+			.text_color(self.scheme.on_surface_variant);
 		div()
 			.flex()
 			.items_center()
 			.gap(spacing::XS)
-			.child(lock.text_color(self.scheme.on_surface_variant))
-			.child(self.label("Only visible to you"))
+			.child(
+				div()
+					.flex_none()
+					.accessibility(Accessibility::hidden)
+					.child(icon),
+			)
+			.child(div().flex_1().min_w_0().child(line))
 			.into_any_element()
 	}
 

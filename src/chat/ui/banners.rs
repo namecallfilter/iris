@@ -5,7 +5,7 @@ use gpui::material_symbols::{CLOSE, EXPAND_LESS, EXPAND_MORE};
 use gpui::native::{AccessibleElement, LiveRegion};
 use gpui::prelude::*;
 use gpui::{
-	App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful, Window, div, px,
+	App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful, Window, div, px, svg,
 };
 
 use super::super::live::{Raid, RaidPhase};
@@ -49,7 +49,10 @@ pub fn pin_banner(
 				.flex_1()
 				.min_w(px(0.))
 				.py(spacing::SM)
-				.child(look.label(&title))
+				.child(look.marked(
+					svg().data(include_bytes!("icons/push_pin.svg")),
+					look.label(&title),
+				))
 				.child(content),
 		)
 		.child(IconButton::standard("toggle-pin", label, icon.svg()).on_click(on_toggle))
@@ -106,7 +109,7 @@ fn banner(id: &'static str, scheme: &ColorScheme) -> Stateful<Div> {
 		.mx(spacing::SM)
 		.mt(spacing::SM)
 		.pl(spacing::MD)
-		.rounded(radius::MD)
+		.rounded(radius::LG)
 		.bg(scheme.surface_container)
 		.text_color(scheme.on_surface)
 		.accessibility(|banner| banner.live_region(LiveRegion::Polite))

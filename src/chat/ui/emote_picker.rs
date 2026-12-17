@@ -1,6 +1,8 @@
 use std::ops::Range;
 
-use gpui::components::{Button, LinearProgressIndicator, Tab, TabRow, TypeStyleExt};
+use gpui::components::{
+	Button, ButtonSize, ConnectedButtonGroup, LinearProgressIndicator, ToggleButton, TypeStyleExt,
+};
 use gpui::native::{AccessibleElement, ListElement, Role};
 use gpui::prelude::*;
 use gpui::{
@@ -154,11 +156,13 @@ impl Render for EmotePicker {
 		let scheme = color_scheme(window, cx);
 		let selected = PAGES.iter().position(|(page, _)| *page == self.page);
 		let selected = selected.expect("every page is in the row of tabs");
-		let tabs = PAGES.map(|(page, name)| {
-			Tab::new(name, name).on_click(cx.listener(move |picker, _, _, cx| {
-				picker.page = page;
-				cx.notify();
-			}))
+		let pages = PAGES.map(|(page, name)| {
+			ToggleButton::tonal(name, name, page == self.page)
+				.button_size(ButtonSize::ExtraSmall)
+				.on_change(cx.listener(move |picker, _: &bool, _, cx| {
+					picker.page = page;
+					cx.notify();
+				}))
 		});
 		let count = self.emotes(cx).len();
 		let content = if count == 0 {
@@ -175,7 +179,14 @@ impl Render for EmotePicker {
 			.flex_col()
 			.size_full()
 			.bg(scheme.surface_container_low)
-			.child(TabRow::secondary("emote-pages", selected).tabs(tabs))
+			.child(
+				div()
+					.id("emote-pages")
+					.overflow_x_scroll()
+					.px(spacing::MD)
+					.py(spacing::SM)
+					.child(ConnectedButtonGroup::new().buttons(pages)),
+			)
 			.when(self.is_loading(cx), |picker| {
 				picker.child(
 					LinearProgressIndicator::indeterminate("loading-emotes", "Loading emotes")

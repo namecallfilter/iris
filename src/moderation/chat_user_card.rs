@@ -3,15 +3,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::components::{
-	AlertDialog, Button, CircularProgressIndicator, ModalBottomSheet, SheetState, Theme,
-	TypeStyleExt,
+	AlertDialog, Button, IconButton, ModalBottomSheet, SheetState, Theme, TypeStyleExt,
 };
-use gpui::material_symbols::{FLAG, LOGIN, PERSON, REFRESH, VISIBILITY_OFF};
-use gpui::native::{Accessibility, AccessibleElement, ImageCachePolicy, ImageElement, Role};
+use gpui::material_symbols::{
+	CALENDAR_TODAY, FAVORITE, FLAG, LOGIN, PERSON, REFRESH, STAR, VISIBILITY_OFF,
+};
+use gpui::native::{
+	Accessibility, AccessibleElement, ImageCachePolicy, ImageElement, RippleElement, Role,
+};
 use gpui::prelude::*;
 use gpui::{
-	App, ClickEvent, Div, Entity, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Subscription,
-	Task, Window, div, img, px,
+	App, ClickEvent, Div, Entity, FontWeight, Pixels, ReadGlobal, SharedString, Stateful,
+	Subscription, Svg, Task, Window, div, img, px,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -22,11 +25,14 @@ use crate::api::{
 };
 use crate::chat::{ChatMessage, MessageKind};
 use crate::ui::{
-	AvatarRing, EmptyMessage, ErrorBanner, SectionHeader, color_scheme, radius, spacing, typography,
+	AvatarRing, EmptyMessage, ErrorBanner, SectionHeader, SegmentedGroup, TintedIcon, color_scheme,
+	loading_row, radius, spacing, typography,
 };
 
 const AVATAR: Pixels = px(64.);
 const BADGE: Pixels = px(24.);
+const BADGE_TILE: Pixels = px(40.);
+const TILE: Pixels = px(56.);
 /// How many of the user's messages are shown at most.
 const MESSAGES: usize = 50;
 
@@ -214,7 +220,7 @@ impl ChatUserCard {
 	}
 
 	fn identity(&self, window: &Window, cx: &App) -> Div {
-		let on_surface = Hsla::from(color_scheme(window, cx).on_surface);
+		let scheme = color_scheme(window, cx);
 		let name = self.name();
 		let picture = self.user().and_then(|user| user.profile_image_url.clone());
 		let avatar = AvatarRing::new(name.clone(), AVATAR).image_url(picture.map(Into::into));
@@ -235,8 +241,8 @@ impl ChatUserCard {
 					.child(
 						div()
 							.type_style(Theme::global(cx).typography.title_large)
-							.font_weight(FontWeight::BLACK)
-							.text_color(on_surface)
+							.font_weight(FontWeight::EXTRA_BOLD)
+							.text_color(scheme.on_surface)
 							.truncate()
 							.accessibility(|name| name.role(Role::Heading))
 							.child(name),
@@ -244,19 +250,22 @@ impl ChatUserCard {
 					.child(
 						div()
 							.type_style(typography::CARD_DETAIL)
-							.text_color(on_surface.alpha(0.58))
+							.text_color(scheme.on_surface_variant)
 							.truncate()
 							.child(format!("@{}", self.target.login)),
 					),
 			)
+			.child(
+				IconButton::tonal("open-channel", "Open channel", PERSON.svg())
+					.on_click(self.leave_with_login(&self.on_open_channel)),
+			)
 	}
 
 	fn details(&self, window: &Window, cx: &Context<Self>) -> Div {
-		let details = div().flex().flex_col().gap(spacing::SM);
+		let scheme = color_scheme(window, cx);
+		let details = div().flex().flex_col().gap(spacing::MD);
 		match &self.profile {
-			ProfileState::Loading { .. } => details.items_center().child(
-				CircularProgressIndicator::indeterminate("loading", "Loading").size(px(22.)),
-			),
+			ProfileState::Loading { .. } => details.child(loading_row("loading", "Loading")),
 			ProfileState::Failed => details
 				.items_center()
 				.child(ErrorBanner::new("Couldn't load this user."))
@@ -269,58 +278,62 @@ impl ChatUserCard {
 						})),
 				),
 			ProfileState::Loaded(profile) => {
-				let color = Hsla::from(color_scheme(window, cx).on_surface).alpha(0.78);
 				let badges = profile.badges.iter().enumerate().map(|(at, badge)| {
 					div()
 						.id(("badge", at))
 						.accessibility(|image| image.label(badge.title.clone()))
+						.flex()
+						.items_center()
+						.justify_center()
+						.size(BADGE_TILE)
+						.rounded(radius::SM)
+						.bg(scheme.surface_container_high)
 						.child(
 							img(badge.image_url.clone())
 								.size(BADGE)
 								.cache_policy(ImageCachePolicy::Memory),
 						)
 				});
-				let facts = facts(profile).into_iter().map(|fact| {
-					div()
-						.type_style(typography::CARD_DETAIL)
-						.text_color(color)
-						.child(fact)
+				let facts = facts(profile).into_iter().map(|(icon, fact)| {
+					tile(window, cx)
+						.child(TintedIcon::secondary(icon))
+						.child(div().flex_1().min_w_0().child(fact))
 				});
 				let badges = (!profile.badges.is_empty())
 					.then(|| div().flex().flex_wrap().gap(spacing::SM).children(badges));
-				details.children(badges).children(facts)
+				details
+					.children(badges)
+					.child(SegmentedGroup::new().children(facts))
 			}
 		}
 	}
 
-	fn actions(&self, cx: &Context<Self>) -> Div {
-		let user = self.user();
+	fn actions(&self, window: &Window, cx: &Context<Self>) -> SegmentedGroup {
 		let is_blocked = self.is_blocked(cx);
 		let label = if is_blocked { "Blocked" } else { "Block" };
+		let can_block = self.user().is_some() && !is_blocked;
 		let ask = cx.listener(|this, _, _, cx| {
 			this.asks_to_block = true;
 			cx.notify();
 		});
-		div()
-			.flex()
-			.flex_wrap()
-			.gap(spacing::SM)
-			.child(
-				Button::tonal("open-channel", "Open channel")
-					.icon(PERSON.svg())
-					.on_click(self.leave_with_login(&self.on_open_channel)),
-			)
-			.child(
-				Button::outlined("block", label)
-					.icon(VISIBILITY_OFF.svg())
-					.disabled(user.is_none() || is_blocked)
-					.on_click(ask),
-			)
-			.child(
-				Button::outlined("report", "Report")
-					.icon(FLAG.svg())
-					.on_click(self.leave_with_login(&self.on_open_report)),
-			)
+		let report = self.leave_with_login(&self.on_open_report);
+		SegmentedGroup::new()
+			.child(option(
+				"block",
+				VISIBILITY_OFF.svg(),
+				label,
+				can_block.then_some(ask),
+				window,
+				cx,
+			))
+			.child(option(
+				"report",
+				FLAG.svg(),
+				"Report",
+				Some(report),
+				window,
+				cx,
+			))
 	}
 
 	/// Why the user is not blocked although the user of the app asked for it.
@@ -345,7 +358,6 @@ impl ChatUserCard {
 
 	fn recent_messages(&self, window: &Window, cx: &App) -> Div {
 		let scheme = color_scheme(window, cx);
-		let on_surface = Hsla::from(scheme.on_surface);
 		let section = div().child(SectionHeader::new("Recent messages"));
 		if self.is_blocked(cx) {
 			return section.child(EmptyMessage::new("Hidden, as you blocked this user."));
@@ -355,19 +367,18 @@ impl ChatUserCard {
 		}
 		let messages = self.messages.iter().map(|message| {
 			let (text, color) = match &message.moderation {
-				Some(_) => ("Message deleted".into(), on_surface.alpha(0.58)),
-				None => (text(message), on_surface),
+				Some(_) => ("Message deleted".into(), scheme.on_surface_variant),
+				None => (text(message), scheme.on_surface),
 			};
 			div()
-				.px(spacing::MD)
-				.py(spacing::SM)
-				.rounded(radius::SM)
+				.px(spacing::LG)
+				.py(spacing::MD)
 				.bg(scheme.surface_container_high)
 				.type_style(Theme::global(cx).typography.body_medium)
 				.text_color(color)
 				.child(text)
 		});
-		section.child(div().flex().flex_col().gap(spacing::XS).children(messages))
+		section.child(SegmentedGroup::new().children(messages))
 	}
 
 	fn is_blocked(&self, cx: &App) -> bool {
@@ -388,7 +399,7 @@ impl ChatUserCard {
 		Some(
 			AlertDialog::new(
 				dismiss,
-				Button::text("confirm-block", "Block user").on_click(block),
+				Button::filled("confirm-block", "Block user").on_click(block),
 			)
 			.dismiss_button(Button::text("cancel-block", "Cancel").on_click(cancel))
 			.title(format!("Block {}?", self.name()))
@@ -417,7 +428,7 @@ impl Render for ChatUserCard {
 			.child(self.identity(window, cx))
 			.child(self.details(window, cx))
 			.children(self.block_failure())
-			.child(self.actions(cx))
+			.child(self.actions(window, cx))
 			.child(self.recent_messages(window, cx));
 		div()
 			.child(
@@ -429,14 +440,66 @@ impl Render for ChatUserCard {
 	}
 }
 
+/// A row of a group on the sheet, which is a step above the sheet's own surface.
+fn tile(window: &Window, cx: &App) -> Div {
+	let scheme = color_scheme(window, cx);
+	div()
+		.flex()
+		.items_center()
+		.gap(spacing::MD)
+		.min_h(TILE)
+		.px(spacing::LG)
+		.py(spacing::SM)
+		.bg(scheme.surface_container_high)
+		.type_style(Theme::global(cx).typography.body_medium)
+		.text_color(scheme.on_surface)
+}
+
+/// Something the user can do to the user on the card, which is disabled without `on_click`.
+fn option(
+	id: &'static str, icon: Svg, label: &'static str,
+	on_click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>, window: &Window,
+	cx: &App,
+) -> Stateful<Div> {
+	let scheme = color_scheme(window, cx);
+	let is_disabled = on_click.is_none();
+	let color = if is_disabled {
+		scheme.on_surface_variant
+	} else {
+		scheme.on_surface
+	};
+	tile(window, cx)
+		.id(id)
+		.accessibility(|option| option.role(Role::Button).disabled(is_disabled))
+		.text_color(color)
+		.child(
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(icon.size(px(24.)).text_color(color)),
+		)
+		.child(div().flex_1().min_w_0().child(label))
+		.when_some(on_click, |option, on_click| {
+			option
+				.ripple(scheme.on_surface.alpha(0.1))
+				.on_click(on_click)
+		})
+}
+
 /// What Twitch tells about a user, one line each.
-fn facts(profile: &Profile) -> Vec<String> {
+fn facts(profile: &Profile) -> Vec<(Svg, String)> {
 	let date = |at| date(at, TimeZone::system());
-	let mut facts = vec![format!("Account created · {}", date(profile.created_at))];
+	let mut facts = vec![(
+		CALENDAR_TODAY.svg(),
+		format!("Account created · {}", date(profile.created_at)),
+	)];
 	if let Some(followed_at) = profile.followed_at {
-		facts.push(format!("Following since · {}", date(followed_at)));
+		facts.push((
+			FAVORITE.svg(),
+			format!("Following since · {}", date(followed_at)),
+		));
 	}
-	facts.push(subscription(profile));
+	facts.push((STAR.svg(), subscription(profile)));
 	facts
 }
 

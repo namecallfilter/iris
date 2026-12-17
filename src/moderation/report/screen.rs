@@ -1,14 +1,18 @@
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::components::{Button, Checkbox, CircularProgressIndicator, ListItem, TextField};
-use gpui::material_symbols::{CHECK_CIRCLE, LOGIN, REFRESH, SEND};
+use gpui::components::{
+	Button, Checkbox, ListItem, LoadingIndicator, TextField, Theme, TypeStyleExt,
+};
+use gpui::material_symbols::{CHECK_CIRCLE, CHEVRON_RIGHT, LOGIN, REFRESH, SEND};
 use gpui::native::{
-	BackHandlingElement, InputType, KeyboardAvoidingElement, SafeAreaElement, Sides, TextInputState,
+	Accessibility, AccessibleElement, BackHandlingElement, InputType, KeyboardAvoidingElement,
+	RippleElement, Role, SafeAreaElement, Sides, StyledExt, TextInputState,
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, Div, Entity, SharedString, Subscription, Task, Window, div, px,
+	AnyElement, App, ClickEvent, Div, Entity, FontWeight, ReadGlobal, SharedString, Stateful,
+	Subscription, Task, Window, div, px,
 };
 use uuid::Uuid;
 
@@ -17,7 +21,9 @@ use super::operations::{Content, Reason, ReportOptions};
 use super::page::{column, dead_end_page, paragraph, question, summary, title};
 use crate::api::{ApiError, TwitchClient, UserKeys, Users};
 use crate::moderation::Handler;
-use crate::ui::{EmptyMessage, ErrorBanner, PageHeader, color_scheme, spacing};
+use crate::ui::{
+	EmptyMessage, ErrorBanner, PageHeader, SegmentedGroup, color_scheme, loading_row, spacing,
+};
 
 /// The screen that reports a user to Twitch. It asks what Twitch's website asks and sends the
 /// answers.
@@ -235,13 +241,8 @@ impl ReportScreen {
 
 	fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
 		match &self.state {
-			State::Loading { .. } => div()
-				.flex()
-				.justify_center()
-				.p(spacing::XXL)
-				.child(CircularProgressIndicator::indeterminate(
-					"loading", "Loading",
-				))
+			State::Loading { .. } => loading_row("loading", "Loading")
+				.py(spacing::XXL)
 				.into_any_element(),
 			State::SignedOut => self.login_offer().into_any_element(),
 			State::Failed(message) => column()
@@ -273,17 +274,19 @@ impl ReportScreen {
 	fn form(&self, form: &Form, window: &Window, cx: &Context<Self>) -> Div {
 		match form.draft.step() {
 			Step::Content(contents) => {
-				let rows = contents.iter().enumerate();
-				let rows = rows
-					.map(|(at, content)| choice(Question::Content, at, content.label(), None, cx));
-				question("Where is the problem?", window, cx).children(rows)
+				let rows = contents.iter().enumerate().map(|(at, content)| {
+					choice(Question::Content, at, content.label(), None, window, cx)
+				});
+				question("Where is the problem?", window, cx)
+					.child(SegmentedGroup::new().children(rows))
 			}
 			Step::Reason(content) => reasons(form, content, window, cx),
 			Step::Detail(reason) => {
 				let rows = reason.details.iter().enumerate();
-				question("Can you give us more information?", window, cx).children(
-					rows.map(|(at, detail)| reason_choice(Question::Detail, at, detail, cx)),
-				)
+				let rows = rows
+					.map(|(at, detail)| reason_choice(Question::Detail, at, detail, window, cx));
+				question("Can you give us more information?", window, cx)
+					.child(SegmentedGroup::new().children(rows))
 			}
 			Step::Statement(answers) => self.statement(form, answers, window, cx),
 			Step::DeadEnd(dead_end) => dead_end_page(dead_end, window, cx),
@@ -332,7 +335,7 @@ impl ReportScreen {
 			Sending::Failed(message) => Some(ErrorBanner::new(message).into_any_element()),
 		};
 		let submit = if is_sending {
-			CircularProgressIndicator::indeterminate("sending", "Sending").into_any_element()
+			LoadingIndicator::indeterminate("sending", "Sending").into_any_element()
 		} else {
 			Button::filled("send", "Send report")
 				.icon(SEND.svg())
@@ -500,12 +503,19 @@ fn refusal(error: &ApiError) -> &'static str {
 }
 
 fn reasons(form: &Form, content: &Content, window: &Window, cx: &Context<ReportScreen>) -> Div {
-	let row = |&at: &usize| reason_choice(Question::Reason, at, form.draft.reason_at(at), cx);
+	let row =
+		|&at: &usize| reason_choice(Question::Reason, at, form.draft.reason_at(at), window, cx);
 	let is_complete = form.shows_all_reasons || content.main_reasons.is_empty();
+	let others: &[usize] = if is_complete {
+		&content.other_reasons
+	} else {
+		&[]
+	};
+	let rows = content.main_reasons.iter().chain(others).map(row);
 	let page = question("Why are you submitting this report?", window, cx)
-		.children(content.main_reasons.iter().map(row));
+		.child(SegmentedGroup::new().children(rows));
 	if is_complete {
-		return page.children(content.other_reasons.iter().map(row));
+		return page;
 	}
 	page.when(!content.other_reasons.is_empty(), |page| {
 		let show_all = cx.listener(|this, _, _, cx| {
@@ -523,26 +533,67 @@ fn reasons(form: &Form, content: &Content, window: &Window, cx: &Context<ReportS
 }
 
 fn reason_choice(
-	question: Question, at: usize, reason: &Reason, cx: &Context<ReportScreen>,
-) -> ListItem {
+	question: Question, at: usize, reason: &Reason, window: &Window, cx: &Context<ReportScreen>,
+) -> Stateful<Div> {
 	choice(
 		question,
 		at,
 		reason.title.clone(),
 		reason.description.clone(),
+		window,
 		cx,
 	)
 }
 
 /// A row that answers `question` with the choice at `at`.
 fn choice(
-	question: Question, at: usize, label: String, description: Option<String>,
+	question: Question, at: usize, label: String, description: Option<String>, window: &Window,
 	cx: &Context<ReportScreen>,
-) -> ListItem {
-	let item = ListItem::new(("choice", at), label)
-		.on_click(cx.listener(move |this, _, _, cx| this.choose(question, at, cx)));
-	match description.filter(|description| !description.is_empty()) {
-		Some(description) => item.supporting(description),
-		None => item,
-	}
+) -> Stateful<Div> {
+	let scheme = color_scheme(window, cx);
+	let typography = &Theme::global(cx).typography;
+	let description = description
+		.filter(|description| !description.is_empty())
+		.map(|description| {
+			div()
+				.type_style(typography.body_medium)
+				.text_color(scheme.on_surface_variant)
+				.child(description)
+		});
+	div()
+		.id(("choice", at))
+		.flex()
+		.items_center()
+		.gap(spacing::MD)
+		.min_h(px(56.))
+		.px(spacing::LG)
+		.py(spacing::MD)
+		.ripple(scheme.on_surface.alpha(0.1))
+		.accessibility(|row| row.role(Role::Button))
+		.on_click(cx.listener(move |this, _, _, cx| this.choose(question, at, cx)))
+		.child(
+			div()
+				.flex_1()
+				.min_w_0()
+				.child(
+					div()
+						.type_style(typography.body_large)
+						.font_weight(FontWeight::SEMIBOLD)
+						.text_color(scheme.on_surface)
+						.child(label),
+				)
+				.children(description),
+		)
+		.child(
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(
+					CHEVRON_RIGHT
+						.svg()
+						.auto_mirrored()
+						.size(px(24.))
+						.text_color(scheme.on_surface_variant),
+				),
+		)
 }

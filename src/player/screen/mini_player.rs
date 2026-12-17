@@ -8,22 +8,25 @@ use super::watching::Show;
 use crate::player::{PlayerController, PlayerState};
 use crate::ui::{color_scheme, spacing, typography};
 
-/// How high the docked bar of a player is at least.
-const BAR: Pixels = px(64.);
+/// How high the video of the docked player is at least.
+const VIDEO: Pixels = px(56.);
+/// The space between the edges of the docked player's card and what it holds.
+pub(super) const PADDING: Pixels = spacing::SM;
 
-/// How high the docked bar of a player is: high enough for both lines of what it has beside the
+/// How high the card of the docked player is: high enough for both lines of what it has beside the
 /// video at the window's font scale.
 pub(super) fn bar_height(window: &Window) -> Pixels {
 	let lines = typography::CARD_NAME.line_height + typography::CARD_DETAIL.line_height;
-	BAR.max(lines * window.font_scale() + spacing::LG)
+	VIDEO.max(lines * window.font_scale()) + PADDING * 2.
 }
 
-/// What the docked bar of a player has beside the video, from left to right.
+/// What the card of the docked player has beside the video, from left to right.
 pub(super) fn mini_player(
 	show: &Show, player: &Entity<PlayerController>,
 	on_expand: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 	on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &Window, cx: &App,
 ) -> [AnyElement; 3] {
+	let scheme = color_scheme(window, cx);
 	let name = show.channel().map(|channel| channel.name().clone());
 	let details = div()
 		.id("expand")
@@ -40,13 +43,14 @@ pub(super) fn mini_player(
 		.child(
 			div()
 				.type_style(typography::CARD_NAME)
+				.text_color(scheme.on_surface)
 				.truncate()
 				.child(show.title()),
 		)
 		.children(name.map(|name| {
 			div()
 				.type_style(typography::CARD_DETAIL)
-				.text_color(color_scheme(window, cx).on_surface_variant)
+				.text_color(scheme.on_surface_variant)
 				.truncate()
 				.child(name)
 		}));
@@ -60,7 +64,7 @@ pub(super) fn mini_player(
 		("Play", PLAY_ARROW)
 	};
 	let player = player.clone();
-	let play = IconButton::standard("mini-play", label, icon.filled())
+	let play = IconButton::tonal("mini-play", label, icon.filled())
 		.on_click(move |_, _, cx| player.update(cx, PlayerController::toggle_playing));
 	let close = IconButton::standard("mini-close", "Close player", CLOSE.svg()).on_click(on_close);
 	[

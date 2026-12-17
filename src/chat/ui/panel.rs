@@ -2,7 +2,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::components::{CircularProgressIndicator, TypeStyleExt};
+use gpui::components::{LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::ARROW_DOWNWARD;
 use gpui::native::{
 	AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role, WindowExt,
@@ -302,7 +302,8 @@ impl ChatPanel {
 		}
 		let content = match self.status {
 			ChatStatus::Connecting | ChatStatus::Reconnecting => {
-				CircularProgressIndicator::indeterminate("connecting", "Connecting to chat")
+				LoadingIndicator::indeterminate("connecting", "Connecting to chat")
+					.contained()
 					.into_any_element()
 			}
 			ChatStatus::Connected => EmptyMessage::new("No messages yet.").into_any_element(),
@@ -331,7 +332,7 @@ impl ChatPanel {
 				counted(unread, "new message")
 			}
 		};
-		let color = scheme.on_secondary_container;
+		let color = scheme.on_primary_container;
 		let pill = div()
 			.id("jump-to-latest")
 			.test_tag("jump-to-latest")
@@ -342,10 +343,10 @@ impl ChatPanel {
 			.min_h(px(48.))
 			.px(spacing::LG)
 			.rounded(radius::PILL)
-			.bg(scheme.secondary_container)
+			.bg(scheme.primary_container)
 			.type_style(typography::STATUS)
 			.text_color(color)
-			.shadow_md()
+			.shadow_lg()
 			.child(ARROW_DOWNWARD.svg().size(px(18.)).text_color(color))
 			.child(label)
 			.on_click(cx.listener(|panel, _, _, cx| panel.jump_to_latest(cx)));
