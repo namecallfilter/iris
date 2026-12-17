@@ -1,6 +1,7 @@
 package io.github.namecallfilter.iris
 
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -182,6 +183,43 @@ class AppTest {
 		}
 	}
 
+	@Test
+	fun theHeaderIsBackAsSoonAsTheListScrollsUp() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			selectTab("Settings")
+			val shown = awaitTitle("settings-title", "Settings").visibleBounds
+			scroll(Direction.DOWN)
+			awaitHeader("settings-title", shown, inSight = false)
+			await(By.scrollable(true)).scroll(Direction.UP, 0.5f)
+			awaitHeader("settings-title", shown, inSight = true)
+			awaitGone(By.text("Account"))
+			selectTab("Following")
+		}
+	}
+
+	@Test
+	fun theHeaderIsBackWhenTheAppTakesTheListToItsTop() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			// So that the list is longer than the screen even if nothing loads.
+			device.setOrientationLandscape()
+			try {
+				selectTab("Browse")
+				val shown = awaitTitle("browse-title", "Browse").visibleBounds
+				for ((order, next) in listOf("Recommended For You" to "Viewers: High to Low", "Viewers: High to Low" to "Recommended For You")) {
+					await(By.scrollable(true)).scroll(Direction.DOWN, 0.4f)
+					awaitHeader("browse-title", shown, inSight = false)
+					click(By.text(order))
+					click(By.text(next))
+					awaitHeader("browse-title", shown, inSight = true)
+				}
+				selectTab("Following")
+			} finally {
+				device.setOrientationNatural()
+				device.unfreezeRotation()
+			}
+		}
+	}
+
 	// `scrollUntil` would stop as soon as a part of the last section shows, since UiAutomator takes that for the end.
 	private fun scroll(direction: Direction) = repeat(3) { await(By.scrollable(true)).scroll(direction, 1f) }
 
@@ -210,6 +248,12 @@ class AppTest {
 		checkNotNull(device.wait(Until.findObject(selector), TIMEOUT)) { "$selector is shown" }
 
 	private fun awaitTitle(tag: String, title: String) = await(By.res(tag).hasDescendant(By.text(title)))
+
+	// The last move of a swipe can be a few pixels back, and the header goes with it, so it need not be just where it was `shown`.
+	private fun awaitHeader(tag: String, shown: Rect, inSight: Boolean) = assertTrue(
+		"$tag is ${if (inSight) "in" else "out of"} sight",
+		device.wait({ (it.findObject(By.res(tag))?.visibleBounds?.bottom ?: 0) > shown.centerY() == inSight }, TIMEOUT),
+	)
 
 	private fun awaitGone(tag: String) = awaitGone(By.res(tag))
 

@@ -20,9 +20,9 @@ use super::{ListScroll, color_scheme, spacing};
 
 /// A screen's list with the screen's header over it.
 ///
-/// The header slides out of sight as the list scrolls away from its top and is back once the list is,
-/// and leaves a veil under the status bar. Far down the list, a button under the veil goes back to
-/// the top. The list's first item leaves room for the header, as
+/// The header slides out of sight as the list scrolls down and back as it scrolls up, and leaves a
+/// veil under the status bar. Far down the list, a button under the header goes back to the top.
+/// The list's first item leaves room for the header, as
 /// [`PageHeaderLayout`](super::PageHeaderLayout) has it.
 #[derive(IntoElement)]
 #[must_use]
@@ -97,7 +97,7 @@ impl RenderOnce for ScrollChrome {
 			.child(
 				over_top().safe_area_padding_at(Sides::TOP).child(
 					div()
-						.bind(scroll.offset(), hidden)
+						.bind(scroll.header(), hidden)
 						.child(
 							div()
 								.bg(veil)

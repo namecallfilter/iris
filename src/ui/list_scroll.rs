@@ -3,9 +3,8 @@
 use gpui::native::DrivenValue;
 use gpui::{AppContext, Context, Entity, EventEmitter, ListOffset, ListScrollEvent, ListState};
 
-/// How far, in dp, a list scrolls from its top to take the header over it away: as tall as a
-/// header, and shorter than the list's first item, since the host measures the way only while that
-/// item is in sight.
+/// How far, in dp, a list scrolls to take the header over it away or to bring it back, which is as
+/// tall as a header.
 pub(super) const HEADER_TRAVEL: f32 = 64.;
 /// The first item in sight from which the way back to the top is worth a button.
 const DEEP_ITEM: usize = 6;
@@ -18,7 +17,7 @@ const DEEP_ITEM: usize = 6;
 #[derive(Debug)]
 pub struct ListScroll {
 	list: ListState,
-	offset: Entity<DrivenValue>,
+	header: Entity<DrivenValue>,
 	at_top: bool,
 	deep: bool,
 }
@@ -34,7 +33,7 @@ impl ListScroll {
 			let _ = this.update(cx, |this, cx| this.scrolled(event, cx));
 		});
 		Self {
-			offset: cx.new(|cx| DrivenValue::list_offset(list, cx)),
+			header: cx.new(|cx| DrivenValue::list_movement(list, 0.0..=HEADER_TRAVEL, cx)),
 			list: list.clone(),
 			at_top: true,
 			deep: false,
@@ -61,9 +60,9 @@ impl ListScroll {
 		cx.notify();
 	}
 
-	/// How far, in dp, the list is scrolled from its top, while its first item is in sight.
-	pub(super) fn offset(&self) -> &Entity<DrivenValue> {
-		&self.offset
+	/// How far the header is out of sight, from 0 to [`HEADER_TRAVEL`].
+	pub(super) fn header(&self) -> &Entity<DrivenValue> {
+		&self.header
 	}
 
 	fn scrolled(&mut self, event: &ListScrollEvent, cx: &mut Context<Self>) {
