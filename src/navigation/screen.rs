@@ -6,6 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyView, App, Entity, ReadGlobal, SharedString, Window, div};
 
 use crate::api::{FollowedChannel, TwitchClient, User, Video};
+use crate::auth::{AuthStore, LoginClosed, LoginScreen};
 use crate::browse::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
 use crate::channel::ChannelScreen;
 use crate::following::{FollowingScreen, FollowingStore};
@@ -16,6 +17,7 @@ use crate::ui::{BrowseCategory, StreamChannel, color_scheme};
 /// Makes the app's screens from what they share.
 pub(super) struct Screens {
 	twitch: TwitchClient,
+	auth: Entity<AuthStore>,
 	preferences: Entity<PreferencesStore>,
 	/// Who is signed in, which each screen that depends on it observes.
 	account: Entity<Option<User>>,
@@ -24,8 +26,8 @@ pub(super) struct Screens {
 
 impl Screens {
 	pub fn new(
-		twitch: TwitchClient, preferences: Entity<PreferencesStore>, account: Entity<Option<User>>,
-		cx: &mut App,
+		twitch: TwitchClient, auth: Entity<AuthStore>, preferences: Entity<PreferencesStore>,
+		account: Entity<Option<User>>, cx: &mut App,
 	) -> Self {
 		let following = cx.new(|cx| {
 			cx.observe(&account, |following: &mut FollowingStore, account, cx| {
@@ -36,10 +38,15 @@ impl Screens {
 				}
 			})
 			.detach();
-			FollowingStore::new(twitch.clone())
+			let mut following = FollowingStore::new(twitch.clone());
+			if account.read(cx).is_some() {
+				following.signed_in(cx);
+			}
+			following
 		});
 		Self {
 			twitch,
+			auth,
 			preferences,
 			account,
 			following,
@@ -101,7 +108,7 @@ impl Screens {
 			Route::Player(Playback::Vod { id }) => {
 				title_screen("vod-title", format!("Video {id}"), cx)
 			}
-			Route::Login => title_screen("login-title", "Sign in", cx),
+			Route::Login => self.login(cx).into(),
 			Route::Report { login } => title_screen("report-title", format!("Report {login}"), cx),
 		}
 	}
@@ -150,6 +157,31 @@ impl Screens {
 		})
 	}
 
+	fn login(&self, cx: &mut Context<Navigator<Route>>) -> Entity<LoginScreen> {
+		let navigator = cx.entity();
+		let login = cx.new(|cx| {
+			cx.observe(&navigator, |login: &mut LoginScreen, navigator, cx| {
+				if !navigator
+					.read(cx)
+					.routes()
+					.any(|route| *route == Route::Login)
+				{
+					login.give_up();
+				}
+			})
+			.detach();
+			LoginScreen::new(self.auth.clone(), cx)
+		});
+		cx.subscribe(&login, |navigator, _, _: &LoginClosed, cx| {
+			// The user may have left the screen already, which is then still moving out.
+			if navigator.routes().last() == Some(&Route::Login) {
+				navigator.pop(cx);
+			}
+		})
+		.detach();
+		login
+	}
+
 	fn settings(&self, cx: &mut Context<Navigator<Route>>) -> Entity<SettingsScreen> {
 		let settings = cx.new(|cx| {
 			cx.observe(
@@ -159,15 +191,14 @@ impl Screens {
 				},
 			)
 			.detach();
-			SettingsScreen::new(&self.preferences, cx)
+			let mut settings = SettingsScreen::new(&self.preferences, cx);
+			settings.set_account(self.account.read(cx).clone(), cx);
+			settings
 		});
-		let (twitch, account) = (self.twitch.clone(), self.account.clone());
+		let auth = self.auth.clone();
 		cx.subscribe(&settings, move |navigator, _, event, cx| match event {
 			SettingsEvent::SignIn => navigator.push(Route::Login, cx),
-			SettingsEvent::SignOut => {
-				twitch.sign_out();
-				account.write(cx, None);
-			}
+			SettingsEvent::SignOut => auth.update(cx, AuthStore::sign_out),
 		})
 		.detach();
 		settings

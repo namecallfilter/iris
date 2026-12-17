@@ -2,9 +2,10 @@ use gpui::components::{ShortNavigationBar, ShortNavigationBarItem, TabNavigator}
 use gpui::material_symbols::{APPS, FAVORITE, SETTINGS};
 use gpui::native::{AppExt, Intents};
 use gpui::prelude::*;
-use gpui::{Entity, Result, Task, TaskExt, Window, div, px};
+use gpui::{Entity, Result, Subscription, Task, TaskExt, Window, div, px};
 
 use crate::api::{TwitchClient, User};
+use crate::auth::{AccountChanged, AuthStore};
 use crate::navigation::screen::Screens;
 use crate::navigation::{Route, Tab, links};
 use crate::settings::PreferencesStore;
@@ -20,16 +21,23 @@ use crate::ui::color_scheme;
 pub struct Shell {
 	tabs: Entity<TabNavigator<Route>>,
 	account: Entity<Option<User>>,
+	_account_changed: Subscription,
 }
 
 impl Shell {
-	/// The shell of a user who is signed out, whose screens load with `twitch`.
+	/// The shell of the user whom `auth` has signed in, if any, whose screens load with `twitch`.
 	pub fn new(
-		twitch: TwitchClient, preferences: Entity<PreferencesStore>, cx: &mut Context<Self>,
+		twitch: TwitchClient, auth: Entity<AuthStore>, preferences: Entity<PreferencesStore>,
+		cx: &mut Context<Self>,
 	) -> Self {
 		follow_links(cx).detach_and_log_err(cx);
-		let account = cx.new(|_| None);
-		let screens = Screens::new(twitch, preferences, account.clone(), cx);
+		let account = auth.read(cx).user().cloned();
+		let account = cx.new(|_| account);
+		let account_changed = cx.subscribe(&auth, |shell, auth, _: &AccountChanged, cx| {
+			let account = auth.read(cx).user().cloned();
+			shell.set_account(account, cx);
+		});
+		let screens = Screens::new(twitch, auth, preferences, account.clone(), cx);
 		Self {
 			tabs: cx.new(|cx| {
 				TabNavigator::new(
@@ -39,12 +47,13 @@ impl Shell {
 				)
 			}),
 			account,
+			_account_changed: account_changed,
 		}
 	}
 
 	/// Has every screen show that `account` is signed in, or that nobody is, and load again what
-	/// depends on it. The app calls it right after it signs its [`TwitchClient`] in or out, also if
-	/// the user signs in to the same account again.
+	/// depends on it. It is called right after the [`AuthStore`] has signed the app's
+	/// [`TwitchClient`] in or out, also if the user signs in to the same account again.
 	pub fn set_account(&mut self, account: Option<User>, cx: &mut Context<Self>) {
 		self.account.write(cx, account);
 	}

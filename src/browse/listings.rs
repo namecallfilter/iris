@@ -6,6 +6,7 @@ use super::feed::{Listing, SortedListing};
 use super::mappers::browse_category;
 use crate::api::{
 	self, Category, CategorySort, GameStreams, SearchCategories, Stream, TopGames, TopStreams,
+	TwitchClient,
 };
 use crate::settings::BrowsePreferences;
 use crate::ui::{BrowseCategory, StreamChannel, StreamSort};
@@ -84,6 +85,8 @@ impl SortedListing for Categories {
 #[derive(Debug)]
 pub(super) struct LiveStreams {
 	pub sort: StreamSort,
+	/// The client that the list loads with.
+	pub client: TwitchClient,
 }
 
 impl Listing for LiveStreams {
@@ -94,7 +97,7 @@ impl Listing for LiveStreams {
 	fn page(&self, cursor: Option<String>) -> TopStreams {
 		TopStreams {
 			sort: api_sort(self.sort),
-			include_sub_only: false,
+			include_sub_only: self.client.is_signed_in(),
 			cursor,
 		}
 	}
@@ -124,7 +127,10 @@ impl SortedListing for LiveStreams {
 	}
 
 	fn sorted(&self, sort: StreamSort) -> Self {
-		Self { sort }
+		Self {
+			sort,
+			client: self.client.clone(),
+		}
 	}
 }
 

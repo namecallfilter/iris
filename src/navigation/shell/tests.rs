@@ -35,7 +35,8 @@ impl Launched {
 		let shell = app.update(|cx| {
 			Theme::set(theme(), cx);
 			let preferences = cx.new(|_| PreferencesStore::default());
-			let shell = cx.new(|cx| Shell::new(twitch.clone(), preferences, cx));
+			let auth = cx.new(|cx| AuthStore::new(twitch.clone(), None, cx));
+			let shell = cx.new(|cx| Shell::new(twitch.clone(), auth, preferences, cx));
 			let root = shell.clone();
 			cx.open_window(WindowOptions::default(), |_, _| root)
 				.expect("the app has no window yet");
@@ -307,6 +308,18 @@ fn back_pops_the_tabs_screens_then_shows_the_first_tab_then_leaves_the_app() {
 		Tab::Following
 	)]);
 	assert_eq!(launched.back_handler(), None);
+}
+
+#[test]
+fn a_login_screen_that_is_closed_twice_leaves_the_screen_below_open() {
+	let mut launched = Launched::new();
+	launched.push(channel("shroud"));
+	launched.push(Route::Login);
+	let back = launched.screen.taps("Back").unwrap();
+	launched.screen.app.click(back);
+	launched.screen.app.click(back);
+	launched.settle();
+	assert_eq!(launched.route(), channel("shroud"));
 }
 
 #[test]

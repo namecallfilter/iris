@@ -1,7 +1,7 @@
 use std::fmt::{self, Debug, Formatter};
 
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::page::{Connection, Edge};
@@ -29,8 +29,14 @@ pub struct PlaybackToken {
 }
 
 /// Text that must not be logged, which its `Debug` output leaves out.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Secret(String);
+
+impl From<String> for Secret {
+	fn from(text: String) -> Self {
+		Self(text)
+	}
+}
 
 impl Secret {
 	#[must_use]

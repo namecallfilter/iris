@@ -76,6 +76,7 @@ impl BrowseScreen {
 		let categories = Categories::default().sorted(sorts.category_sort);
 		let streams = LiveStreams {
 			sort: sorts.live_channel_sort,
+			client: client.clone(),
 		};
 		Self {
 			section: Section::Categories,

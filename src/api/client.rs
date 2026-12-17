@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use std::{io, mem, thread};
+use std::{future, io, mem, thread};
 
 use parking_lot::Mutex;
 use reqwest::Client;
@@ -101,6 +101,25 @@ impl TwitchClient {
 		self.replace_session(None);
 	}
 
+	#[must_use]
+	pub fn is_signed_in(&self) -> bool {
+		self.0.state.lock().session.is_some()
+	}
+
+	/// Waits until Twitch refuses the credentials that the client is signed in with now, as it does
+	/// once they have expired or were revoked. It waits forever if the client is signed out, or if
+	/// the session ends for another reason.
+	pub fn rejected(&self) -> impl Future<Output = ()> + use<> {
+		let rejected =
+			(self.0.state.lock().session.as_ref()).map(|session| session.rejected.clone());
+		async move {
+			match rejected {
+				Some(rejected) => rejected.cancelled_owned().await,
+				None => future::pending().await,
+			}
+		}
+	}
+
 	fn replace_session(&self, session: Option<Arc<ActiveSession>>) {
 		let mut state = self.0.state.lock();
 		let previous = mem::replace(&mut state.session, session);
@@ -119,6 +138,19 @@ impl TwitchClient {
 	pub async fn send<O: Operation>(&self, operation: O) -> Result<O::Output, ApiError> {
 		let session = self.session_for(&operation)?;
 		self.send_as(session, operation).await
+	}
+
+	/// Sends `operation` with the credentials of `session`, whether or not the client is signed in,
+	/// and returns its output.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the request fails or its answer has no output.
+	pub async fn send_with<O: Operation>(
+		&self, session: Session, operation: O,
+	) -> Result<O::Output, ApiError> {
+		let session = Arc::new(ActiveSession::new(session));
+		self.send_as(Some(session), operation).await
 	}
 
 	/// Returns the cached output of `operation`, or sends it if there is none that is fresh.
@@ -273,15 +305,25 @@ impl Inner {
 	) -> Result<O::Output, ApiError> {
 		let mut headers = self.headers();
 		let renewals = session.sign(&mut headers);
-		let answer = self.post(headers, request.to_owned()).await?;
+		let answer = self.post_signed(session, headers, request).await?;
 		let answer = parse::<O>(&answer)?;
 		if !(answer.failed_integrity_check() && session.renew_integrity(renewals).await) {
 			return answer.output(operation);
 		}
 		let mut headers = self.headers();
 		session.sign(&mut headers);
-		let answer = self.post(headers, request.to_owned()).await?;
+		let answer = self.post_signed(session, headers, request).await?;
 		parse::<O>(&answer)?.output(operation)
+	}
+
+	async fn post_signed(
+		&self, session: &ActiveSession, headers: HeaderMap, request: &str,
+	) -> Result<String, ApiError> {
+		let answer = self.post(headers, request.to_owned()).await;
+		if let Err(ApiError::Status(401)) = answer {
+			session.rejected.cancel();
+		}
+		answer
 	}
 
 	fn headers(&self) -> HeaderMap {
