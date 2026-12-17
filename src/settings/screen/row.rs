@@ -1,49 +1,16 @@
-use std::rc::Rc;
-
-use gpui::components::{ConnectedButtonGroup, Switch, Theme, ToggleButton, TypeStyleExt};
-use gpui::material_symbols::{EXPAND_LESS, EXPAND_MORE, Symbol};
-use gpui::native::{AccessibleElement, RippleElement, Role};
+use gpui::components::{Switch, Theme, TypeStyleExt};
+use gpui::material_symbols::{CHEVRON_RIGHT, EXPAND_MORE};
+use gpui::native::{
+	AccessibleElement, Animated, RippleElement, Role, StyledExt, TransitionElement,
+};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, FontWeight, Hsla, ReadGlobal, SharedString, Window, div, px,
+	AnyElement, App, ClickEvent, FontWeight, Hsla, ReadGlobal, SharedString, Svg, Window, div, px,
 };
 
-use crate::ui::{color_scheme, is_dark, radius, spacing};
+use crate::ui::{color_scheme, radius, spacing};
 
 const DISABLED_OPACITY: f32 = 0.38;
-
-/// A card of rows, with a line between each two.
-#[derive(Default, IntoElement)]
-pub(super) struct Group {
-	rows: Vec<AnyElement>,
-}
-
-impl ParentElement for Group {
-	fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-		self.rows.extend(elements);
-	}
-}
-
-impl RenderOnce for Group {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let scheme = color_scheme(window, cx);
-		let opacity = if is_dark(window, cx) { 0.14 } else { 0.42 };
-		let outline = scheme.outline_variant.alpha(opacity);
-		div()
-			.flex()
-			.flex_col()
-			.overflow_hidden()
-			.rounded(radius::LG)
-			.border_1()
-			.border_color(outline)
-			.bg(scheme.surface)
-			.children(self.rows.into_iter().enumerate().map(|(index, row)| {
-				div()
-					.when(index > 0, |row| row.border_t_1().border_color(outline))
-					.child(row)
-			}))
-	}
-}
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -51,15 +18,16 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 enum Action {
 	Press,
 	Toggle { checked: bool },
-	Unfold { unfolded: bool },
+	Expand { expanded: bool },
 }
 
-/// A row of a [`Group`], whose title tells it apart from the others.
+/// A row of a [`SegmentedGroup`](crate::ui::SegmentedGroup), whose title tells it apart from the
+/// others.
 #[derive(IntoElement)]
 pub(super) struct Row {
 	title: SharedString,
 	subtitle: Option<SharedString>,
-	icon: Option<Symbol>,
+	leading: Option<AnyElement>,
 	trailing: Option<AnyElement>,
 	below: Option<AnyElement>,
 	disabled: bool,
@@ -71,7 +39,7 @@ impl Row {
 		Self {
 			title: title.into(),
 			subtitle: None,
-			icon: None,
+			leading: None,
 			trailing: None,
 			below: None,
 			disabled: false,
@@ -84,8 +52,9 @@ impl Row {
 		self
 	}
 
-	pub fn icon(mut self, icon: Symbol) -> Self {
-		self.icon = Some(icon);
+	/// Puts `leading`, such as a [`TintedIcon`](crate::ui::TintedIcon), before the title.
+	pub fn leading(mut self, leading: impl IntoElement) -> Self {
+		self.leading = Some(leading.into_any_element());
 		self
 	}
 
@@ -106,6 +75,8 @@ impl Row {
 		self
 	}
 
+	/// Has a click on the row call `handler`, and ends the row in a chevron if nothing else ends
+	/// it.
 	pub fn on_click(
 		mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 	) -> Self {
@@ -122,11 +93,13 @@ impl Row {
 		self
 	}
 
-	/// Has a click on the row call `on_click` to unfold the rows after it, or to fold them again.
-	pub fn unfolds(
-		mut self, unfolded: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+	/// Has a click on the row call `on_click` to expand what it opens, such as the rows after it or
+	/// a menu, or to collapse it again. A row that nothing else ends ends in a chevron, which turns
+	/// as it expands.
+	pub fn expands(
+		mut self, expanded: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 	) -> Self {
-		self.action = Some((Action::Unfold { unfolded }, Box::new(on_click)));
+		self.action = Some((Action::Expand { expanded }, Box::new(on_click)));
 		self
 	}
 }
@@ -134,40 +107,44 @@ impl Row {
 impl RenderOnce for Row {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let typography = &Theme::global(cx).typography;
+		let theme = Theme::global(cx);
 		let opacity = if self.disabled { DISABLED_OPACITY } else { 1. };
 		let on_surface = Hsla::from(scheme.on_surface);
-		let primary = Hsla::from(scheme.primary);
-		let faint = on_surface.alpha(0.58 * opacity);
-		let icon = self.icon.map(|icon| {
-			div()
-				.flex()
-				.flex_none()
-				.items_center()
-				.justify_center()
-				.size(px(36.))
-				.rounded(px(12.))
-				.bg(primary.alpha(0.16))
-				.child(icon.svg().size(px(20.)).text_color(primary.alpha(0.9)))
-		});
-		let shown = self.action.as_ref().and_then(|(action, _)| match action {
-			Action::Press => None,
-			Action::Toggle { checked } => Some(
-				Switch::new("switch", self.title.clone(), *checked)
-					.disabled(self.disabled)
-					.into_any_element(),
-			),
-			Action::Unfold { unfolded } => {
-				let symbol = if *unfolded { EXPAND_LESS } else { EXPAND_MORE };
-				Some(
-					symbol
-						.svg()
-						.size(px(24.))
-						.text_color(faint)
-						.into_any_element(),
-				)
+		let muted = Hsla::from(scheme.on_surface_variant);
+		let shown = self.action.as_ref().map(|(action, _)| match action {
+			Action::Press => CHEVRON_RIGHT
+				.svg()
+				.auto_mirrored()
+				.size(px(24.))
+				.text_color(muted)
+				.into_any_element(),
+			Action::Toggle { checked } => Switch::new("switch", self.title.clone(), *checked)
+				.disabled(self.disabled)
+				.into_any_element(),
+			Action::Expand { expanded } => {
+				let (degrees, color) = if *expanded {
+					(180., Hsla::from(scheme.primary))
+				} else {
+					(0., muted)
+				};
+				EXPAND_MORE
+					.svg()
+					.size(px(24.))
+					.text_color(color)
+					.rotate(degrees)
+					.transition(Animated::Rotation, theme.motion.fast_spatial)
+					.into_any_element()
 			}
 		});
+		let trailing = match self.trailing {
+			Some(trailing) => Some(
+				div()
+					.when(self.disabled, |trailing| trailing.opacity(DISABLED_OPACITY))
+					.child(trailing)
+					.into_any_element(),
+			),
+			None => shown,
+		};
 		let text = div()
 			.flex()
 			.flex_col()
@@ -175,15 +152,15 @@ impl RenderOnce for Row {
 			.min_w_0()
 			.child(
 				div()
-					.type_style(typography.title_medium)
+					.type_style(theme.typography.title_medium)
 					.font_weight(FontWeight::EXTRA_BOLD)
 					.text_color(on_surface.alpha(opacity))
 					.child(self.title.clone()),
 			)
 			.children(self.subtitle.map(|subtitle| {
 				div()
-					.type_style(typography.body_medium)
-					.text_color(faint)
+					.type_style(theme.typography.body_medium)
+					.text_color(muted.alpha(opacity))
 					.child(subtitle)
 			}));
 		div()
@@ -199,7 +176,7 @@ impl RenderOnce for Row {
 					match action {
 						Action::Press => row.role(Role::Button),
 						Action::Toggle { checked } => row.role(Role::Switch).checked(*checked),
-						Action::Unfold { unfolded } => row.role(Role::Button).expanded(*unfolded),
+						Action::Expand { expanded } => row.role(Role::Button).expanded(*expanded),
 					}
 				}
 			})
@@ -212,34 +189,55 @@ impl RenderOnce for Row {
 					.flex()
 					.items_center()
 					.gap(spacing::MD)
-					.min_h(px(36.))
-					.children(icon)
+					.min_h(px(40.))
+					.children(self.leading)
 					.child(text)
-					.children(self.trailing.or(shown).map(|trailing| {
-						div()
-							.flex_none()
-							.type_style(typography.body_medium)
-							.text_color(faint)
-							.child(trailing)
-					})),
+					.children(trailing.map(|trailing| div().flex_none().child(trailing))),
 			)
 			.children(self.below)
 	}
 }
 
-/// A button for each of `options`, beside each other, of which `chosen` is checked.
-pub(super) fn choices<T: Copy + PartialEq + 'static>(
-	options: impl IntoIterator<Item = (&'static str, T)>, chosen: T, disabled: bool,
-	on_choose: impl Fn(T, &mut App) + 'static,
-) -> ConnectedButtonGroup {
-	let on_choose = Rc::new(on_choose);
-	let buttons = options.into_iter().map(|(label, option)| {
-		let on_choose = Rc::clone(&on_choose);
-		ToggleButton::tonal(label, label, option == chosen)
-			.disabled(disabled)
-			.on_change(move |_, _, cx| on_choose(option, cx))
-			// A share of the row as wide as each other's would break a long label up at large text.
-			.flex_grow(1.)
-	});
-	ConnectedButtonGroup::new().buttons(buttons)
+/// A tonal pill at the end of a row, which says a value or a state.
+#[derive(IntoElement)]
+pub(super) struct Pill {
+	text: SharedString,
+	icon: Option<Svg>,
+}
+
+impl Pill {
+	pub fn new(text: impl Into<SharedString>) -> Self {
+		Self {
+			text: text.into(),
+			icon: None,
+		}
+	}
+
+	/// Puts `icon` after the text, such as the arrow of a menu that the row opens.
+	pub fn icon(mut self, icon: Svg) -> Self {
+		self.icon = Some(icon);
+		self
+	}
+}
+
+impl RenderOnce for Pill {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let scheme = color_scheme(window, cx);
+		div()
+			.flex()
+			.items_center()
+			.gap(spacing::XS)
+			.min_h(px(32.))
+			.px(spacing::MD)
+			.rounded(radius::PILL)
+			.bg(scheme.secondary_container)
+			.type_style(Theme::global(cx).typography.label_medium)
+			.text_color(scheme.on_secondary_container)
+			.child(self.text)
+			.children(self.icon.map(|icon| {
+				icon.flex_none()
+					.size(px(18.))
+					.text_color(scheme.on_secondary_container)
+			}))
+	}
 }

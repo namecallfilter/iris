@@ -1,15 +1,15 @@
 use gpui::components::{DropdownMenu, DropdownMenuItem, IconButton};
 use gpui::material_symbols::{
-	ADD, ARROW_DOWNWARD, ARROW_UPWARD, DELETE, EDIT, LANGUAGE, MORE_VERT,
+	ADD, ARROW_DOWNWARD, ARROW_UPWARD, DELETE, EDIT, LANGUAGE, LINK, MORE_VERT,
 };
 use gpui::prelude::*;
 use gpui::{Entity, Subscription, Svg, Window, div};
 
 use super::change;
 use super::proxy_sheet::{Closed, ProxySheet};
-use super::row::{Group, Row};
+use super::row::Row;
 use crate::settings::{PreferencesStore, ProxyUrl};
-use crate::ui::EmptyMessage;
+use crate::ui::{EmptyMessage, SegmentedGroup, TintedIcon};
 
 /// Whether ads load through proxies, and the list of them.
 pub(super) struct AdProxySettings {
@@ -116,18 +116,23 @@ impl Render for AdProxySettings {
 		let ad_proxy = &self.preferences.read(cx).preferences().ad_proxy;
 		let urls = &ad_proxy.urls;
 		let preferences = self.preferences.clone();
-		let add = IconButton::standard("add-proxy", "Add proxy", ADD.svg())
+		let add = IconButton::tonal("add-proxy", "Add proxy", ADD.svg())
 			.on_click(cx.listener(|this, _, window, cx| this.open_sheet(None, window, cx)));
-		Group::default()
+		SegmentedGroup::new()
 			.child(
 				Row::new("Ad proxying")
 					.subtitle("Use proxies for ad requests. Stream video directly.")
-					.icon(LANGUAGE)
+					.leading(TintedIcon::primary(LANGUAGE.svg()))
 					.toggle(ad_proxy.enabled, move |on, cx| {
 						change(&preferences, |changed| changed.ad_proxy.enabled = on, cx);
 					}),
 			)
-			.child(Row::new("Proxies").trailing(add))
+			.child(
+				Row::new("Proxies")
+					.subtitle("Tried in order, the main one first.")
+					.leading(TintedIcon::primary(LINK.svg()))
+					.trailing(add),
+			)
 			.children((0..urls.len()).map(|index| self.row(index, urls, cx)))
 			.when(urls.is_empty(), |group| {
 				group.child(EmptyMessage::new("Add at least one HTTP proxy."))

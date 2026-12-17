@@ -4,8 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::WindowAppearance;
-use gpui::native::SystemBarIcons;
+use gpui::native::{Role, SystemBarIcons};
 use gpui::prelude::*;
+use gpui_native_wire::{NodeKind, PropId};
 use serde_json::json;
 
 use self::phone::Phone;
@@ -113,13 +114,21 @@ fn each_slider_sets_its_own_preference_and_shows_it() {
 	}
 }
 
+/// Chooses `format` in the menu of timestamp formats.
+fn choose_format(phone: &mut Phone, format: &str) {
+	phone.tap("Timestamp format");
+	assert!(phone.is_covered());
+	phone.tap(format);
+	assert!(!phone.is_covered());
+}
+
 #[test]
 fn a_setting_that_does_nothing_as_the_others_are_cannot_be_changed() {
 	let mut phone = unfolded();
-	assert!(phone.screen.taps("12-hour").is_none());
+	assert!(phone.screen.taps("Timestamp format").is_none());
 	phone.tap("Timestamps");
-	phone.tap("12-hour");
-	assert!(phone.is_on("12-hour"));
+	choose_format(&mut phone, "12-hour");
+	assert!(phone.has("12-hour") && !phone.has("24-hour"));
 	assert_eq!(phone.kept()["chat"]["timestamp_format"], "twelve_hour");
 
 	assert_eq!(phone.thumb("Manual chat delay"), None);
@@ -185,7 +194,7 @@ fn the_settings_are_as_the_user_left_them_once_the_app_starts_again() {
 	phone.tap("Raid notices");
 	phone.slide("Font size", 20.);
 	phone.tap("Timestamps");
-	phone.tap("12-hour");
+	choose_format(&mut phone, "12-hour");
 	phone.tap("Ad proxying");
 	add(&mut phone, "http://a.example");
 	let kept = (phone.kept(), phone.kept_secret());
@@ -195,7 +204,7 @@ fn the_settings_are_as_the_user_left_them_once_the_app_starts_again() {
 	assert!(!phone.is_on("Mini-player"));
 	assert!(!phone.is_on("Raid notices"));
 	assert!(phone.has("20"));
-	assert!(phone.is_on("12-hour"));
+	assert!(phone.has("12-hour"));
 	assert!(phone.is_on("Ad proxying"));
 	assert_eq!(proxies(&phone), ["a.example"]);
 	assert_eq!((phone.kept(), phone.kept_secret()), kept);
@@ -329,6 +338,34 @@ fn the_proxies_are_edited_moved_and_removed() {
 	}
 	assert!(phone.has(NO_PROXIES));
 	assert_eq!(phone.kept_secret()["urls"], json!([]));
+}
+
+#[test]
+fn the_menu_of_timestamp_formats_tells_which_is_chosen_and_closes_without_a_choice() {
+	let mut phone = unfolded();
+	phone.tap("Timestamps");
+	for (chosen, other) in [("24-hour", "12-hour"), ("12-hour", "24-hour")] {
+		phone.tap("Timestamp format");
+		let selected = phone
+			.screen
+			.only(|view| view.is(PropId::Selected) && view.role == Some(Role::Button));
+		assert_ne!(phone.screen.taps(other), Some(selected), "{chosen}");
+
+		let menu = phone
+			.screen
+			.only(|view| view.kind == Some(NodeKind::Overlay));
+		phone.screen.app.click_outside(menu);
+		phone.settle();
+		assert!(!phone.is_covered(), "{chosen}");
+		assert!(phone.has(chosen) && !phone.has(other), "{chosen}");
+		choose_format(&mut phone, other);
+	}
+}
+
+#[test]
+fn the_version_of_iris_is_shown() {
+	let phone = Phone::new();
+	assert!(phone.has(env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
