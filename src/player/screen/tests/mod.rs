@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::native::{DragEnded, RangeAction};
 use gpui::{Bounds, point, px, size};
+use gpui_native_wire::PropId;
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, video};
@@ -142,6 +143,48 @@ fn the_controls_hide_again_once_a_quality_is_picked() {
 	phone.until("the controls' hiding", |phone| {
 		phone.tagged("controls").is_none()
 	});
+}
+
+#[test]
+fn a_screen_reader_keeps_the_controls_and_leaves_the_video_nothing_to_do() {
+	let mut phone = Phone::watching_video();
+	phone.change(|environment| environment.touch_exploration_enabled = true);
+	thread::sleep(CONTROLS_STAY + Duration::from_millis(500));
+	phone.host.run();
+	phone.sync();
+	assert!(phone.tagged("controls").is_some());
+	let surface = phone.tagged("player-surface").unwrap();
+	let surface = phone.host.app.view(surface);
+	assert_eq!(surface.label, "Video");
+	assert!(!surface.is(PropId::Clickable), "a tap would change nothing");
+	assert!(phone.has("Place in the video"));
+}
+
+#[test]
+fn why_a_stream_does_not_play_and_what_to_do_have_room_under_the_header() {
+	let mut phone = Phone::watching_stream();
+	let error = json!({"code": 2004, "message": "ERROR_CODE_IO_BAD_HTTP_STATUS"});
+	phone.player_tells(&json!({"state": "idle", "error": error}));
+	phone.until_says("Channel is offline");
+	assert!(phone.tagged("controls").is_some());
+	phone.change(|environment| environment.viewport_size = size(px(360.), px(640.)));
+	assert_eq!(
+		phone.misfits(),
+		[""; 0],
+		"a small phone has room for all of it"
+	);
+	assert!(phone.shows_whole("Channel is offline"));
+	assert!(phone.shows_whole("Try again"));
+
+	// What it says scrolls at large text, under what to do.
+	phone.change(|environment| environment.font_scale = 2.);
+	for is_landscape in [false, true] {
+		phone.turn(is_landscape);
+		assert_eq!(phone.misfits(), [""; 0], "landscape: {is_landscape}");
+		assert!(phone.shows_whole("Try again"), "landscape: {is_landscape}");
+	}
+	assert!(phone.has("Exit landscape"), "the phone turns upright again");
+	assert!(phone.has("Show chat"));
 }
 
 #[test]
@@ -328,6 +371,21 @@ fn a_minimized_player_plays_on_in_a_bar_until_it_is_closed() {
 	phone.tap("Close player");
 	assert!(phone.tagged("mini-player").is_none());
 	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+#[test]
+fn a_minimized_player_has_room_for_large_text() {
+	let mut phone = Phone::watching_video();
+	phone.change(|environment| environment.font_scale = 2.);
+	phone.back();
+	assert!(phone.tagged("mini-player").is_some());
+	assert_eq!(phone.misfits(), [""; 0]);
+	let video = phone.host.app.only(|view| view.label == "Video");
+	assert_eq!(
+		phone.host.app.taps("Video"),
+		Some(video),
+		"a tap expands it"
+	);
 }
 
 #[test]

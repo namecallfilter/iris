@@ -1,3 +1,4 @@
+pub(crate) mod fit;
 pub(crate) mod screen;
 
 use std::cell::{Cell, RefCell};

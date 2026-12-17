@@ -12,11 +12,13 @@ use gpui::native::{
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
+use gpui_native_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_native_wire::{
-	Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop, PropChange, PropId,
-	Toggled, ValueSource,
+	AttachmentId, Axis, Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop,
+	PropChange, PropId, Toggled, ValueSource,
 };
 
+use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
 use crate::ui::theme;
 
 type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -34,6 +36,8 @@ pub(crate) struct View {
 	pub kind: Option<NodeKind>,
 	children: Vec<NodeId>,
 	rows: Vec<Option<NodeId>>,
+	/// Whether it is a list that lays its rows out side by side.
+	horizontal: bool,
 	/// The version of the rows.
 	version: u32,
 	/// The row that the app last scrolled the list to.
@@ -41,6 +45,7 @@ pub(crate) struct View {
 	/// Where the view's back handler comes among those of the window.
 	pub back: Option<u32>,
 	pub text: String,
+	font: Font,
 	pub label: String,
 	pub role: Option<Role>,
 	pub image: String,
@@ -59,6 +64,12 @@ impl View {
 		self.on.contains(&prop)
 	}
 
+	/// Whether it is hidden, while the values are at `numbers`.
+	fn is_hidden(&self, numbers: &HashMap<ValueId, f32>) -> bool {
+		let is_at = |(value, number)| numbers[&value].total_cmp(&number).is_eq();
+		self.is(PropId::Hidden) || self.hidden_at.is_some_and(is_at)
+	}
+
 	fn turn(&mut self, prop: PropId, on: bool) {
 		self.on.retain(|&other| other != prop);
 		if on {
@@ -69,6 +80,20 @@ impl View {
 	fn set(&mut self, change: PropChange<'_>) {
 		match change {
 			PropChange::Set(Prop::Text(text)) => text.clone_into(&mut self.text),
+			PropChange::Set(
+				prop @ (Prop::TextSize(_)
+				| Prop::LineHeight(_)
+				| Prop::TextWrap(_)
+				| Prop::LineClamp(_)),
+			) => self.font.set(prop),
+			PropChange::Reset(
+				prop @ (PropId::TextSize
+				| PropId::LineHeight
+				| PropId::TextWrap
+				| PropId::LineClamp),
+			) => self.font.set(prop.default_value()),
+			PropChange::Set(Prop::ListAxis(axis)) => self.horizontal = axis == Axis::Horizontal,
+			PropChange::Reset(PropId::ListAxis) => self.horizontal = false,
 			PropChange::Set(Prop::AccessibilityLabel(label)) => label.clone_into(&mut self.label),
 			PropChange::Set(Prop::AccessibilityRole(role)) => self.role = role,
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
@@ -122,10 +147,26 @@ impl View {
 	}
 }
 
+/// A view to lay out, where the view that it is in starts in the window, and what of the window
+/// the views around it leave it.
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+	node: NodeId,
+	origin: (f32, f32),
+	/// What of the window the views around it show of it.
+	clip: Option<Area>,
+	/// What of the window the views around it that do not scroll have room for.
+	bounds: Option<Area>,
+	/// The overlay that it is in, or the root.
+	layer: NodeId,
+}
+
 /// A window that shows one element, and the host's side of it.
 pub(crate) struct Screen {
 	pub app: TestApp,
 	views: HashMap<NodeId, View>,
+	/// The host's layout of the views, and the host whose layout it is.
+	layout: (AttachmentId, LayoutTree),
 	root: Option<NodeId>,
 	/// What moves each value.
 	pub sources: HashMap<ValueId, ValueSource>,
@@ -174,6 +215,7 @@ impl Screen {
 		let mut screen = Self {
 			app,
 			views: HashMap::new(),
+			layout: (AttachmentId(0), LayoutTree::new(1.)),
 			root: None,
 			sources: HashMap::new(),
 			numbers: HashMap::new(),
@@ -205,7 +247,14 @@ impl Screen {
 	/// Takes in what the app has told the host since the last call.
 	pub fn sync(&mut self) {
 		for bytes in self.app.take_batches() {
-			for op in Batch::parse(&bytes).unwrap().ops() {
+			let batch = Batch::parse(&bytes).unwrap();
+			let attachment = batch.header().attachment;
+			// A host that attaches is sent all that is shown, from its first batch on.
+			if self.layout.0 != attachment {
+				self.layout = (attachment, LayoutTree::new(1.));
+			}
+			self.layout.1.apply(&batch).unwrap();
+			for op in batch.ops() {
 				self.apply(op);
 			}
 		}
@@ -297,8 +346,7 @@ impl Screen {
 		let mut waiting = vec![(self.root.unwrap(), None)];
 		while let Some((node, takes_taps)) = waiting.pop() {
 			let view = &self.views[&node];
-			let is_at = |(value, number)| self.numbers[&value].total_cmp(&number).is_eq();
-			if view.is(PropId::Hidden) || view.hidden_at.is_some_and(is_at) {
+			if view.is_hidden(&self.numbers) {
 				continue;
 			}
 			let takes_taps = if view.is(PropId::Clickable) {
@@ -419,6 +467,133 @@ impl Screen {
 			self.app.list_range(node, view.version, rows);
 			self.sync();
 		}
+	}
+
+	/// The texts shown that do not fit where a host in `environment` lays them out: each that is
+	/// cut short, that runs out of a view around it that does not scroll, that has to break up a
+	/// word, or that overlaps another, with every list scrolled to its start.
+	pub fn misfits(&mut self, environment: &Environment) -> Vec<String> {
+		let (mut misfits, texts) = self.lay_out(environment);
+		misfits.extend(overlaps(&texts));
+		misfits
+	}
+
+	/// Whether the one text shown that says `text` shows whole where a host in `environment` lays
+	/// it out, with every list and every view that scrolls at its start.
+	pub fn shows_whole(&mut self, environment: &Environment, text: &str) -> bool {
+		let (_, texts) = self.lay_out(environment);
+		let says = texts.iter().filter(|placement| placement.text == text);
+		let [placement] = says.collect::<Vec<_>>()[..] else {
+			panic!("one text shown says {text:?}");
+		};
+		placement.shows.holds(placement.area)
+	}
+
+	/// Lays out what is shown as a host in `environment` does, and gives what does not fit of each
+	/// text apart from what overlaps it, and where each text is.
+	fn lay_out(&mut self, environment: &Environment) -> (Vec<String>, Vec<Placement<'_>>) {
+		let font_scale = environment.font_scale;
+		let Self {
+			views,
+			layout: (_, layout),
+			numbers,
+			root,
+			..
+		} = self;
+		// A text's size follows the font scale, which no batch tells the layout of.
+		let texts = views
+			.iter()
+			.filter(|(_, view)| matches!(view.kind, Some(NodeKind::Text | NodeKind::TextInput)));
+		for (&node, _) in texts {
+			layout.measure_again(node);
+		}
+		let mut measure = |node: NodeId, constraints: Size<Constraint>| {
+			let view = &views[&node];
+			match view.kind {
+				Some(NodeKind::Text | NodeKind::TextInput) => {
+					view.font.measure(&view.text, font_scale, constraints)
+				}
+				_ => Size::default(),
+			}
+		};
+		let window = Size {
+			width: Some(f32::from(environment.viewport_size.width)),
+			height: Some(f32::from(environment.viewport_size.height)),
+		};
+		layout.compute(window, &mut measure);
+		let mut frames: HashMap<NodeId, Frame> = layout.frames().collect();
+
+		let mut misfits = Vec::new();
+		let mut texts = Vec::new();
+		let root = root.expect("the app shows a window");
+		let mut waiting = vec![Placed {
+			node: root,
+			origin: (0., 0.),
+			clip: None,
+			bounds: None,
+			layer: root,
+		}];
+		while let Some(placed) = waiting.pop() {
+			let view = &views[&placed.node];
+			let Some(&frame) = frames.get(&placed.node) else {
+				continue;
+			};
+			let is_displayed = frame.width > 0. || frame.height > 0.;
+			if view.is_hidden(numbers) || !is_displayed {
+				continue;
+			}
+			let placed = match view.kind {
+				Some(NodeKind::Overlay) => Placed {
+					origin: (0., 0.),
+					clip: None,
+					bounds: None,
+					layer: placed.node,
+					..placed
+				},
+				_ => placed,
+			};
+			let area = Area::of(frame, placed.origin);
+			let shows = placed.clip.map_or(area, |clip| clip.and(area));
+			if view.kind == Some(NodeKind::Text) {
+				let text = view.text.as_str();
+				misfits.extend(view.font.misfits(text, frame, font_scale));
+				if placed.bounds.is_some_and(|bounds| !bounds.holds(area)) {
+					misfits.push(format!("{text:?} runs out of a view around it"));
+				}
+				texts.push(Placement {
+					text,
+					layer: placed.layer,
+					area,
+					shows,
+				});
+			}
+			let scrolls = view.kind.is_some_and(NodeKind::scrolls);
+			let inside = Placed {
+				origin: (area.left, area.top),
+				clip: Some(shows),
+				bounds: (!scrolls).then(|| placed.bounds.map_or(area, |bounds| bounds.and(area))),
+				..placed
+			};
+			let children = view.children.iter().rev();
+			waiting.extend(children.map(|&node| Placed { node, ..inside }));
+			let mut along = 0.;
+			for &row in view.rows.iter().flatten() {
+				let (across, origin) = if view.horizontal {
+					(frame.height, (area.left + along, area.top))
+				} else {
+					(frame.width, (area.left, area.top + along))
+				};
+				along += layout.compute_row(row, across, &mut measure);
+				frames.extend(layout.frames());
+				waiting.push(Placed {
+					node: row,
+					origin,
+					bounds: None,
+					..inside
+				});
+			}
+		}
+		(misfits, texts)
 	}
 
 	/// The targets of the animations that the host was given since the last call.

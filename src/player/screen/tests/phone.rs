@@ -30,6 +30,7 @@ type Change = Box<dyn FnOnce(&mut PlayerScreen, &mut Window, &mut Context<Player
 
 pub struct Phone {
 	pub host: Host<Screen>,
+	environment: Environment,
 	/// What the app is to do to the player next.
 	changes: Entity<Option<Change>>,
 	pub preferences: Entity<PreferencesStore>,
@@ -71,7 +72,8 @@ impl Phone {
 		let (chat, dial) = MockTwitch::new();
 		let connector = ChatConnector::with_dial(client.clone(), dial);
 		let mut app = TestApp::with_assets(MaterialSymbols);
-		app.environment_changed(environment(px(400.), px(800.)));
+		let upright = environment(px(400.), px(800.));
+		app.environment_changed(upright.clone());
 		let events: Rc<RefCell<Vec<PlayerScreenEvent>>> = Rc::default();
 		let heard = Rc::clone(&events);
 		let twitch_client = client.clone();
@@ -122,6 +124,7 @@ impl Phone {
 		app.activity_resumed(true);
 		let mut phone = Self {
 			host: Host::new(Screen::of(app)),
+			environment: upright,
 			changes,
 			preferences,
 			chat,
@@ -266,13 +269,29 @@ impl Phone {
 
 	/// Turns the phone on its side, or upright again.
 	pub fn turn(&mut self, is_landscape: bool) {
-		let environment = if is_landscape {
-			environment(px(800.), px(400.))
+		let (width, height) = if is_landscape {
+			(px(800.), px(400.))
 		} else {
-			environment(px(400.), px(800.))
+			(px(400.), px(800.))
 		};
-		self.screen().app.environment_changed(environment);
+		self.change(|environment| environment.viewport_size = size(width, height));
+	}
+
+	/// Changes the phone's settings, or its size, by `change`.
+	pub fn change(&mut self, change: impl FnOnce(&mut Environment)) {
+		change(&mut self.environment);
+		(self.host.app.app).environment_changed(self.environment.clone());
 		self.sync();
+	}
+
+	/// The texts shown that do not fit on the phone.
+	pub fn misfits(&mut self) -> Vec<String> {
+		self.host.app.misfits(&self.environment)
+	}
+
+	/// Whether the one text shown that says `text` shows whole on the phone.
+	pub fn shows_whole(&mut self, text: &str) -> bool {
+		self.host.app.shows_whole(&self.environment, text)
 	}
 
 	/// Accepts the app's connection to the chat of the channel, and waits until it is joined.

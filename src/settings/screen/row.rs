@@ -238,7 +238,8 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
 		ToggleButton::tonal(label, label, option == chosen)
 			.disabled(disabled)
 			.on_change(move |_, _, cx| on_choose(option, cx))
-			.flex_1()
+			// A share of the row as wide as each other's would break a long label up at large text.
+			.flex_grow(1.)
 	});
 	ConnectedButtonGroup::new().buttons(buttons)
 }

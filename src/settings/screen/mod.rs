@@ -242,14 +242,18 @@ impl SettingsScreen {
 
 impl Render for SettingsScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let sections = cx.processor(|this, index, _, cx| {
+		let sections = cx.processor(|this, index, window, cx| {
 			let section = this.section(SECTIONS[index], cx);
 			if index > 0 {
 				return section;
 			}
 			div()
 				.safe_area_padding_at(Sides::TOP)
-				.child(div().pt(PageHeader::MAIN_LAYOUT.content_top).child(section))
+				.child(
+					div()
+						.pt(PageHeader::MAIN_LAYOUT.content_top(window))
+						.child(section),
+				)
 				.into_any_element()
 		});
 		let header = div()

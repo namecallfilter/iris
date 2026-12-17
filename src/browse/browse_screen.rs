@@ -21,10 +21,7 @@ use crate::ui::{
 };
 
 /// The layout under the title and the search field.
-const LAYOUT: PageHeaderLayout = PageHeaderLayout {
-	content_top: px(144.),
-	refresh_top: px(120.),
-};
+const LAYOUT: PageHeaderLayout = PageHeaderLayout::new(px(144.), px(120.));
 const SEARCH_FIELD_HEIGHT: Pixels = px(56.);
 const GRID_GAP: Pixels = px(10.);
 /// About as many rows of categories as fill a phone's screen.
@@ -145,9 +142,9 @@ impl BrowseScreen {
 		let this = cx.weak_entity();
 		let feed = list.feed.clone();
 		let preferences = self.preferences.clone();
-		move |_, cx| {
+		move |window, cx| {
 			div()
-				.pt(LAYOUT.content_top)
+				.pt(LAYOUT.content_top(window))
 				.child(section_selector(section, &this))
 				.child(sort_selector(&feed, &preferences, cx))
 				.into_any_element()

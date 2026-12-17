@@ -7,7 +7,7 @@ use gpui::components::{IconButton, TypeStyleExt};
 use gpui::material_symbols::{ARROW_BACK, CHEVRON_RIGHT, EXPAND_MORE};
 use gpui::native::{
 	AccessibleElement, Animated, CubicBezier, RippleElement, Role, StyledExt, Timing,
-	TouchTargetElement, TransitionElement,
+	TouchTargetElement, TransitionElement, WindowExt,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ElementId, Pixels, SharedString, Window, div, px};
@@ -20,12 +20,41 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Where what is under a [`PageHeader`] goes, from the bottom of the safe area at the top of the
 /// screen.
+///
+/// The header's title takes more room as the window's font scale grows, so what is under it moves
+/// down by as much.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageHeaderLayout {
+	content_top: Pixels,
+	refresh_top: Pixels,
+}
+
+impl PageHeaderLayout {
+	/// The layout that starts the content at `content_top` and the indicator of a
+	/// [`PullToRefresh`](super::PullToRefresh) at `refresh_top` while the title is at its own size.
+	#[must_use]
+	pub const fn new(content_top: Pixels, refresh_top: Pixels) -> Self {
+		Self {
+			content_top,
+			refresh_top,
+		}
+	}
+
 	/// Where the content starts while it is not scrolled.
-	pub content_top: Pixels,
+	pub fn content_top(self, window: &Window) -> Pixels {
+		self.content_top + title_growth(window)
+	}
+
 	/// Where the indicator of a [`PullToRefresh`](super::PullToRefresh) comes out.
-	pub refresh_top: Pixels,
+	pub fn refresh_top(self, window: &Window) -> Pixels {
+		self.refresh_top + title_growth(window)
+	}
+}
+
+/// How much taller a header's title is at the window's font scale than at its own size. The title
+/// takes one line.
+fn title_growth(window: &Window) -> Pixels {
+	typography::PAGE_TITLE.line_height * (window.font_scale() - 1.)
 }
 
 /// The title at the top of a screen, with a way back if it is not one of the app's main screens.
@@ -47,15 +76,9 @@ impl fmt::Debug for PageHeader {
 
 impl PageHeader {
 	/// The layout under a header with a [back button](Self::on_back).
-	pub const BACK_LAYOUT: PageHeaderLayout = PageHeaderLayout {
-		content_top: px(76.),
-		refresh_top: px(52.),
-	};
+	pub const BACK_LAYOUT: PageHeaderLayout = PageHeaderLayout::new(px(76.), px(52.));
 	/// The layout under a header of one of the app's main screens.
-	pub const MAIN_LAYOUT: PageHeaderLayout = PageHeaderLayout {
-		content_top: px(92.),
-		refresh_top: px(64.),
-	};
+	pub const MAIN_LAYOUT: PageHeaderLayout = PageHeaderLayout::new(px(92.), px(64.));
 
 	/// A header that says `title`.
 	pub fn new(title: impl Into<SharedString>) -> Self {

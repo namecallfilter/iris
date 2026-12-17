@@ -174,7 +174,7 @@ impl RenderOnce for StreamCard {
 			.truncate()
 			.child(or(&channel.category, "Live"));
 		let category =
-			opens(category, "Open category", &channel, on_open_category).touch_target(px(32.));
+			opens(category, "Open category", &channel, on_open_category).touch_target(px(48.));
 		let category = match uptime {
 			None => category.into_any_element(),
 			Some(uptime) => {

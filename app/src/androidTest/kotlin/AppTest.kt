@@ -14,11 +14,18 @@ import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckPreset
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
+import com.google.android.apps.common.testing.accessibility.framework.Parameters
+import com.google.android.apps.common.testing.accessibility.framework.uielement.AccessibilityHierarchyAndroid
+import com.google.android.apps.common.testing.accessibility.framework.uielement.ViewHierarchyElement
+import com.google.android.apps.common.testing.accessibility.framework.utils.contrast.BitmapImage
 import io.github.namecallfilter.gpui.GpuiActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 import java.util.regex.Pattern
 
 // The tests share the app's process, which keeps its tabs when an activity finishes, so each ends with the app as it starts.
@@ -61,7 +68,7 @@ class AppTest {
 	@Test
 	fun theFollowingTabOffersToLogIn() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
-			for (leave in listOf({ device.pressBack() }, { click(By.desc("Back")) })) {
+			for (leave in listOf({ device.pressBack() }, { click(backButton()) })) {
 				click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
 				awaitTitle("login-title", "Sign in")
 				awaitGone(tab("Browse"))
@@ -79,7 +86,7 @@ class AppTest {
 			click(By.text("Search Twitch"))
 			await(By.clazz("android.widget.EditText")).text = "chess"
 			device.pressEnter()
-			click(By.desc("Back"))
+			click(backButton())
 			awaitTitle("browse-title", "Browse")
 
 			click(By.text("Search Twitch"))
@@ -87,7 +94,7 @@ class AppTest {
 			await(By.text("chess"))
 			click(By.text("Clear"))
 			awaitGone(By.text("chess"))
-			click(By.desc("Back"))
+			click(backButton())
 			awaitTitle("browse-title", "Browse")
 			selectTab("Following")
 			awaitTitle("welcome-title", "Welcome to Iris")
@@ -232,6 +239,7 @@ class AppTest {
 			await(By.scrollable(true)).scroll(Direction.UP, 0.5f)
 			awaitHeader("settings-title", shown, inSight = true)
 			awaitGone(By.text("Account"))
+			scroll(Direction.UP)
 			selectTab("Following")
 		}
 	}
@@ -259,6 +267,96 @@ class AppTest {
 		}
 	}
 
+	@Test
+	@EmulatorOnly
+	fun everyScreenPassesTheAccessibilityChecksInTheLightTheme() = assertScreensAccessible("Light", 1f)
+
+	@Test
+	@EmulatorOnly
+	fun everyScreenPassesTheAccessibilityChecksInTheDarkThemeWithTextTwiceItsSize() = assertScreensAccessible("Dark", 2f)
+
+	private fun assertScreensAccessible(theme: String, fontScale: Float) {
+		val problems = mutableListOf<String>()
+		fun check(screen: String) {
+			problems += accessibilityProblems().map { "$screen: $it" }
+		}
+		setFontScale(fontScale)
+		try {
+			ActivityScenario.launch(GpuiActivity::class.java).use {
+				selectTab("Settings")
+				click(By.text(theme))
+				await(By.checked(true).hasDescendant(By.text(theme)))
+				check("Settings")
+				scroll(Direction.DOWN)
+				check("Settings, at its end")
+				scroll(Direction.UP)
+
+				selectTab("Following")
+				awaitTitle("welcome-title", "Welcome to Iris")
+				check("Following")
+				click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
+				awaitTitle("login-title", "Sign in")
+				check("Sign in")
+				click(backButton())
+
+				selectTab("Browse")
+				awaitTitle("browse-title", "Browse")
+				check("Browse")
+				click(By.text("Search Twitch"))
+				await(By.clazz("android.widget.EditText"))
+				check("Search")
+				click(backButton())
+				awaitTitle("browse-title", "Browse")
+				selectTab("Following")
+			}
+			ActivityScenario.launch<GpuiActivity>(link("https://m.twitch.tv/videos/1")).use {
+				awaitTitle("vod-title", "Video 1")
+				await(By.res("controls"))
+				check("Player")
+				click(By.desc("Video quality"))
+				await(By.res("quality-sheet"))
+				check("Quality sheet")
+				click(By.text("Auto"))
+				awaitGone("quality-sheet")
+				click(By.desc("Minimize player"))
+				await(By.res("mini-player"))
+				check("Mini-player")
+				closeMiniPlayer()
+			}
+		} finally {
+			setFontScale(1f)
+			ActivityScenario.launch(GpuiActivity::class.java).use {
+				selectTab("Settings")
+				click(By.text("System"))
+				await(By.checked(true).hasDescendant(By.text("System")))
+				selectTab("Following")
+			}
+		}
+		assertEquals("accessibility problems", "", problems.joinToString("\n"))
+	}
+
+	/** What Android's Accessibility Test Framework finds wrong with the app's window as accessibility services see it. */
+	private fun accessibilityProblems(): List<String> {
+		device.waitForIdle()
+		val automation = instrumentation.uiAutomation
+		val root = checkNotNull(automation.rootInActiveWindow) { "a window is active" }
+		val hierarchy = AccessibilityHierarchyAndroid.newBuilder(root, instrumentation.targetContext).build()
+		val parameters = Parameters().apply { putScreenCapture(BitmapImage(automation.takeScreenshot())) }
+		val checks = AccessibilityCheckPreset.getAccessibilityHierarchyChecksForPreset(AccessibilityCheckPreset.LATEST)
+		return checks.flatMap { it.runCheckOnHierarchy(hierarchy, null, parameters) }
+			.filter { it.type == AccessibilityCheckResultType.ERROR }
+			.map { "${it.sourceCheckClass.simpleName} on ${describe(it.element)}: ${it.getMessage(Locale.ENGLISH)}" }
+	}
+
+	private fun describe(element: ViewHierarchyElement?) = element?.let {
+		"${it.className} \"${it.text ?: it.contentDescription ?: ""}\" at ${it.boundsInScreen}"
+	} ?: "the window"
+
+	private fun setFontScale(scale: Float) {
+		instrumentation.uiAutomation.executeShellCommand("settings put system font_scale $scale").close()
+		device.waitForIdle()
+	}
+
 	private fun closeMiniPlayer() {
 		click(By.desc("Close player"))
 		awaitGone("mini-player")
@@ -280,6 +378,9 @@ class AppTest {
 		.setPackage(instrumentation.targetContext.packageName)
 
 	private fun open(url: String) = instrumentation.targetContext.startActivity(link(url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+	// The system's navigation bar has a button labelled "Back" too, under three-button navigation.
+	private fun backButton(): BySelector = By.pkg(instrumentation.targetContext.packageName).desc("Back")
 
 	// The host makes the selected tab unclickable, as Compose does.
 	private fun tab(name: String): BySelector = By.clickable(true).hasDescendant(By.text(name))
