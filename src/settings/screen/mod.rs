@@ -7,27 +7,31 @@ mod tests;
 
 use std::fmt;
 
-use gpui::components::Slider;
+use gpui::components::{Button, ConnectedButtonGroup, Slider, ToggleButton};
 use gpui::material_symbols::{
-	ACCOUNT_CIRCLE, CHAT, DARK_MODE, GROUP, LOGIN, LOGOUT, OPEN_IN_NEW, PLAY_ARROW, SYNC, Symbol,
+	ACCOUNT_CIRCLE, ARROW_UPWARD, CHAT, DARK_MODE, GROUP, INFO, LOGIN, LOGOUT, OPEN_IN_NEW,
+	PLAY_ARROW, SYNC, Symbol,
 };
 use gpui::native::{AccessibleElement, SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Entity, EventEmitter, ListAlignment, ListState, Window, div, list, px,
+	AnyElement, App, Entity, EventEmitter, ListAlignment, ListState, Pixels, Window, div, list, px,
 };
 
 use self::ad_proxy::AdProxySettings;
 use self::chat::ChatSettings;
-use self::row::{Group, Row, choices};
+use self::row::{Pill, Row};
 use crate::api::User;
 use crate::settings::{PlaybackPreferences, Preferences, PreferencesStore};
 use crate::ui::{
-	ListScroll, PageHeader, ScrollChrome, SectionHeader, ThemeMode, color_scheme, spacing,
+	AvatarRing, ListScroll, PageHeader, ScrollChrome, SectionHeader, SegmentedGroup, ThemeMode,
+	TintedIcon, color_scheme, spacing,
 };
 
 /// Where the thumb of the landscape chat's width is until the user sets one.
 const UNSET_CHAT_WIDTH: f32 = 0.35;
+/// How wide the user's picture is, as wide as a [`TintedIcon`].
+const AVATAR: Pixels = px(40.);
 
 /// What the user asks of their account on a [`SettingsScreen`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,15 +68,17 @@ enum Section {
 	Playback,
 	Chat,
 	Advanced,
+	About,
 }
 
 /// The sections of the screen, from the top.
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 6] = [
 	Section::Account,
 	Section::Appearance,
 	Section::Playback,
 	Section::Chat,
 	Section::Advanced,
+	Section::About,
 ];
 
 impl SettingsScreen {
@@ -102,6 +108,7 @@ impl SettingsScreen {
 			Section::Playback => ("Playback", self.playback(cx).into_any_element()),
 			Section::Chat => ("Chat", self.chat.clone().into_any_element()),
 			Section::Advanced => ("Advanced", self.ad_proxy.clone().into_any_element()),
+			Section::About => ("About", about().into_any_element()),
 		};
 		div()
 			.flex()
@@ -115,66 +122,74 @@ impl SettingsScreen {
 			.into_any_element()
 	}
 
-	fn account(&self, cx: &Context<Self>) -> Group {
+	fn account(&self, cx: &Context<Self>) -> SegmentedGroup {
 		let ask = |event: SettingsEvent| cx.listener(move |_, _, _, cx| cx.emit(event));
-		let group = Group::default();
+		let group = SegmentedGroup::new();
 		match &self.account {
-			None => group
-				.child(
-					Row::new("Signed out")
-						.subtitle("Browsing without a Twitch account.")
-						.icon(ACCOUNT_CIRCLE),
-				)
-				.child(
-					Row::new("Sign in to Twitch")
-						.subtitle("Follow channels and chat.")
-						.icon(LOGIN)
-						.on_click(ask(SettingsEvent::SignIn)),
-				),
-			Some(user) => group
-				.child(
-					Row::new(user.display_name.clone())
-						.subtitle(format!("@{}", user.login))
-						.icon(ACCOUNT_CIRCLE)
-						.trailing("Connected"),
-				)
-				.child(
-					Row::new("Switch Twitch account")
-						.subtitle("Sign in with a different Twitch account.")
-						.icon(GROUP)
-						.on_click(ask(SettingsEvent::SignIn)),
-				)
-				.child(
-					Row::new("Sign out of Twitch")
-						.subtitle("Continue without an account.")
-						.icon(LOGOUT)
-						.on_click(ask(SettingsEvent::SignOut)),
-				),
+			None => group.child(
+				Row::new("Signed out")
+					.subtitle("Sign in to follow channels and chat.")
+					.leading(TintedIcon::primary(ACCOUNT_CIRCLE.svg()))
+					.below(
+						Button::filled("sign-in", "Sign in to Twitch")
+							.icon(LOGIN.svg())
+							.on_click(ask(SettingsEvent::SignIn))
+							.mt(spacing::MD),
+					),
+			),
+			Some(user) => {
+				let picture = user.profile_image_url.clone().map(Into::into);
+				group
+					.child(
+						Row::new(user.display_name.clone())
+							.subtitle(format!("@{}", user.login))
+							.leading(
+								AvatarRing::new(user.display_name.clone(), AVATAR)
+									.image_url(picture),
+							)
+							.trailing(Pill::new("Connected")),
+					)
+					.child(
+						Row::new("Switch Twitch account")
+							.subtitle("Sign in with a different Twitch account.")
+							.leading(TintedIcon::primary(GROUP.svg()))
+							.on_click(ask(SettingsEvent::SignIn)),
+					)
+					.child(
+						Row::new("Sign out of Twitch")
+							.subtitle("Continue without an account.")
+							.leading(TintedIcon::secondary(LOGOUT.svg()))
+							.on_click(ask(SettingsEvent::SignOut)),
+					)
+			}
 		}
 	}
 
-	fn appearance(&self, cx: &App) -> Group {
-		let preferences = self.preferences.clone();
+	fn appearance(&self, cx: &App) -> SegmentedGroup {
 		let modes = [
-			("System", ThemeMode::System),
 			("Light", ThemeMode::Light),
 			("Dark", ThemeMode::Dark),
+			("System", ThemeMode::System),
 		];
-		let chosen = preferences.read(cx).preferences().theme;
-		Group::default().child(
+		let chosen = self.preferences.read(cx).preferences().theme;
+		let buttons = modes.map(|(label, mode)| {
+			let preferences = self.preferences.clone();
+			ToggleButton::tonal(label, label, mode == chosen)
+				.on_change(move |_, _, cx| {
+					change(&preferences, |changed| changed.theme = mode, cx);
+				})
+				// A share of the row as wide as each other's would break a long label up at large text.
+				.flex_grow(1.)
+		});
+		SegmentedGroup::new().child(
 			Row::new("Theme")
 				.subtitle("Choose how Iris looks.")
-				.icon(DARK_MODE)
-				.below(
-					choices(modes, chosen, false, move |mode, cx| {
-						change(&preferences, |changed| changed.theme = mode, cx);
-					})
-					.pt(spacing::SM),
-				),
+				.leading(TintedIcon::primary(DARK_MODE.svg()))
+				.below(ConnectedButtonGroup::new().buttons(buttons).pt(spacing::MD)),
 		)
 	}
 
-	fn playback(&self, cx: &App) -> Group {
+	fn playback(&self, cx: &App) -> SegmentedGroup {
 		let playback = self.preferences.read(cx).preferences().playback;
 		let switch = |title: &'static str,
 		              subtitle: &'static str,
@@ -182,16 +197,16 @@ impl SettingsScreen {
 		              field: fn(&mut PlaybackPreferences) -> &mut bool| {
 			let preferences = self.preferences.clone();
 			let mut playback = playback;
-			Row::new(title).subtitle(subtitle).icon(icon).toggle(
-				*field(&mut playback),
-				move |on, cx| {
+			Row::new(title)
+				.subtitle(subtitle)
+				.leading(TintedIcon::primary(icon.svg()))
+				.toggle(*field(&mut playback), move |on, cx| {
 					change(
 						&preferences,
 						|changed| *field(&mut changed.playback) = on,
 						cx,
 					);
-				},
-			)
+				})
 		};
 		let preferences = self.preferences.clone();
 		let width = playback.landscape_chat_width;
@@ -209,7 +224,7 @@ impl SettingsScreen {
 				cx,
 			);
 		});
-		Group::default()
+		SegmentedGroup::new()
 			.child(switch(
 				"Picture-in-picture",
 				"Keep playing when you leave Iris.",
@@ -230,20 +245,46 @@ impl SettingsScreen {
 			))
 			.child(
 				Row::new("Landscape chat width")
-					.icon(CHAT)
-					.trailing(match width {
+					.leading(TintedIcon::primary(CHAT.svg()))
+					.trailing(Pill::new(match width {
 						Some(width) => format!("{:.0}%", width * 100.),
 						None => "Default".to_owned(),
-					})
+					}))
 					.below(width_slider),
 			)
 	}
+
+	/// The button at the end of the screen that goes back to its top.
+	fn back_to_top(&self) -> impl IntoElement {
+		let scroll = self.scroll.clone();
+		div().flex().justify_center().pt(spacing::LG).child(
+			Button::tonal("back-to-top", "Back to top")
+				.icon(ARROW_UPWARD.svg())
+				.on_click(move |_, _, cx| scroll.update(cx, ListScroll::scroll_to_top)),
+		)
+	}
+}
+
+/// What Iris is, and which version of it this is.
+fn about() -> SegmentedGroup {
+	SegmentedGroup::new().child(
+		Row::new("Iris")
+			.subtitle("Mobile Twitch client.")
+			.leading(TintedIcon::primary(INFO.svg()))
+			.trailing(Pill::new(env!("CARGO_PKG_VERSION"))),
+	)
 }
 
 impl Render for SettingsScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let sections = cx.processor(|this, index, window, cx| {
 			let section = this.section(SECTIONS[index], cx);
+			if index + 1 == SECTIONS.len() {
+				return div()
+					.child(section)
+					.child(this.back_to_top())
+					.into_any_element();
+			}
 			if index > 0 {
 				return section;
 			}

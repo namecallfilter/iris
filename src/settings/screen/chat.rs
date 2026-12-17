@@ -1,19 +1,24 @@
 use std::ops::RangeInclusive;
 
-use gpui::components::Slider;
-use gpui::material_symbols::{FAVORITE, NOTIFICATIONS, SCHEDULE, STAR, Symbol, TUNE};
+use gpui::components::{DropdownMenu, DropdownMenuItem, Slider};
+use gpui::material_symbols::{
+	ARROW_DROP_DOWN, CHECK, FAVORITE, NOTIFICATIONS, SCHEDULE, STAR, Symbol, TUNE,
+};
 use gpui::prelude::*;
-use gpui::{Entity, Window};
+use gpui::{Entity, Window, div};
 
 use super::change;
-use super::row::{Group, Row, choices};
+use super::row::{Pill, Row};
 use crate::settings::{ChatPreferences, PreferencesStore, TimestampFormat};
+use crate::ui::{SegmentedGroup, TintedIcon};
 
 /// The settings of chat, in sections that unfold.
 pub(super) struct ChatSettings {
 	preferences: Entity<PreferencesStore>,
 	/// Which of the [`SECTIONS`] are unfolded.
 	unfolded: [bool; SECTIONS.len()],
+	/// Whether the menu of timestamp formats is open.
+	format_menu: bool,
 }
 
 impl ChatSettings {
@@ -21,6 +26,7 @@ impl ChatSettings {
 		Self {
 			preferences: preferences.clone(),
 			unfolded: [false; SECTIONS.len()],
+			format_menu: false,
 		}
 	}
 }
@@ -28,26 +34,27 @@ impl ChatSettings {
 impl Render for ChatSettings {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let chat = self.preferences.read(cx).preferences().chat;
-		let mut group = Group::default();
-		for (index, section) in SECTIONS.iter().enumerate() {
+		let sections = SECTIONS.iter().enumerate().map(|(index, section)| {
 			let unfolded = self.unfolded[index];
 			let on_click = cx.listener(move |this, _, _, cx| {
 				this.unfolded[index] = !unfolded;
 				cx.notify();
 			});
-			group = group.child(
-				Row::new(section.title)
-					.subtitle(section.subtitle)
-					.icon(section.icon)
-					.unfolds(unfolded, on_click),
-			);
-			if unfolded {
-				let settings = section.settings.iter();
-				group =
-					group.children(settings.map(|setting| setting.row(chat, &self.preferences)));
-			}
-		}
-		group
+			div()
+				.flex()
+				.flex_col()
+				.child(
+					Row::new(section.title)
+						.subtitle(section.subtitle)
+						.leading(TintedIcon::secondary(section.icon.svg()))
+						.expands(unfolded, on_click),
+				)
+				.when(unfolded, |section_rows| {
+					let settings = section.settings.iter();
+					section_rows.children(settings.map(|setting| setting.row(chat, self, cx)))
+				})
+		});
+		SegmentedGroup::new().children(sections)
 	}
 }
 
@@ -113,9 +120,11 @@ impl Setting {
 		Self { applies, ..self }
 	}
 
-	fn row(&self, mut chat: ChatPreferences, preferences: &Entity<PreferencesStore>) -> Row {
+	fn row(
+		&self, mut chat: ChatPreferences, settings: &ChatSettings, cx: &Context<ChatSettings>,
+	) -> Row {
 		let disabled = !(self.applies)(&chat);
-		let preferences = preferences.clone();
+		let preferences = settings.preferences.clone();
 		let mut row = Row::new(self.title).disabled(disabled);
 		if let Some(subtitle) = self.subtitle {
 			row = row.subtitle(subtitle);
@@ -131,7 +140,7 @@ impl Setting {
 				show,
 			} => {
 				let value = *field(&mut chat);
-				row.trailing(show(value)).below(
+				row.trailing(Pill::new(show(value))).below(
 					Slider::new("slider", self.title, value)
 						.range(range.clone())
 						.steps(steps)
@@ -145,22 +154,50 @@ impl Setting {
 						}),
 				)
 			}
-			Control::TimestampFormat => row.below(choices(
-				[
-					("24-hour", TimestampFormat::TwentyFourHour),
-					("12-hour", TimestampFormat::TwelveHour),
-				],
-				chat.timestamp_format,
-				disabled,
-				move |format, cx| {
-					change(
-						&preferences,
-						|changed| changed.chat.timestamp_format = format,
-						cx,
-					);
-				},
-			)),
+			Control::TimestampFormat => {
+				let chosen = chat.timestamp_format;
+				let open = settings.format_menu;
+				let menu = open.then(|| {
+					let item = |format| {
+						let preferences = preferences.clone();
+						DropdownMenuItem::new(format_name(format), format_name(format))
+							.when(format == chosen, |item| item.trailing_icon(CHECK.svg()))
+							.on_click(cx.listener(move |this, _, _, cx| {
+								this.format_menu = false;
+								change(
+									&preferences,
+									|changed| changed.chat.timestamp_format = format,
+									cx,
+								);
+								cx.notify();
+							}))
+					};
+					let close = cx.listener(|this, _, _, cx| {
+						this.format_menu = false;
+						cx.notify();
+					});
+					DropdownMenu::new("formats", close)
+						.child(item(TimestampFormat::TwentyFourHour))
+						.child(item(TimestampFormat::TwelveHour))
+				});
+				let shown = Pill::new(format_name(chosen)).icon(ARROW_DROP_DOWN.svg());
+				row.trailing(div().child(shown).children(menu)).expands(
+					open,
+					cx.listener(move |this, _, _, cx| {
+						this.format_menu = !open;
+						cx.notify();
+					}),
+				)
+			}
 		}
+	}
+}
+
+/// What the user calls `format`.
+const fn format_name(format: TimestampFormat) -> &'static str {
+	match format {
+		TimestampFormat::TwentyFourHour => "24-hour",
+		TimestampFormat::TwelveHour => "12-hour",
 	}
 }
 
