@@ -20,6 +20,7 @@ use super::notice_text::{
 };
 use super::rich_text::{RichText, Target};
 use super::tokens::{Token, TokenKind, tokens};
+use crate::moderation::BlockedUsersSet;
 use crate::settings::{ChatPreferences, TimestampFormat};
 use crate::ui::{spacing, typography};
 
@@ -36,6 +37,8 @@ pub struct MessageLook<'a> {
 	pub assets: &'a ChatAssets,
 	/// The signed-in user.
 	pub viewer: Option<&'a Chatter>,
+	/// Whose messages are not quoted.
+	pub blocked: Option<&'a BlockedUsersSet>,
 	pub handlers: &'a Handlers,
 	pub scheme: Rc<ColorScheme>,
 	pub is_dark: bool,
@@ -154,8 +157,11 @@ impl MessageLook<'_> {
 				|| "Replying to: ".to_owned(),
 				|parent| format!("Replying to {parent}: "),
 			);
+			let is_blocked = (self.blocked).is_some_and(|blocked| blocked.hides_parent(reply));
 			let is_hidden = reply.is_parent_moderated && !self.preferences.show_deleted_messages;
-			content.push(if is_hidden {
+			content.push(if is_blocked {
+				self.label("Replying to a blocked user")
+			} else if is_hidden {
 				self.label(&format!("{prefix}{DELETED_PARENT}"))
 			} else {
 				self.preview("parent", &prefix, None, &reply.parent_body)

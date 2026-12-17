@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::native::TestApp;
 use gpui::prelude::*;
 use gpui::{App, Empty, Entity, Subscription, Window, WindowOptions};
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ impl Phone {
 	}
 
 	pub fn with_twitch(twitch: Server) -> Self {
-		let mut host = Host::new();
+		let mut host = Host::new(TestApp::new());
 		let client = TwitchClient::with_endpoint(&twitch.endpoint).unwrap();
 		let events: Rc<RefCell<Vec<PlayerEvent>>> = Rc::default();
 		let heard = Rc::clone(&events);

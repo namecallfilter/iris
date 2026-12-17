@@ -14,6 +14,7 @@ use tokio::sync::watch;
 use super::super::ChatStatus;
 use super::super::account::{Channel, ChatAccount};
 use super::super::assets::{ChatAssetStore, ChatAssets};
+use super::super::history::ChatHistory;
 use super::super::live::{AccountStatus, LiveChat, LiveChatState, Raid, can_be_replied_to};
 use super::super::message::{ChatMessage, Chatter};
 use super::super::source::PinnedMessage;
@@ -24,6 +25,7 @@ use super::handlers::Handlers;
 use super::message_row::MessageLook;
 use super::notice_text::counted;
 use super::timeline::{Timeline, shown_messages};
+use crate::moderation::BlockedUsersSet;
 use crate::settings::PreferencesStore;
 use crate::ui::{EmptyMessage, color_scheme, is_dark, radius, spacing, typography};
 
@@ -37,6 +39,8 @@ pub struct ChatPanel {
 	viewer: Option<Chatter>,
 	assets: Entity<ChatAssets>,
 	preferences: Entity<PreferencesStore>,
+	/// Whose messages are left out.
+	blocked: Option<Entity<BlockedUsersSet>>,
 	handlers: Handlers,
 	status: ChatStatus,
 	timeline: Timeline,
@@ -148,6 +152,7 @@ impl ChatPanel {
 			assets,
 			_preferences: cx.observe(&preferences, |panel, _, cx| panel.refresh(cx)),
 			preferences,
+			blocked: None,
 			handlers: Handlers::default(),
 			status: ChatStatus::default(),
 			timeline,
@@ -155,6 +160,18 @@ impl ChatPanel {
 		};
 		panel.refresh(cx);
 		panel
+	}
+
+	/// Leaves out what the users in `blocked` wrote, also where a reply quotes it.
+	#[must_use]
+	pub fn without_blocked(
+		mut self, blocked: Entity<BlockedUsersSet>, cx: &mut Context<Self>,
+	) -> Self {
+		cx.observe(&blocked, |panel, _, cx| panel.refresh(cx))
+			.detach();
+		self.blocked = Some(blocked);
+		self.refresh(cx);
+		self
 	}
 
 	/// Called with the login of a user whose name is tapped.
@@ -188,30 +205,45 @@ impl ChatPanel {
 
 	/// Takes in what the chat says now, and what the user wants to see of it.
 	fn refresh(&mut self, cx: &mut Context<Self>) {
-		let preferences = self.preferences.read(cx).preferences().chat;
-		let (status, messages) = match &mut self.source {
+		if let Source::Live(live) = &mut self.source {
+			let state = live.state.borrow();
+			if live.pin != state.pin {
+				live.pin.clone_from(&state.pin);
+			}
+			if live.raid != state.raid {
+				live.raid.clone_from(&state.raid);
+			}
+			let composer = &live.composer;
+			composer.update(cx, |composer, cx| composer.refresh(&state, cx));
+		}
+		let (status, messages) = match &self.source {
 			Source::Live(live) => {
 				let state = live.state.borrow();
-				if live.pin != state.pin {
-					live.pin.clone_from(&state.pin);
-				}
-				if live.raid != state.raid {
-					live.raid.clone_from(&state.raid);
-				}
-				let composer = &live.composer;
-				composer.update(cx, |composer, cx| composer.refresh(&state, cx));
-				let messages = shown_messages(state.history.iter(), &preferences);
-				(state.status, messages)
+				(state.status, self.shown(&state.history, cx))
 			}
 			Source::Replay(state) => {
 				let state = state.borrow();
-				let messages = shown_messages(state.history.iter(), &preferences);
-				(state.status, messages)
+				(state.status, self.shown(&state.history, cx))
 			}
 		};
 		self.timeline.show(messages);
 		self.status = status;
 		cx.notify();
+	}
+
+	/// Those of `history` that the user wants to see.
+	fn shown(&self, history: &ChatHistory, cx: &App) -> Vec<Arc<ChatMessage>> {
+		let preferences = self.preferences.read(cx).preferences().chat;
+		let messages = history
+			.iter()
+			.filter(|message| !self.is_hidden(message, cx));
+		shown_messages(messages, &preferences)
+	}
+
+	/// Whether a user whom the user of the app has blocked wrote `message`.
+	fn is_hidden(&self, message: &ChatMessage, cx: &App) -> bool {
+		let blocked = self.blocked.as_ref();
+		blocked.is_some_and(|blocked| blocked.read(cx).hides(message))
 	}
 
 	fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
@@ -224,6 +256,7 @@ impl ChatPanel {
 			preferences: self.preferences.read(cx).preferences().chat,
 			assets: self.assets.read(cx),
 			viewer: self.viewer.as_ref(),
+			blocked: self.blocked.as_ref().map(|blocked| blocked.read(cx)),
 			handlers: &self.handlers,
 			scheme: color_scheme(window, cx),
 			is_dark: is_dark(window, cx),
@@ -356,8 +389,10 @@ impl ChatPanel {
 			let banner = raid_banner(&scheme, &self.channel.login, raid, &self.handlers, close);
 			banners.push(banner.into_any_element());
 		}
-		let pin = live.pin.as_ref();
-		if let Some(pin) = pin.filter(|pin| live.closed_pin.as_ref() != Some(&pin.id)) {
+		let pin = live.pin.as_ref().filter(|pin| {
+			live.closed_pin.as_ref() != Some(&pin.id) && !self.is_hidden(&pin.message, cx)
+		});
+		if let Some(pin) = pin {
 			let id = pin.id.clone();
 			let close = cx.listener(move |panel: &mut Self, _: &_, _, cx| {
 				panel.with_live(cx, |live| live.closed_pin = Some(id.clone()));

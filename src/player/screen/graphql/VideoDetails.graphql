@@ -1,0 +1,17 @@
+query VideoDetails($videoID: ID!) {
+  video(id: $videoID) {
+    id
+    title
+    owner {
+      id
+      login
+      displayName
+      isPartner
+      profileImageURL(width: 300)
+    }
+    game {
+      id
+      displayName
+    }
+  }
+}

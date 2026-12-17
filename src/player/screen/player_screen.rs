@@ -1,0 +1,432 @@
+use std::fmt::{self, Debug, Formatter};
+use std::time::Duration;
+
+use gpui::native::{
+	AppExt, BackHandlingElement, KeyboardAvoidingElement, SafeAreaElement, ScreenOrientation, Sides,
+};
+use gpui::prelude::*;
+use gpui::{
+	ClickEvent, Entity, EventEmitter, Pixels, SharedString, Subscription, Window, black, div, px,
+};
+
+use super::chat_drawer::ChatDrawer;
+use super::chat_side::{ChatSide, ChatSideEvent};
+use super::chats::{Chats, tell_block_failed};
+use super::is_landscape;
+use super::mini_player::mini_player;
+use super::overlay::{Overlay, OverlayEvent};
+use super::seek_bar::SeekBar;
+use super::watching::{Show, Watching};
+use crate::api::{TwitchClient, User};
+use crate::auth::AuthStore;
+use crate::chat::ChatConnector;
+use crate::moderation::BlockFailed;
+use crate::player::hls::QualitySelection;
+use crate::player::{PlayerController, PlayerEvent, PlayerState};
+use crate::settings::PreferencesStore;
+use crate::ui::color_scheme;
+
+/// How high the bar is that the player is in while the user looks around.
+const BAR: Pixels = px(64.);
+
+/// A stream or a video with its controls and its chat, in the whole window or in a bar that its
+/// parent has room for at the bottom.
+pub struct PlayerScreen {
+	player: Entity<PlayerController>,
+	chats: Chats,
+	drawer: Entity<ChatDrawer>,
+	watched: Option<Watched>,
+	is_expanded: bool,
+	is_covered: bool,
+	/// Whether the chat is beside a landscape video. Below an upright one it always is.
+	is_chat_open: bool,
+	shown: Shown,
+	_block_failures: Subscription,
+	_subscriptions: [Subscription; 4],
+}
+
+/// What belongs to the stream or the video that the user watches.
+struct Watched {
+	watching: Entity<Watching>,
+	overlay: Entity<Overlay>,
+	chat: Option<(Entity<ChatSide>, Subscription)>,
+	_subscriptions: [Subscription; 2],
+}
+
+/// What the screen itself shows of the player, which tells much more.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Shown {
+	state: Option<PlayerState>,
+	has_video: bool,
+	is_in_picture_in_picture: bool,
+}
+
+/// Where the user wants to go from the player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayerScreenEvent {
+	OpenChannel(SharedString),
+	OpenCategory {
+		id: SharedString,
+		name: SharedString,
+	},
+	OpenLogin,
+	OpenReport(SharedString),
+}
+
+impl EventEmitter<PlayerScreenEvent> for PlayerScreen {}
+
+impl Debug for PlayerScreen {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		f.debug_struct("PlayerScreen")
+			.field("player", &self.player)
+			.field("is_expanded", &self.is_expanded)
+			.field("shown", &self.shown)
+			.finish_non_exhaustive()
+	}
+}
+
+impl PlayerScreen {
+	/// A player with nothing to watch yet, for the user whom `auth` has signed in, if any, who is
+	/// also in `account`. It asks Twitch with `client`, and opens the chats with `connector`.
+	pub fn new(
+		client: TwitchClient, auth: Entity<AuthStore>, account: &Entity<Option<User>>,
+		preferences: Entity<PreferencesStore>, connector: ChatConnector, window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let player =
+			cx.new(|cx| PlayerController::new(client.clone(), preferences.clone(), window, cx));
+		let drawer = cx.new(|cx| ChatDrawer::new(preferences.clone(), cx));
+		let subscriptions = [
+			cx.observe_in(account, window, |this, _, window, cx| {
+				this.account_changed(window, cx);
+			}),
+			cx.observe(&player, |this, _, cx| this.player_changed(cx)),
+			cx.subscribe(&player, |this, _, event, cx| match event {
+				PlayerEvent::PictureInPictureDismissed => this.close(cx),
+			}),
+			cx.observe(&preferences, |this, preferences, cx| {
+				if !this.is_expanded && !preferences.read(cx).preferences().playback.mini_player {
+					this.close(cx);
+				}
+			}),
+		];
+		let chats = Chats::new(client, auth, preferences, connector, window, cx);
+		Self {
+			_block_failures: cx.subscribe(&chats.blocked, |this, _, failed: &BlockFailed, cx| {
+				let chat = this
+					.watched
+					.as_ref()
+					.and_then(|watched| watched.chat.as_ref());
+				let login = &failed.user.login;
+				// The user's card says it itself.
+				if !chat.is_some_and(|(chat, _)| chat.read(cx).shows_user(login)) {
+					tell_block_failed(failed, cx);
+				}
+			}),
+			chats,
+			player,
+			drawer,
+			watched: None,
+			is_expanded: false,
+			is_covered: false,
+			is_chat_open: false,
+			shown: Shown::default(),
+			_subscriptions: subscriptions,
+		}
+	}
+
+	/// Shows `show` in the whole window, and plays it unless it is what the player has already.
+	pub fn watch(&mut self, show: Show, window: &mut Window, cx: &mut Context<Self>) {
+		window.blur(cx);
+		let has_stopped = matches!(
+			self.shown.state,
+			Some(PlayerState::Ended | PlayerState::Failed)
+		);
+		match &self.watched {
+			Some(watched) if !has_stopped && show.is_same(watched.watching.read(cx).show()) => {
+				self.expand(window, cx);
+			}
+			_ => self.open(show, Duration::ZERO, window, cx),
+		}
+		self.is_expanded = true;
+		cx.notify();
+	}
+
+	/// Whether the player has the window to itself.
+	#[must_use]
+	pub const fn fills_window(&self) -> bool {
+		self.shown.is_in_picture_in_picture || self.is_expanded && !self.is_covered
+	}
+
+	/// Says whether another screen fills the window, under which the player plays on unseen.
+	pub fn set_covered(&mut self, is_covered: bool, cx: &mut Context<Self>) {
+		if self.is_covered != is_covered {
+			self.is_covered = is_covered;
+			cx.notify();
+		}
+	}
+
+	fn open(
+		&mut self, show: Show, position: Duration, window: &mut Window, cx: &mut Context<Self>,
+	) {
+		self.chats.close(cx);
+		let program = show.program(position);
+		self.player
+			.update(cx, |player, cx| player.open(program, cx));
+		let client = &self.chats.client;
+		let seek_bar =
+			match &show {
+				Show::Live(_) => None,
+				Show::Video { id, .. } => Some(cx.new(|cx| {
+					SeekBar::new(self.player.clone(), client.clone(), id.to_string(), cx)
+				})),
+			};
+		let watching = cx.new(|cx| Watching::new(show, client.clone(), cx));
+		let overlay = cx.new(|cx| {
+			let (player, preferences) = (self.player.clone(), self.chats.preferences.clone());
+			let mut overlay =
+				Overlay::new(player, watching.clone(), seek_bar, preferences, window, cx);
+			overlay.set_chat_open(self.is_chat_open, cx);
+			overlay
+		});
+		self.watched = Some(Watched {
+			_subscriptions: [
+				cx.observe_in(&watching, window, |this, _, window, cx| {
+					this.open_chat(window, cx);
+					cx.notify();
+				}),
+				cx.subscribe_in(&overlay, window, |this, _, event, window, cx| {
+					this.overlay_asks(*event, window, cx);
+				}),
+			],
+			watching,
+			overlay,
+			chat: None,
+		});
+		self.drawer
+			.update(cx, |drawer, cx| drawer.set_chat(None, cx));
+		self.open_chat(window, cx);
+	}
+
+	/// Opens the chat if there is none yet and the channel is known.
+	fn open_chat(&mut self, window: &Window, cx: &mut Context<Self>) {
+		let Some(watched) = (self.watched.as_mut()).filter(|watched| watched.chat.is_none()) else {
+			return;
+		};
+		let position = self.player.read(cx).position().unwrap_or_default();
+		let show = watched.watching.read(cx).show().clone();
+		if let Some(chat) = ChatSide::open(&self.chats, &show, position, cx) {
+			let asked = cx.subscribe_in(&chat, window, |this, _, event, window, cx| {
+				let to = match event {
+					ChatSideEvent::Channel(login) => PlayerScreenEvent::OpenChannel(login.clone()),
+					ChatSideEvent::Report(login) => PlayerScreenEvent::OpenReport(login.clone()),
+					ChatSideEvent::Login => PlayerScreenEvent::OpenLogin,
+				};
+				this.go(to, window, cx);
+			});
+			(self.drawer).update(cx, |drawer, cx| drawer.set_chat(Some(chat.clone()), cx));
+			watched.chat = Some((chat, asked));
+		}
+	}
+
+	fn player_changed(&mut self, cx: &mut Context<Self>) {
+		let player = self.player.read(cx);
+		let shown = Shown {
+			state: player.state(cx),
+			has_video: player.view(cx).is_some()
+				&& player.quality(cx) != QualitySelection::AudioOnly,
+			is_in_picture_in_picture: player.is_in_picture_in_picture(),
+		};
+		let chat = self
+			.watched
+			.as_ref()
+			.and_then(|watched| watched.chat.as_ref());
+		if let (Some((chat, _)), Some(position)) = (chat, player.position()) {
+			chat.read(cx).set_position(position);
+		}
+		if self.shown != shown {
+			self.shown = shown;
+			cx.notify();
+		}
+	}
+
+	/// Opens what the user watches again as the user who is signed in now, as Twitch let only the
+	/// one before watch it.
+	fn account_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.chats.account_changed(cx);
+		let Some(watched) = &self.watched else {
+			return;
+		};
+		let show = watched.watching.read(cx).show().clone();
+		let position = self.player.read(cx).position().unwrap_or_default();
+		let is_paused = self.shown.state == Some(PlayerState::Paused);
+		self.player.update(cx, PlayerController::close);
+		self.open(show, position, window, cx);
+		if is_paused {
+			(self.player).update(cx, |player, cx| player.set_playing(false, cx));
+		}
+	}
+
+	fn overlay_asks(&mut self, event: OverlayEvent, window: &mut Window, cx: &mut Context<Self>) {
+		let channel = (self.watched.as_ref())
+			.and_then(|watched| watched.watching.read(cx).show().channel())
+			.cloned();
+		match event {
+			OverlayEvent::Minimize => self.minimize(window, cx),
+			OverlayEvent::OpenChannel => {
+				if let Some(channel) = channel {
+					self.go(PlayerScreenEvent::OpenChannel(channel.login), window, cx);
+				}
+			}
+			OverlayEvent::OpenCategory => {
+				if let Some(channel) = channel {
+					let category = PlayerScreenEvent::OpenCategory {
+						id: channel.category_id,
+						name: channel.category,
+					};
+					self.go(category, window, cx);
+				}
+			}
+			OverlayEvent::Rotate => {
+				let orientation = if is_landscape(window) {
+					ScreenOrientation::Portrait
+				} else {
+					ScreenOrientation::Landscape
+				};
+				cx.set_screen_orientation(Some(orientation));
+			}
+			OverlayEvent::ToggleChat => {
+				window.blur(cx);
+				self.set_chat_open(!self.is_chat_open, cx);
+			}
+		}
+	}
+
+	/// Makes way for the screen that the user wants to go to.
+	fn go(&mut self, to: PlayerScreenEvent, window: &mut Window, cx: &mut Context<Self>) {
+		match to {
+			PlayerScreenEvent::OpenChannel(_) | PlayerScreenEvent::OpenCategory { .. } => {
+				self.minimize(window, cx);
+			}
+			PlayerScreenEvent::OpenLogin | PlayerScreenEvent::OpenReport(_) => {
+				window.blur(cx);
+				cx.set_screen_orientation(None);
+			}
+		}
+		cx.emit(to);
+	}
+
+	fn set_chat_open(&mut self, is_open: bool, cx: &mut Context<Self>) {
+		self.is_chat_open = is_open;
+		if let Some(watched) = &self.watched {
+			(watched.overlay).update(cx, |overlay, cx| overlay.set_chat_open(is_open, cx));
+		}
+		cx.notify();
+	}
+
+	fn expand(&mut self, window: &Window, cx: &mut Context<Self>) {
+		self.is_expanded = true;
+		if let Some(watched) = &self.watched {
+			(watched.overlay).update(cx, |overlay, cx| overlay.show_controls(window, cx));
+		}
+		cx.notify();
+	}
+
+	/// Leaves the window to the app's other screens, with the player in a bar if the user wants one.
+	pub fn minimize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if !self.is_expanded {
+			return;
+		}
+		window.blur(cx);
+		let preferences = self.chats.preferences.read(cx).preferences();
+		if !preferences.playback.mini_player {
+			return self.close(cx);
+		}
+		self.is_expanded = false;
+		cx.set_screen_orientation(None);
+		cx.notify();
+	}
+
+	fn close(&mut self, cx: &mut Context<Self>) {
+		self.player.update(cx, PlayerController::close);
+		self.chats.close(cx);
+		self.drawer
+			.update(cx, |drawer, cx| drawer.set_chat(None, cx));
+		self.watched = None;
+		self.is_expanded = false;
+		self.is_chat_open = false;
+		cx.set_screen_orientation(None);
+		cx.notify();
+	}
+}
+
+impl Render for PlayerScreen {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let is_landscape = is_landscape(window);
+		let is_alone = self.shown.is_in_picture_in_picture;
+		let fills_screen = self.is_expanded && is_landscape && !self.is_covered && !is_alone;
+		if window.is_fullscreen() != fills_screen {
+			window.toggle_fullscreen();
+		}
+		let root = div().id("player").flex();
+		let Some(watched) = &self.watched else {
+			return root.hidden();
+		};
+		let scheme = color_scheme(window, cx);
+		let view = self.player.read(cx).view(cx);
+		let video = div()
+			.id("video")
+			.relative()
+			.flex_none()
+			.overflow_hidden()
+			.bg(black())
+			.children(view.filter(|_| self.shown.has_video).map(Styled::size_full));
+		if is_alone {
+			return root.absolute().inset_0().child(video.size_full());
+		}
+		if !self.is_expanded {
+			let expand = || cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx));
+			let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
+			let show = watched.watching.read(cx).show();
+			let beside = mini_player(show, &self.player, expand(), close, window, cx);
+			let over = div().id("expand-video").absolute().inset_0();
+			return root
+				.when(self.is_covered, Styled::hidden)
+				.flex_none()
+				.items_center()
+				.h(BAR)
+				.bg(scheme.surface_container)
+				.child(
+					video
+						.h_full()
+						.aspect_ratio(16. / 9.)
+						.child(over.on_click(expand())),
+				)
+				.children(beside);
+		}
+		let video = video.child(watched.overlay.clone());
+		let root = root
+			.absolute()
+			.inset_0()
+			.when(self.is_covered, Styled::invisible)
+			.bg(scheme.background)
+			.on_back(cx.listener(|this, _, window, cx| this.minimize(window, cx)));
+		if is_landscape {
+			return root
+				.child(video.flex_1().min_w_0().h_full())
+				.when(self.is_chat_open, |root| root.child(self.drawer.clone()));
+		}
+		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
+		root.flex_col()
+			.safe_area_padding_at(Sides::TOP)
+			.child(video.w_full().aspect_ratio(16. / 9.))
+			.child(
+				div()
+					.flex_1()
+					.min_h_0()
+					.safe_area_padding_at(Sides::BOTTOM)
+					.avoid_keyboard()
+					.children(chat),
+			)
+	}
+}

@@ -1,8 +1,6 @@
 use gpui::SharedString;
 use gpui::components::{LinkParams, Links};
 
-use crate::navigation::{Playback, Route};
-
 const CHANNELS: [&str; 3] = [
 	"https://twitch.tv/{login}",
 	"https://www.twitch.tv/{login}",
@@ -34,10 +32,17 @@ const NOT_CHANNELS: [&str; 16] = [
 	"wallet",
 ];
 
+/// What a link to Twitch opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+	Channel { login: SharedString },
+	Video { id: SharedString },
+}
+
 /// The links to Twitch that open the app: a channel's page and a video's, on twitch.tv and its
 /// `www` and `m` hosts.
 #[must_use]
-pub fn links() -> Links<Route> {
+pub fn links() -> Links<Link> {
 	let links = CHANNELS
 		.into_iter()
 		.fold(Links::new(), |links, pattern| links.link(pattern, channel));
@@ -46,25 +51,23 @@ pub fn links() -> Links<Route> {
 		.fold(links, |links, pattern| links.link(pattern, video))
 }
 
-fn channel(link: &LinkParams<'_>) -> Option<Route> {
+fn channel(link: &LinkParams<'_>) -> Option<Link> {
 	let login = link.get("login")?.to_ascii_lowercase();
 	let is_login = (1..=25).contains(&login.len())
 		&& login
 			.bytes()
 			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 		&& !NOT_CHANNELS.contains(&login.as_str());
-	is_login.then(|| Route::Channel {
+	is_login.then(|| Link::Channel {
 		login: login.into(),
 	})
 }
 
-fn video(link: &LinkParams<'_>) -> Option<Route> {
+fn video(link: &LinkParams<'_>) -> Option<Link> {
 	let id = link.get("id")?;
 	let is_id = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
-	is_id.then(|| {
-		Route::Player(Playback::Vod {
-			id: SharedString::from(id.into_owned()),
-		})
+	is_id.then(|| Link::Video {
+		id: id.into_owned().into(),
 	})
 }
 
@@ -72,20 +75,20 @@ fn video(link: &LinkParams<'_>) -> Option<Route> {
 mod tests {
 	use super::*;
 
-	fn channel_of(login: &'static str) -> Route {
-		Route::Channel {
+	fn channel_of(login: &'static str) -> Link {
+		Link::Channel {
 			login: login.into(),
 		}
 	}
 
-	fn video_of(id: &'static str) -> Route {
-		Route::Player(Playback::Vod { id: id.into() })
+	fn video_of(id: &'static str) -> Link {
+		Link::Video { id: id.into() }
 	}
 
 	#[test]
 	fn a_link_opens_the_channel_or_the_video_that_it_names() {
 		let links = links();
-		for (url, route) in [
+		for (url, link) in [
 			("https://twitch.tv/shroud", channel_of("shroud")),
 			("https://m.twitch.tv/shroud", channel_of("shroud")),
 			(
@@ -102,7 +105,7 @@ mod tests {
 			),
 			("https://m.twitch.tv/videos/1?t=1h2m3s", video_of("1")),
 		] {
-			assert_eq!(links.route(url), Some(route), "{url}");
+			assert_eq!(links.route(url), Some(link), "{url}");
 		}
 	}
 

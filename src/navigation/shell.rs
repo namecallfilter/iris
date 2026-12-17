@@ -2,17 +2,20 @@ use gpui::components::{ShortNavigationBar, ShortNavigationBarItem, TabNavigator}
 use gpui::material_symbols::{APPS, FAVORITE, SETTINGS};
 use gpui::native::{AppExt, Intents};
 use gpui::prelude::*;
-use gpui::{Entity, Result, Subscription, Task, TaskExt, Window, div, px};
+use gpui::{Entity, EventEmitter, Result, Subscription, Task, TaskExt, Window, div, px};
 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AccountChanged, AuthStore};
+use crate::chat::ChatConnector;
 use crate::navigation::screen::Screens;
-use crate::navigation::{Route, Tab, links};
+use crate::navigation::{Link, Route, Tab, links};
+use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
 use crate::settings::PreferencesStore;
 use crate::ui::color_scheme;
 
-/// The app's tabs, each with its own stack of screens, over the bar that selects them. It follows
-/// the links that open the app.
+/// The app's tabs, each with its own stack of screens, over the bar that selects them, and the
+/// player, which is over the tabs or in a bar between the two. It follows the links that open the
+/// app.
 ///
 /// The bar pads itself by the safe area at the bottom, and a screen pads itself at the sides of the
 /// window that it reaches: all of them if it [`fills_window`](Route::fills_window), and all but the
@@ -21,23 +24,56 @@ use crate::ui::color_scheme;
 pub struct Shell {
 	tabs: Entity<TabNavigator<Route>>,
 	account: Entity<Option<User>>,
-	_account_changed: Subscription,
+	player: Entity<PlayerScreen>,
+	_subscriptions: [Subscription; 4],
 }
 
+/// A link that the system opened the app with.
+impl EventEmitter<Link> for Shell {}
+
 impl Shell {
-	/// The shell of the user whom `auth` has signed in, if any, whose screens load with `twitch`.
+	/// The shell of the user whom `auth` has signed in, if any, whose screens load with `twitch` and
+	/// whose chats `connector` opens.
 	pub fn new(
 		twitch: TwitchClient, auth: Entity<AuthStore>, preferences: Entity<PreferencesStore>,
-		cx: &mut Context<Self>,
+		connector: ChatConnector, window: &mut Window, cx: &mut Context<Self>,
 	) -> Self {
 		follow_links(cx).detach_and_log_err(cx);
 		let account = auth.read(cx).user().cloned();
 		let account = cx.new(|_| account);
-		let account_changed = cx.subscribe(&auth, |shell, auth, _: &AccountChanged, cx| {
-			let account = auth.read(cx).user().cloned();
-			shell.set_account(account, cx);
+		let player = cx.new(|cx| {
+			let (twitch, auth) = (twitch.clone(), auth.clone());
+			PlayerScreen::new(
+				twitch,
+				auth,
+				&account,
+				preferences.clone(),
+				connector,
+				window,
+				cx,
+			)
 		});
-		let screens = Screens::new(twitch, auth, preferences, account.clone(), cx);
+		let subscriptions = [
+			cx.subscribe(&auth, |shell, auth, _: &AccountChanged, cx| {
+				let account = auth.read(cx).user().cloned();
+				shell.set_account(account, cx);
+			}),
+			cx.subscribe_in(&cx.entity(), window, |shell, _, link, window, cx| {
+				shell.follow(link, window, cx);
+			}),
+			cx.observe(&player, |_, _, cx| cx.notify()),
+			cx.subscribe(&player, |shell, _, event, cx| {
+				shell.open(route_of(event), cx);
+			}),
+		];
+		let screens = Screens::new(
+			twitch,
+			auth,
+			preferences,
+			account.clone(),
+			player.clone(),
+			cx,
+		);
 		Self {
 			tabs: cx.new(|cx| {
 				TabNavigator::new(
@@ -47,7 +83,8 @@ impl Shell {
 				)
 			}),
 			account,
-			_account_changed: account_changed,
+			player,
+			_subscriptions: subscriptions,
 		}
 	}
 
@@ -56,6 +93,43 @@ impl Shell {
 	/// [`TwitchClient`] in or out, also if the user signs in to the same account again.
 	pub fn set_account(&mut self, account: Option<User>, cx: &mut Context<Self>) {
 		self.account.write(cx, account);
+	}
+
+	/// Opens the screen of `route` on the tab that the user is on.
+	fn open(&self, route: Route, cx: &mut Context<Self>) {
+		let tabs = self.tabs.read(cx);
+		let navigator = tabs.tabs()[tabs.selected()].clone();
+		navigator.update(cx, |navigator, cx| navigator.push(route, cx));
+	}
+
+	fn follow(&self, link: &Link, window: &mut Window, cx: &mut Context<Self>) {
+		let route = match link {
+			Link::Channel { login } => Route::Channel {
+				login: login.clone(),
+			},
+			Link::Video { .. } => Route::Tab(Tab::Following),
+		};
+		self.tabs.update(cx, |tabs, cx| tabs.open(route, cx));
+		self.player.update(cx, |player, cx| match link {
+			Link::Channel { .. } => player.minimize(window, cx),
+			Link::Video { id } => player.watch(Show::linked_video(id.clone()), window, cx),
+		});
+	}
+}
+
+fn route_of(event: &PlayerScreenEvent) -> Route {
+	match event {
+		PlayerScreenEvent::OpenChannel(login) => Route::Channel {
+			login: login.clone(),
+		},
+		PlayerScreenEvent::OpenCategory { id, name } => Route::CategoryStreams {
+			id: id.clone(),
+			name: name.clone(),
+		},
+		PlayerScreenEvent::OpenLogin => Route::Login,
+		PlayerScreenEvent::OpenReport(login) => Route::Report {
+			login: login.clone(),
+		},
 	}
 }
 
@@ -85,10 +159,8 @@ fn follow_links(cx: &Context<Shell>) -> Task<Result<()>> {
 	let mut intents = cx.open_host_stream(&Intents);
 	cx.spawn(async move |shell, cx| {
 		while let Some(intent) = intents.next().await {
-			if let Some(route) = intent?.data.and_then(|url| links.route(&url)) {
-				shell.update(cx, |shell, cx| {
-					shell.tabs.update(cx, |tabs, cx| tabs.open(route, cx));
-				})?;
+			if let Some(link) = intent?.data.and_then(|url| links.route(&url)) {
+				shell.update(cx, |_, cx| cx.emit(link))?;
 			}
 		}
 		Ok(())
@@ -100,19 +172,30 @@ impl Render for Shell {
 		let scheme = color_scheme(window, cx);
 		let tabs = self.tabs.read(cx);
 		let selected = tabs.selected();
-		let fills_window = tabs.tabs()[selected]
+		let covers_player = tabs.tabs()[selected]
 			.read(cx)
 			.routes()
 			.last()
 			.is_some_and(Route::fills_window);
+		self.player
+			.update(cx, |player, cx| player.set_covered(covers_player, cx));
+		let shows_player_alone = self.player.read(cx).fills_window();
 		div()
+			.relative()
 			.flex()
 			.flex_col()
 			.size_full()
 			.bg(scheme.background)
 			.text_color(scheme.on_background)
-			.child(div().flex_1().min_h(px(0.)).child(self.tabs.clone()))
-			.when(!fills_window, |shell| {
+			.child(
+				div()
+					.flex_1()
+					.min_h(px(0.))
+					.when(shows_player_alone, Styled::invisible)
+					.child(self.tabs.clone()),
+			)
+			.child(self.player.clone())
+			.when(!covers_player && !shows_player_alone, |shell| {
 				shell.child(navigation_bar(selected, cx))
 			})
 	}

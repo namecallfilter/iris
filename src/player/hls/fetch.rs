@@ -173,7 +173,7 @@ impl ManifestFetcher {
 	}
 }
 
-pub(super) fn client_builder() -> ClientBuilder {
+pub(in crate::player) fn client_builder() -> ClientBuilder {
 	// Unlike the usual providers, this one needs no C compiler for Android.
 	let provider = Arc::new(rustls_graviola::default_provider());
 	let roots = RootCertStore {

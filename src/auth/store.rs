@@ -7,6 +7,7 @@ use gpui_native_webview::clear_browsing_data;
 use super::integrity::Integrity;
 use super::{IntegrityGranted, IntegrityPage, SavedSession};
 use crate::api::{CurrentUser, Session, TwitchClient, User};
+use crate::chat::ChatAccount;
 
 /// Who is signed in to Twitch. It signs the app's [`TwitchClient`] in and out, and keeps the session
 /// across restarts.
@@ -61,6 +62,15 @@ impl AuthStore {
 		self.signed_in
 			.as_ref()
 			.map(|signed_in| &signed_in.saved.user)
+	}
+
+	/// Who the signed-in user chats as, or `None` if nobody is signed in.
+	#[must_use]
+	pub fn chat_account(&self) -> Option<ChatAccount> {
+		let account = self.signed_in.as_ref()?.saved.chat_account();
+		account
+			.inspect_err(|error| log::error!("the user cannot chat: {error}"))
+			.ok()
 	}
 
 	/// The page that renews the session's integrity grant, which the window is to have

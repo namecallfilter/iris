@@ -16,4 +16,4 @@ mod tokens;
 pub use panel::ChatPanel;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

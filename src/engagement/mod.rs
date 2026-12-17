@@ -4,9 +4,8 @@
 //! The player keeps one [`EngagementController`], tells it which channel is watched and when the
 //! session of its [`TwitchClient`](crate::api::TwitchClient) changes, and places the views, each of
 //! which shows nothing while there is nothing to do:
-//! - [`PollCard`] and [`PredictionCard`] above the chat,
-//! - [`MilestoneShareBanner`] above the message field,
-//! - [`ChannelPointsBonusButton`] beside it.
+//! - [`PollCard`], [`PredictionCard`] and [`MilestoneShareBanner`] above the chat,
+//! - [`ChannelPointsBonusButton`] in the chat's toolbar.
 
 mod bonus;
 mod bonus_button;
@@ -20,7 +19,7 @@ mod prediction_card;
 mod predictions;
 mod share_banner;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod timing;
 mod wager_form;
 

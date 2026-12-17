@@ -6,11 +6,13 @@
 //! chat and starting another.
 //!
 //! What only Twitch's GraphQL API knows comes from a [`LiveChatSource`] or [`VodChatSource`], which
-//! [`TwitchChatSource`] is both of. A [`ChatPanel`] shows either chat.
+//! [`TwitchChatSource`] is both of. A [`ChatConnector`] opens the chats, and a [`ChatPanel`] shows
+//! either.
 
 mod account;
 mod assets;
 mod backoff;
+mod connector;
 mod gql_source;
 mod history;
 mod live;
@@ -22,10 +24,11 @@ mod vod;
 mod worker;
 
 #[cfg(test)]
-mod mock_twitch;
+pub(crate) mod mock_twitch;
 
 pub use account::{AccessToken, Channel, ChatAccount, InvalidAccount, InvalidChannel};
 pub use assets::ChatAssetStore;
+pub use connector::ChatConnector;
 pub use gql_source::TwitchChatSource;
 pub use history::ChatHistory;
 pub use live::{AccountStatus, LiveChat, LiveChatState, Raid, RaidPhase, RoomModes, SendError};
@@ -39,6 +42,8 @@ pub use source::{
 	VodPageStart,
 };
 pub use ui::ChatPanel;
+#[cfg(test)]
+pub(crate) use ui::tests::room as test_room;
 pub use vod::{VodChat, VodChatState};
 
 /// How a chat gets on with Twitch.
