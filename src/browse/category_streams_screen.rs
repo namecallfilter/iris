@@ -6,6 +6,7 @@ use gpui::prelude::*;
 use gpui::{Entity, Window, div};
 
 use super::BrowseCallbacks;
+use super::feed::Feed;
 use super::feed_list::{
 	PulledFeed, card_row, feed_list, sort_selector, stream_card, stream_skeletons,
 };
@@ -48,6 +49,11 @@ impl CategoryStreamsScreen {
 			preferences,
 			callbacks,
 		}
+	}
+
+	/// Loads the streams again if they depend on who is signed in, which has changed.
+	pub fn account_changed(&mut self, cx: &mut Context<Self>) {
+		self.streams.feed.update(cx, Feed::account_changed);
 	}
 }
 

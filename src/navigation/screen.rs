@@ -53,6 +53,10 @@ impl Screens {
 			Route::Tab(Tab::Browse) => {
 				let callbacks = browse_callbacks(cx);
 				cx.new(|cx| {
+					cx.observe(&self.account, |browse: &mut BrowseScreen, _, cx| {
+						browse.account_changed(cx);
+					})
+					.detach();
 					BrowseScreen::new(self.twitch.clone(), self.preferences.clone(), callbacks, cx)
 				})
 				.into()
@@ -73,6 +77,13 @@ impl Screens {
 					..BrowseCategory::default()
 				};
 				cx.new(|cx| {
+					cx.observe(
+						&self.account,
+						|streams: &mut CategoryStreamsScreen, _, cx| {
+							streams.account_changed(cx);
+						},
+					)
+					.detach();
 					CategoryStreamsScreen::new(
 						self.twitch.clone(),
 						self.preferences.clone(),

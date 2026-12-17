@@ -12,7 +12,7 @@ use gpui::{
 };
 use tokio::sync::oneshot;
 
-use crate::api::{ApiError, Cacheable, Page, TwitchClient};
+use crate::api::{ApiError, Auth, Cacheable, Operation, Page, TwitchClient};
 use crate::settings::BrowsePreferences;
 use crate::ui::{ListScroll, LoadState, StreamSort};
 
@@ -274,6 +274,22 @@ impl<L: Listing> Feed<L> {
 		let shown = self.list.item_count() - FRAME_ROWS;
 		let kept = rows.min(shown);
 		self.list.splice(1 + kept..1 + shown, rows - kept);
+	}
+}
+
+impl<L: SortedListing> Feed<L> {
+	/// Loads the list from its start in the order `sort`.
+	pub fn sort_by(&mut self, sort: StreamSort, cx: &mut Context<Self>) {
+		self.replace(self.listing.sorted(sort), cx);
+		self.load(Duration::ZERO, cx);
+	}
+
+	/// Loads the list from its start if what is in it depends on who is signed in, which has
+	/// changed.
+	pub fn account_changed(&mut self, cx: &mut Context<Self>) {
+		if self.listing.page(None).auth() != Auth::Anonymous {
+			self.sort_by(self.listing.sort(), cx);
+		}
 	}
 }
 

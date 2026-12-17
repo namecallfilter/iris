@@ -167,6 +167,17 @@ impl Launched {
 		}
 	}
 
+	/// Waits until each of `names` was requested with the header `authorization`.
+	fn received_as(&self, authorization: Option<&str>, names: &[&str]) {
+		let mut missing = names.to_vec();
+		while !missing.is_empty() {
+			let request = self.server.received();
+			if request.header("authorization") == authorization {
+				missing.retain(|name| *name != operation(&request));
+			}
+		}
+	}
+
 	/// Signs `login` in to the client and the app, in place of the user before if there is one.
 	fn sign_in(&mut self, login: &str) {
 		let no_grant = Arc::new(|| Box::pin(async { None }) as _);
@@ -437,6 +448,11 @@ fn the_order_chosen_for_the_streams_of_a_category_stays_for_the_next_one() {
 	launched.until_says("Ann");
 	assert!(launched.screen.says("Viewers: High to Low"));
 	assert_eq!(order(&launched.received("GameStreams")), "VIEWER_COUNT");
+
+	launched.sign_in("ann");
+	launched.push(category("Go"));
+	let next = launched.received("GameStreams");
+	assert_eq!(next.body["variables"]["id"], "go");
 }
 
 #[test]
@@ -462,15 +478,20 @@ fn the_following_tab_keeps_its_channels_while_another_is_shown() {
 
 #[test]
 fn signing_in_and_out_reaches_every_screen() {
+	let browse = ["TopGames", "TopStreams", "GameStreams"];
 	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.push(category("Chess"));
+	launched.received_as(None, &browse);
+	launched.select(Tab::Following);
 	launched.push(channel("shroud"));
 	launched.until_says("Sign in to follow");
 
 	for login in ["ann", "bob"] {
 		launched.sign_in(login);
-		let token = format!("OAuth {login}");
-		let asked = launched.received("ChatAccess");
-		assert_eq!(asked.header("authorization"), Some(&*token));
+		let mut personal = browse.to_vec();
+		personal.push("ChatAccess");
+		launched.received_as(Some(&format!("OAuth {login}")), &personal);
 		launched.until_says("Following");
 		launched.select(Tab::Settings);
 		launched.until_says(&format!("@{login}"));
@@ -480,6 +501,7 @@ fn signing_in_and_out_reaches_every_screen() {
 	launched.select(Tab::Settings);
 	launched.open("Sign out of Twitch");
 	launched.until_says("Signed out");
+	launched.received_as(None, &browse);
 	launched.select(Tab::Following);
 	launched.until_says("Sign in to follow");
 	launched.back();

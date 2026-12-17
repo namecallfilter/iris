@@ -137,10 +137,7 @@ pub(super) fn sort_selector<L: SortedListing>(
 	let sort = feed.read(cx).listing().sort();
 	let (feed, preferences) = (feed.clone(), preferences.clone());
 	StreamSortSelector::new("sort", sort, L::SORTS, move |sort, _, cx| {
-		feed.update(cx, |feed, cx| {
-			feed.replace(feed.listing().sorted(sort), cx);
-			feed.load(Duration::ZERO, cx);
-		});
+		feed.update(cx, |feed, cx| feed.sort_by(sort, cx));
 		preferences.update(cx, |preferences, cx| {
 			preferences.update(|kept| *L::preference(&mut kept.browse) = sort, cx);
 		});

@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Pixels, ReadGlobal, WeakEntity, Window, div, px};
 
 use super::BrowseCallbacks;
-use super::feed::{Listing, SortedListing};
+use super::feed::{Feed, Listing, SortedListing};
 use super::feed_list::{
 	PulledFeed, card_row, feed_list, sort_selector, stream_card, stream_skeletons,
 };
@@ -84,6 +84,12 @@ impl BrowseScreen {
 			preferences,
 			callbacks,
 		}
+	}
+
+	/// Loads again what depends on who is signed in, which has changed.
+	pub fn account_changed(&mut self, cx: &mut Context<Self>) {
+		self.categories.feed.update(cx, Feed::account_changed);
+		self.live_channels.feed.update(cx, Feed::account_changed);
 	}
 
 	fn select(&mut self, section: Section, cx: &mut Context<Self>) {
