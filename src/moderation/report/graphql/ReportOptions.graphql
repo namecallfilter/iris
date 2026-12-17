@@ -1,0 +1,19 @@
+query ReportOptions($userID: ID!, $sessionID: ID!, $version: String) {
+  reportWizard(targetUserID: $userID, reportSessionID: $sessionID, reportWizardVersion: $version) {
+    reasons {
+      countryCode
+      toSAndCountryReasons {
+        id
+        title: text
+        description
+        deadEndType
+        detailedReasons { id title description deadEndType }
+      }
+    }
+    reportableContent {
+      type
+      deadEndType
+      applicableReasons { visibility reportReason { id } }
+    }
+  }
+}

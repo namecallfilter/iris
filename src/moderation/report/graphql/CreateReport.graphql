@@ -1,0 +1,5 @@
+mutation CreateReport($input: ReportUserContentInput!) {
+  reportUserContent(input: $input) {
+    error { code }
+  }
+}
