@@ -8,10 +8,12 @@ import kotlin.concurrent.thread
 
 /**
  * Twitch's GraphQL API as the tests see it, so that they run offline and see the same channels each time: [LIVE], who
- * streams [CATEGORY] and has a past broadcast with a recorded chat, and [OFFLINE]. Twitch has nothing else.
+ * streams [CATEGORY] and has a past broadcast with a recorded chat, and [OFFLINE]. A search finds [LIVE] and the
+ * category [FOUND_CATEGORY], which nothing else shows. Twitch has nothing else.
  */
 internal object FakeTwitch {
 	const val CATEGORY = "Chess"
+	const val FOUND_CATEGORY = "Chess Puzzles"
 	const val LIVE = "Ann"
 	const val STREAM_TITLE = "Ann plays chess"
 	const val OFFLINE = "Bob"
@@ -32,7 +34,7 @@ internal object FakeTwitch {
 			"TopGames" -> json("games" to page(category()))
 			"TopStreams" -> json("streams" to page(stream()))
 			"GameStreams" -> json("game" to json("streams" to page(stream())))
-			"SearchCategories" -> json("searchCategories" to page(category()))
+			"SearchCategories" -> json("searchCategories" to page(category(json("id" to "2", "displayName" to FOUND_CATEGORY))))
 			"SearchChannels" -> {
 				val found = json("__typename" to "SearchSuggestionChannel", "isLive" to true, "user" to user(LIVE).put("stream", stream()))
 				json("searchSuggestions" to json("edges" to JSONArray().put(json("node" to json("content" to found)))))
@@ -56,7 +58,8 @@ internal object FakeTwitch {
 
 	private fun game() = json("id" to "1", "displayName" to CATEGORY)
 
-	private fun category() = game().put("boxArtURL", "https://images.test/{width}x{height}.jpg").put("viewersCount", 5_000)
+	private fun category(game: JSONObject = game()) =
+		game.put("boxArtURL", "https://images.test/{width}x{height}.jpg").put("viewersCount", 5_000)
 
 	private fun user(name: String) = json(
 		"id" to "id-${name.lowercase()}",

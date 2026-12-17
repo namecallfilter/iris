@@ -87,7 +87,7 @@ class AppTest {
 			await(By.clazz("android.widget.EditText")).text = "chess"
 			device.pressEnter()
 			await(By.text(FakeTwitch.LIVE))
-			await(By.text(FakeTwitch.CATEGORY))
+			await(By.text(FakeTwitch.FOUND_CATEGORY))
 			click(backButton())
 			awaitTitle("browse-title", "Browse")
 
