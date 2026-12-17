@@ -34,7 +34,7 @@ fn assert_nothing_is_left(phone: &Phone) {
 		false
 	);
 	let on_leave = phone.host.calls("set_picture_in_picture_on_leave");
-	assert_eq!(on_leave.last().unwrap()["aspect_ratio"], Value::Null);
+	assert_eq!(on_leave.last().unwrap()["picture"], Value::Null);
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn audio_plays_on_in_the_background() {
 	let mut phone = Phone::watching("chess");
 	phone.select(QualitySelection::AudioOnly);
 	let on_leave = phone.host.calls("set_picture_in_picture_on_leave");
-	assert_eq!(on_leave.last().unwrap()["aspect_ratio"], Value::Null);
+	assert_eq!(on_leave.last().unwrap()["picture"], Value::Null);
 	phone.host.take_calls();
 
 	phone.leave();
@@ -158,9 +158,7 @@ fn only_a_video_that_plays_goes_into_picture_in_picture() {
 	let mut phone = Phone::new();
 	let enters = |phone: &Phone| {
 		let calls = phone.host.calls("set_picture_in_picture_on_leave");
-		calls
-			.last()
-			.is_some_and(|call| !call["aspect_ratio"].is_null())
+		calls.last().is_some_and(|call| !call["picture"].is_null())
 	};
 	phone.update(|player, cx| player.open(live("chess"), cx));
 	assert!(enters(&phone));

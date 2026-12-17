@@ -185,6 +185,7 @@ pub fn live(channel: &str) -> Program {
 		},
 		title: format!("{channel} plays chess").into(),
 		channel: channel.to_owned().into(),
+		artwork: None,
 	}
 }
 
@@ -196,5 +197,6 @@ pub fn video(start: Duration) -> Program {
 		},
 		title: "Yesterday's stream".into(),
 		channel: "channel".into(),
+		artwork: None,
 	}
 }

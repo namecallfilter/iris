@@ -84,6 +84,9 @@ impl Show {
 			channel: self
 				.channel()
 				.map_or_default(|channel| channel.name().clone()),
+			artwork: self
+				.channel()
+				.and_then(|channel| channel.avatar_url.clone()),
 		}
 	}
 

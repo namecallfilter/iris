@@ -5,7 +5,7 @@ use gpui::native::{
 	WindowExt,
 };
 use gpui::prelude::*;
-use gpui::{App, Entity, EventEmitter, Subscription, Task, Window};
+use gpui::{App, Bounds, Entity, EventEmitter, ImageSource, Pixels, Subscription, Task, Window};
 use gpui_native_video::{Playback, PlaybackState};
 
 use super::engine::{Engine, Mode};
@@ -54,6 +54,8 @@ pub struct PlayerController {
 	quality: QualitySelection,
 	activity: Activity,
 	picture_in_picture: PictureInPicture,
+	/// Where the [`view`](Self::view) is in the window, once that is known.
+	video_bounds: Option<Bounds<Pixels>>,
 	presenter: Presenter,
 	audio_service: AudioService,
 	pub(super) watch_time: WatchTime,
@@ -142,6 +144,7 @@ impl PlayerController {
 			quality: QualitySelection::Auto,
 			activity: Activity::of(window),
 			picture_in_picture: PictureInPicture::Closed,
+			video_bounds: None,
 			presenter: Presenter::new(),
 			audio_service: AudioService::Off,
 			_subscriptions: [
@@ -272,7 +275,14 @@ impl PlayerController {
 	/// Shows the app in a picture-in-picture window, in which a view of the app shows
 	/// [`view`](Self::view) alone.
 	pub fn enter_picture_in_picture(&self, cx: &App) {
-		host::enter_picture_in_picture(cx);
+		host::enter_picture_in_picture(host::picture_in_picture(self.video_bounds), cx);
+	}
+
+	/// Says where the [`view`](Self::view) is in the window, which Android then animates into
+	/// picture-in-picture and out of it.
+	pub fn set_video_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+		self.video_bounds = Some(bounds);
+		self.present(cx);
 	}
 
 	#[must_use]
@@ -583,6 +593,7 @@ impl PlayerController {
 			session: Some(MediaSession {
 				title: current.program.title.clone(),
 				artist: current.program.channel.clone(),
+				artwork: current.program.artwork.clone().map(ImageSource::from),
 				duration: self.duration(cx),
 				state: match state {
 					PlayerState::Buffering => SessionState::Buffering,
@@ -595,7 +606,8 @@ impl PlayerController {
 				..MediaSession::default()
 			}),
 			keeps_screen_on: shows_video,
-			enters_picture_in_picture: shows_video && preferences.picture_in_picture,
+			picture_in_picture: (shows_video && preferences.picture_in_picture)
+				.then(|| host::picture_in_picture(self.video_bounds)),
 		}
 	}
 }

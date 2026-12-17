@@ -359,6 +359,7 @@ fn channel() -> StreamChannel {
 		id: "1".into(),
 		login: "channel".into(),
 		display_name: "Channel".into(),
+		avatar_url: Some("https://images.test/channel.png".into()),
 		title: "Chess all day".into(),
 		category_id: "chess".into(),
 		category: "Chess".into(),

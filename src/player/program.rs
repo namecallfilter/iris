@@ -19,6 +19,8 @@ pub struct Program {
 	pub title: SharedString,
 	/// The name of the channel.
 	pub channel: SharedString,
+	/// The address of the channel's picture.
+	pub artwork: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
