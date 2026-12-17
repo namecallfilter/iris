@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver};
-use std::thread;
 use std::time::Duration;
+use std::{str, thread};
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use reqwest::Url;
 use serde_json::{Value, json};
 
 /// An HTTP server on this machine that stands in for Twitch. It serves one request at a time.
@@ -22,6 +24,7 @@ enum Event {
 #[derive(Debug, Clone)]
 pub struct Request {
 	headers: HashMap<String, String>,
+	/// The events of a report, or else the body itself.
 	pub body: Value,
 }
 
@@ -43,6 +46,27 @@ pub enum Reply {
 impl Reply {
 	pub fn data(data: &Value) -> Self {
 		Self::Body(json!({"data": data}).to_string())
+	}
+
+	/// What Twitch says of the channel `login`, which streams `game`.
+	pub fn live_channel(login: &str, game: &Value) -> Self {
+		let mut channel = json!({
+			"id": "20",
+			"login": login,
+			"displayName": login,
+			"isPartner": true,
+			"profileImageURL": null,
+		});
+		channel["stream"] = json!({
+			"id": "40",
+			"createdAt": null,
+			"viewersCount": 5,
+			"previewImageURL": null,
+			"freeformTags": null,
+			"game": game,
+			"broadcaster": channel,
+		});
+		Self::data(&json!({"users": [channel]}))
 	}
 
 	pub fn error(message: &str) -> Self {
@@ -139,8 +163,21 @@ fn read_request(stream: &TcpStream) -> Request {
 	let length = headers["content-length"].parse().unwrap();
 	let mut body = vec![0; length];
 	reader.read_exact(&mut body).unwrap();
+	let is_report = headers["content-type"] == "application/x-www-form-urlencoded";
 	Request {
 		headers,
-		body: serde_json::from_slice(&body).unwrap(),
+		body: if is_report {
+			events(str::from_utf8(&body).unwrap())
+		} else {
+			serde_json::from_slice(&body).unwrap()
+		},
 	}
+}
+
+/// Reads a form as Twitch does, which takes its events as JSON in base64.
+fn events(form: &str) -> Value {
+	let form = Url::parse(&format!("form:?{form}")).unwrap();
+	let fields: HashMap<_, _> = form.query_pairs().collect();
+	let events = BASE64_STANDARD.decode(&*fields["data"]).unwrap();
+	serde_json::from_slice(&events).unwrap()
 }

@@ -15,6 +15,7 @@ use super::host::{
 	self, AudioPlayback, DecoderMimeTypes, Presentation, Presenter, follow, log_end,
 };
 use super::program::{Access, Program, ProgramSource};
+use super::watch_time::WatchTime;
 use crate::api::TwitchClient;
 use crate::settings::PreferencesStore;
 
@@ -43,6 +44,8 @@ pub enum PlayerEvent {
 /// plays on in the background only with [`QualitySelection::AudioOnly`]. [`open`](Self::open),
 /// [`close`](Self::close) and dropping the controller stop what plays, with everything that runs
 /// for it.
+///
+/// Twitch is told of each minute that a signed-in user watches of a live stream.
 #[derive(Debug)]
 pub struct PlayerController {
 	client: TwitchClient,
@@ -53,6 +56,7 @@ pub struct PlayerController {
 	picture_in_picture: PictureInPicture,
 	presenter: Presenter,
 	audio_service: AudioService,
+	pub(super) watch_time: WatchTime,
 	_subscriptions: [Subscription; 4],
 	_streams: [Task<()>; 2],
 }
@@ -132,6 +136,7 @@ impl PlayerController {
 		cx: &mut Context<Self>,
 	) -> Self {
 		Self {
+			watch_time: WatchTime::new(client.clone(), Duration::from_mins(1)),
 			client,
 			current: None,
 			quality: QualitySelection::Auto,
@@ -530,6 +535,10 @@ impl PlayerController {
 
 	fn changed(&mut self, cx: &mut Context<Self>) {
 		self.present(cx);
+		let is_playing = self.state(cx) == Some(PlayerState::Playing);
+		let watched = self.current.as_ref().filter(|_| is_playing);
+		self.watch_time
+			.watch(watched.and_then(Current::live_channel), cx);
 		cx.notify();
 	}
 
@@ -593,7 +602,15 @@ impl PlayerController {
 
 impl Current {
 	fn is_live(&self) -> bool {
-		matches!(self.program.source, ProgramSource::Live { .. })
+		self.live_channel().is_some()
+	}
+
+	/// The login of the channel whose live stream it is.
+	fn live_channel(&self) -> Option<&str> {
+		match &self.program.source {
+			ProgramSource::Live { login } => Some(login),
+			ProgramSource::Video { .. } => None,
+		}
 	}
 
 	fn engine<'a>(&self, cx: &'a App) -> Option<&'a Engine> {
