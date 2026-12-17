@@ -1,12 +1,12 @@
 use gpui::components::{Button, TextField, Theme, TypeStyleExt};
-use gpui::native::{Accessibility, AccessibleElement, TextInputState};
+use gpui::native::TextInputState;
 use gpui::prelude::*;
-use gpui::{Context, Div, Empty, Entity, ReadGlobal, Window, div, px, svg};
+use gpui::{Context, Div, Empty, Entity, FontWeight, ReadGlobal, Window, div, svg};
 
 use super::EngagementController;
 use super::milestones::{MAX_MESSAGE_CHARACTERS, Milestone};
 use super::parts::ErrorText;
-use crate::ui::{color_scheme, radius, spacing};
+use crate::ui::{TintedIcon, color_scheme, radius, spacing};
 
 /// Offers to share a watch streak or a subscription anniversary in the chat, with a message if the
 /// user likes.
@@ -61,20 +61,21 @@ impl Render for MilestoneShareBanner {
 			.flex()
 			.items_center()
 			.gap(spacing::MD)
-			.child(
-				div()
-					.flex_none()
-					.accessibility(Accessibility::hidden)
-					.child(icon.size(px(24.)).text_color(scheme.on_primary_container)),
-			)
+			.child(TintedIcon::primary(icon))
 			.child(
 				div()
 					.flex_1()
 					.min_w_0()
-					.child(div().type_style(typography.title_small).child(title))
+					.child(
+						div()
+							.type_style(typography.title_small)
+							.font_weight(FontWeight::BOLD)
+							.child(title),
+					)
 					.child(
 						div()
 							.type_style(typography.body_small)
+							.text_color(scheme.on_surface_variant)
 							.child("Share it in the chat."),
 					),
 			);
@@ -92,9 +93,9 @@ impl Render for MilestoneShareBanner {
 			.gap(spacing::SM)
 			.w_full()
 			.p(spacing::LG)
-			.rounded(radius::MD)
-			.bg(scheme.primary_container)
-			.text_color(scheme.on_primary_container)
+			.rounded(radius::LG)
+			.bg(scheme.surface_container_low)
+			.text_color(scheme.on_surface)
 			.child(heading)
 			.children(milestones.error().cloned().map(ErrorText))
 			.child(body)

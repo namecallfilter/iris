@@ -1,14 +1,14 @@
 //! What the cards of polls and predictions are made of.
 
 use gpui::components::{
-	Button, ButtonSize, IconButton, LinearProgressIndicator, RadioButton, Theme, TypeStyleExt,
+	Button, ButtonSize, IconButton, LinearWavyProgressIndicator, RadioButton, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::{CHECK_CIRCLE, CLOSE, EXPAND_LESS, EXPAND_MORE};
 use gpui::native::{Accessibility, AccessibleElement, LiveRegion, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, ElementId, Hsla, ReadGlobal, SharedString, Svg, Window, div, px,
-	relative, svg,
+	AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, ReadGlobal, SharedString, Svg,
+	Window, div, px, relative, svg, transparent_black,
 };
 
 use crate::ui::{color_scheme, radius, spacing};
@@ -51,6 +51,7 @@ impl RenderOnce for EventCard {
 					.child(
 						div()
 							.type_style(typography.title_medium)
+							.font_weight(FontWeight::BOLD)
 							.accessibility(|title| title.role(Role::Heading))
 							.line_clamp(2)
 							.child(self.title),
@@ -71,7 +72,7 @@ impl RenderOnce for EventCard {
 					.on_click(self.on_close),
 			);
 		let time_left = self.time_left.map(|part| {
-			LinearProgressIndicator::determinate("time-left", "Time left", part).w_full()
+			LinearWavyProgressIndicator::determinate("time-left", "Time left", part).w_full()
 		});
 		div()
 			.id(kind)
@@ -81,11 +82,10 @@ impl RenderOnce for EventCard {
 			.w_full()
 			.pl(spacing::LG)
 			.pr(spacing::XS)
-			.py(spacing::SM)
-			.rounded(radius::MD)
-			.border_1()
-			.border_color(scheme.outline_variant)
-			.bg(scheme.surface_container)
+			.pt(spacing::SM)
+			.pb(spacing::LG)
+			.rounded(radius::LG)
+			.bg(scheme.surface_container_low)
 			.text_color(scheme.on_surface)
 			.child(heading)
 			.child(
@@ -181,7 +181,8 @@ impl RenderOnce for OptionRow {
 			.child(
 				div()
 					.flex_none()
-					.type_style(typography.label_large)
+					.type_style(typography.title_small)
+					.font_weight(FontWeight::EXTRA_BOLD)
 					.child(percent),
 			);
 		div()
@@ -189,12 +190,13 @@ impl RenderOnce for OptionRow {
 			.relative()
 			.w_full()
 			.overflow_hidden()
-			.rounded(radius::SM)
-			.border_1()
+			.rounded(radius::MD)
+			.bg(scheme.surface_container)
+			.border_2()
 			.border_color(if is_selected {
 				color
 			} else {
-				scheme.outline_variant.into()
+				transparent_black()
 			})
 			.accessibility(|row| {
 				let row = row.label(title).state_description(state);
