@@ -86,6 +86,8 @@ class AppTest {
 			click(By.text("Search Twitch"))
 			await(By.clazz("android.widget.EditText")).text = "chess"
 			device.pressEnter()
+			await(By.text(FakeTwitch.LIVE))
+			await(By.text(FakeTwitch.CATEGORY))
 			click(backButton())
 			awaitTitle("browse-title", "Browse")
 
@@ -97,6 +99,63 @@ class AppTest {
 			click(backButton())
 			awaitTitle("browse-title", "Browse")
 			selectTab("Following")
+			awaitTitle("welcome-title", "Welcome to Iris")
+		}
+	}
+
+	@Test
+	fun browseListsTheCategoriesAndLiveChannelsAndACategoryItsLiveChannels() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			selectTab("Browse")
+			click(By.text(FakeTwitch.CATEGORY))
+			awaitTitle("category-title", FakeTwitch.CATEGORY)
+			await(By.text(FakeTwitch.STREAM_TITLE))
+			device.pressBack()
+			awaitTitle("browse-title", "Browse")
+
+			click(By.text("Live Channels"))
+			try {
+				await(By.text(FakeTwitch.STREAM_TITLE))
+			} finally {
+				click(By.text("Categories"))
+			}
+			await(By.text(FakeTwitch.CATEGORY))
+			selectTab("Following")
+		}
+	}
+
+	@Test
+	fun aChannelSaysWhetherItIsLiveAndListsItsPastBroadcasts() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			open("https://www.twitch.tv/${FakeTwitch.LIVE}")
+			awaitTitle("channel-title", "Channel")
+			await(By.text("Live now"))
+			await(By.text(FakeTwitch.STREAM_TITLE))
+			await(By.text(FakeTwitch.VIDEO_TITLE))
+			device.pressBack()
+			awaitTitle("welcome-title", "Welcome to Iris")
+
+			open("https://www.twitch.tv/${FakeTwitch.OFFLINE}")
+			awaitTitle("channel-title", "Channel")
+			await(By.text("Offline"))
+			await(By.text("No past broadcasts."))
+			device.pressBack()
+			awaitTitle("welcome-title", "Welcome to Iris")
+		}
+	}
+
+	@Test
+	fun aPastBroadcastOpensInThePlayerWithItsRecordedChat() {
+		ActivityScenario.launch(GpuiActivity::class.java).use {
+			open("https://www.twitch.tv/${FakeTwitch.LIVE}")
+			click(By.text(FakeTwitch.VIDEO_TITLE))
+			awaitTitle("vod-title", FakeTwitch.VIDEO_TITLE)
+			awaitGone(tab("Browse"))
+			await(By.res("chat").hasDescendant(By.textContains(FakeTwitch.COMMENT)))
+			device.pressBack()
+			closeMiniPlayer()
+			awaitTitle("channel-title", "Channel")
+			device.pressBack()
 			awaitTitle("welcome-title", "Welcome to Iris")
 		}
 	}
