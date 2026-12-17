@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use super::super::page::{Connection, CursorEdge, Edge};
@@ -10,7 +10,7 @@ use super::data::{CurrentUserData, Id, MutationError, SelfEdge, UserData, nullab
 const LIST_PAGE_SIZE: u32 = 100;
 const VIDEO_PAGE_SIZE: u32 = 30;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
 	pub id: String,

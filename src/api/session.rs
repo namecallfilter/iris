@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::pin::Pin;
+use std::str;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
@@ -24,9 +28,11 @@ pub type IntegrityLoader =
 	Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<IntegrityGrant>> + Send>> + Send + Sync>;
 
 /// The credentials of a user who signed in on Twitch's website.
+#[derive(Clone)]
 pub struct Session {
 	authorization: HeaderValue,
 	device_id: Option<HeaderValue>,
+	integrity: Option<IntegrityGrant>,
 	load_integrity: IntegrityLoader,
 }
 
@@ -52,8 +58,16 @@ impl Session {
 		Ok(Self {
 			authorization: secret(&format!("OAuth {token}"))?,
 			device_id: device_id.map(secret).transpose()?,
+			integrity: None,
 			load_integrity,
 		})
+	}
+
+	/// Starts the session with a grant that it was given before.
+	#[must_use]
+	pub fn with_integrity(mut self, grant: Option<IntegrityGrant>) -> Self {
+		self.integrity = grant;
+		self
 	}
 }
 
@@ -122,6 +136,24 @@ impl IntegrityGrant {
 	}
 }
 
+/// Writes the headers out, for storage that is encrypted.
+impl Serialize for IntegrityGrant {
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_map(self.0.iter().map(|(name, value)| {
+			let value = str::from_utf8(value.as_bytes()).expect("a grant is made of strings");
+			(name.as_str(), value)
+		}))
+	}
+}
+
+impl<'de> Deserialize<'de> for IntegrityGrant {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let headers = BTreeMap::<String, String>::deserialize(deserializer)?;
+		let headers = headers.iter().map(|(name, value)| (&**name, &**value));
+		Self::from_web_headers(headers).ok_or_else(|| D::Error::custom("the grant is incomplete"))
+	}
+}
+
 /// A [`Session`] in use.
 pub struct ActiveSession {
 	session: Session,
@@ -129,9 +161,10 @@ pub struct ActiveSession {
 	renewal: AsyncMutex<()>,
 	/// Cancelled when the user signs out or switches accounts.
 	pub ended: CancellationToken,
+	/// Cancelled when Twitch refuses the credentials.
+	pub rejected: CancellationToken,
 }
 
-#[derive(Default)]
 struct Integrity {
 	grant: Option<IntegrityGrant>,
 	renewals: u64,
@@ -142,12 +175,16 @@ struct Integrity {
 pub struct Renewals(u64);
 
 impl ActiveSession {
-	pub fn new(session: Session) -> Self {
+	pub fn new(mut session: Session) -> Self {
 		Self {
+			integrity: Mutex::new(Integrity {
+				grant: session.integrity.take(),
+				renewals: 0,
+			}),
 			session,
-			integrity: Mutex::default(),
 			renewal: AsyncMutex::default(),
 			ended: CancellationToken::new(),
+			rejected: CancellationToken::new(),
 		}
 	}
 
@@ -223,6 +260,18 @@ mod tests {
 		let IntegrityGrant(headers) = grant.unwrap();
 		assert_eq!(headers.len(), WEB_HEADERS.len() + 1);
 		assert_eq!(headers["origin"], "https://www.twitch.tv");
+	}
+
+	#[test]
+	fn grants_are_still_secret_once_they_were_stored() {
+		let grant = IntegrityGrant::from_web_headers(WEB_HEADERS).unwrap();
+		let stored = serde_json::to_string(&grant).unwrap();
+		let read: IntegrityGrant = serde_json::from_str(&stored).unwrap();
+		assert_eq!(read.0, grant.0);
+		assert!(read.0.values().all(HeaderValue::is_sensitive));
+
+		let incomplete = stored.replace("client-integrity", "other");
+		assert!(serde_json::from_str::<IntegrityGrant>(&incomplete).is_err());
 	}
 
 	#[test]

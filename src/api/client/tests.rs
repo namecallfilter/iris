@@ -159,6 +159,62 @@ fn signed_in_operations_renew_the_grant_that_twitch_refuses() {
 }
 
 #[test]
+fn a_grant_that_the_session_came_with_is_sent_at_once() {
+	let server = Server::script([current_user()]);
+	let client = client(&server);
+	client.sign_in(session(no_grant()).with_integrity(Some(grant())));
+
+	wait(client.send(CurrentUser)).unwrap();
+
+	let request = server.received();
+	assert_eq!(request.header("client-integrity"), Some(INTEGRITY_TOKEN));
+}
+
+#[test]
+fn only_a_refusal_of_the_credentials_rejects_the_session() {
+	let server = Server::script([Reply::Status(403), Reply::Status(401)]);
+	let client = client(&server);
+	let is_rejected = |client: &TwitchClient| {
+		let mut rejected = pin!(client.rejected());
+		let mut context = Context::from_waker(Waker::noop());
+		rejected.as_mut().poll(&mut context).is_ready()
+	};
+	assert!(!is_rejected(&client));
+	client.sign_in(session(no_grant()));
+	let rejected = client.rejected();
+
+	wait(client.send(CurrentUser)).unwrap_err();
+	assert!(!is_rejected(&client));
+	wait(client.send(CurrentUser)).unwrap_err();
+	assert!(is_rejected(&client));
+	wait(rejected);
+
+	client.sign_in(session(no_grant()));
+	assert!(!is_rejected(&client));
+}
+
+#[test]
+fn another_session_is_tried_without_signing_in() {
+	let server = Server::script([current_user(), Reply::Status(401)]);
+	let client = client(&server);
+
+	let user = wait(client.send_with(session(no_grant()), CurrentUser)).unwrap();
+
+	assert_eq!(user.login, "viewer");
+	let authorization = format!("OAuth {TOKEN}");
+	let request = server.received();
+	assert_eq!(request.header("authorization"), Some(&*authorization));
+	assert!(!client.is_signed_in());
+
+	client.sign_in(session(no_grant()));
+	let mut rejected = pin!(client.rejected());
+	wait(client.send_with(session(no_grant()), CurrentUser)).unwrap_err();
+	let mut context = Context::from_waker(Waker::noop());
+	assert!(rejected.as_mut().poll(&mut context).is_pending());
+	assert!(client.is_signed_in());
+}
+
+#[test]
 fn operations_fail_once_if_the_grant_cannot_be_renewed() {
 	let server = Server::script([Reply::error("failed integrity check")]);
 	let client = client(&server);
