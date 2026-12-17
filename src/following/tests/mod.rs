@@ -12,15 +12,20 @@ use gpui_native_wire::PropId;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
+use super::store::Shown;
 use super::{FollowingScreen, FollowingStore};
 use crate::api::test_server::{Reply, Server};
-use crate::api::{Session, TwitchClient};
+use crate::api::{Session, TwitchClient, User};
+use crate::browse::tests as browse;
 use crate::ui::tests::screen::Screen;
 
-const OFFER: [&str; 3] = [
+/// What the tab of a user who is signed out shows while the live channels load.
+const OFFER: [&str; 5] = [
 	"Welcome to Iris",
 	"Log in with Twitch to see the channels you follow.",
 	"Log in with Twitch",
+	"Recommended For You",
+	"Live",
 ];
 const NOT_LOADED: &str = "Couldn't load the channels you follow.";
 const NO_MORE_LOADED: &str = "Couldn't load more of the channels you follow.";
@@ -37,23 +42,48 @@ struct Tab {
 
 impl Tab {
 	fn signed_out(server: &Server) -> Self {
+		Self::of(server, None)
+	}
+
+	/// The tab of [`me`], who the client is signed in as.
+	fn signed_in(server: &Server) -> Self {
+		Self::of(server, Some(me()))
+	}
+
+	/// The tab of a user who follows somebody, with their channels.
+	fn loaded(server: &Server) -> Self {
+		let mut tab = Self::signed_in(server);
+		let store = tab.store.clone();
+		tab.screen
+			.until(|screen| (screen.app).update(|cx| store.read(cx).shown().has_loaded()));
+		tab.sync();
+		tab
+	}
+
+	fn of(server: &Server, account: Option<User>) -> Self {
 		let client = TwitchClient::with_endpoint(&server.endpoint).unwrap();
+		if account.is_some() {
+			sign_in(&client);
+		}
 		let opened = Rc::<RefCell<Vec<String>>>::default();
 		let mut store = None;
 		let log = |what: &'static str| {
 			let opened = Rc::clone(&opened);
 			move |login: &str| opened.borrow_mut().push(format!("{what} {login}"))
 		};
-		let (login, player, channel) = (log("login"), log("player"), log("channel"));
+		let (login, offer) = (log("login"), log("offer"));
+		let (player, channel) = (log("player"), log("channel"));
 		let screen = Screen::with_state(
 			WindowAppearance::Dark,
 			|cx| {
-				let store = store.insert(cx.new(|_| FollowingStore::new(client.clone())));
+				let store =
+					store.insert(cx.new(|cx| FollowingStore::new(client.clone(), account, cx)));
 				cx.new(|cx| {
 					FollowingScreen::new(store, cx)
 						.on_open_login(move |_, _| login(""))
+						.on_open_login_offer(move |_, _| offer(""))
 						.on_open_live_player(move |live, _, _| player(&live.login))
-						.on_open_channel(move |offline, _, _| channel(&offline.user.login))
+						.on_open_channel(move |login, _, _| channel(login))
 				})
 			},
 			|tab, _, _| tab.clone(),
@@ -74,24 +104,13 @@ impl Tab {
 		self.screen.fill_lists();
 	}
 
-	fn signed_in(server: &Server) -> Self {
-		let mut tab = Self::signed_out(server);
-		tab.sign_in();
-		tab
-	}
-
-	/// The tab of a user who follows somebody, with their channels.
-	fn loaded(server: &Server) -> Self {
-		let mut tab = Self::signed_in(server);
-		tab.wait_for_text("Live");
-		tab
-	}
-
 	fn sign_in(&mut self) {
-		let load_integrity = Arc::new(|| Box::pin(async { None }) as _);
-		let session = Session::new("token", None, load_integrity).unwrap();
-		self.client.sign_in(session);
-		self.update_store(FollowingStore::signed_in);
+		sign_in(&self.client);
+		self.update_store(|store, cx| store.set_account(Some(me()), cx));
+	}
+
+	fn sign_out(&mut self) {
+		self.update_store(|store, cx| store.set_account(None, cx));
 	}
 
 	fn update_store(
@@ -101,6 +120,12 @@ impl Tab {
 		self.screen
 			.app
 			.update(|cx: &mut App| store.update(cx, update));
+		self.sync();
+	}
+
+	/// Shows or hides the followed channels that are not live.
+	fn fold_offline(&mut self) {
+		self.screen.tap("Offline");
 		self.sync();
 	}
 
@@ -116,26 +141,73 @@ impl Tab {
 		self.wait_for(|screen| screen.says(text));
 	}
 
+	/// The ids of the live channels of Twitch that the store has.
+	fn live_channels(&mut self) -> Vec<String> {
+		let store = self.store.clone();
+		self.screen.app.update(|cx| {
+			let Shown::LiveChannels(Some(channels)) = store.read(cx).shown() else {
+				panic!("the live channels have loaded");
+			};
+			let channels = channels.items.iter();
+			channels.map(|channel| channel.id.to_string()).collect()
+		})
+	}
+
 	/// The ids of the channels that the store has as not live.
 	fn offline(&mut self) -> Vec<String> {
 		let store = self.store.clone();
 		self.screen.app.update(|cx| {
-			let feed = store.read(cx).account().unwrap().feed.as_ref().unwrap();
-			let channels = feed.offline.iter();
+			let Shown::Following {
+				feed: Some(feed), ..
+			} = store.read(cx).shown()
+			else {
+				panic!("the channels that the user follows have loaded");
+			};
+			let channels = feed.offline.items.iter();
 			channels.map(|channel| channel.user.id.clone()).collect()
 		})
 	}
 }
 
-/// A server that gives each list its replies in order.
+fn sign_in(client: &TwitchClient) {
+	let load_integrity = Arc::new(|| Box::pin(async { None }) as _);
+	client.sign_in(Session::new("token", None, load_integrity).unwrap());
+}
+
+/// The user who signs in.
+fn me() -> User {
+	User {
+		id: "me".to_owned(),
+		login: "me".to_owned(),
+		display_name: "Me".to_owned(),
+		is_partner: false,
+		profile_image_url: Some("https://images.test/me.png".to_owned()),
+	}
+}
+
+/// A server that gives each list of the followed channels its replies in order, and keeps the
+/// live channels of Twitch loading.
 fn serve<L, F>(live: L, followed: F) -> Server
 where
 	L: IntoIterator<Item = Reply, IntoIter: Send + 'static>,
 	F: IntoIterator<Item = Reply, IntoIter: Send + 'static>,
 {
+	serve_all(iter::repeat_with(|| Reply::Never), live, followed)
+}
+
+/// A server that gives each list its replies in order: the `top` live channels of Twitch, and the
+/// `live` and other channels that the user follows.
+fn serve_all<T, L, F>(top: T, live: L, followed: F) -> Server
+where
+	T: IntoIterator<Item = Reply, IntoIter: Send + 'static>,
+	L: IntoIterator<Item = Reply, IntoIter: Send + 'static>,
+	F: IntoIterator<Item = Reply, IntoIter: Send + 'static>,
+{
+	let mut top = top.into_iter();
 	let (mut live, mut followed) = (live.into_iter(), followed.into_iter());
 	Server::start(move |request| {
 		let reply = match request.body["operationName"].as_str() {
+			Some("TopStreams") => top.next(),
 			Some("FollowedLiveUsers") => live.next(),
 			Some("FollowedUsers") => followed.next(),
 			_ => None,
@@ -154,6 +226,20 @@ fn held(reply: Reply) -> (Sender<()>, impl Iterator<Item = Reply> + Send + 'stat
 	(release, reply)
 }
 
+/// A page of the live channels of Twitch, those of `names`.
+fn top<S: AsRef<str>>(names: impl IntoIterator<Item = S>, has_next_page: bool) -> Reply {
+	let names: Vec<S> = names.into_iter().collect();
+	watched(names.iter().map(|name| (name.as_ref(), 1)), has_next_page)
+}
+
+/// A page of the live channels of Twitch, each with how many watch it.
+fn watched<'a>(channels: impl IntoIterator<Item = (&'a str, u32)>, has_next_page: bool) -> Reply {
+	let streams = channels.into_iter();
+	let streams = streams.map(|(name, viewers)| browse::stream(name, viewers));
+	let streams = streams.collect::<Vec<_>>();
+	Reply::data(&json!({"streams": browse::page(&streams, has_next_page)}))
+}
+
 fn user(id: &str) -> Value {
 	json!({
 		"id": id,
@@ -168,7 +254,7 @@ fn connection(edges: &[Value], has_next_page: bool) -> Value {
 	json!({"edges": edges, "pageInfo": {"hasNextPage": has_next_page}})
 }
 
-/// The channels `ids`, live for two hours and five minutes.
+/// The channels `ids`, live for two hours and five minutes, each watched by 1,234 times its id.
 pub fn live(ids: &[&str]) -> Reply {
 	let started = SystemTime::now() - Duration::from_secs(2 * 60 * 60 + 5 * 60 + 20);
 	let edges = ids.iter().map(|id| {
@@ -177,7 +263,7 @@ pub fn live(ids: &[&str]) -> Reply {
 		json!({"cursor": id, "node": {"stream": {
 			"id": format!("stream{id}"),
 			"createdAt": Timestamp::try_from(started).unwrap(),
-			"viewersCount": 1_234,
+			"viewersCount": 1_234 * id.parse::<u32>().unwrap(),
 			"previewImageURL": format!("https://images.test/{id}-{{width}}x{{height}}.jpg"),
 			"freeformTags": null,
 			"game": {"id": "9", "displayName": "Chess"},
@@ -204,14 +290,80 @@ fn numbers(range: Range<u32>) -> Vec<String> {
 }
 
 #[test]
-fn a_signed_out_user_is_offered_to_log_in() {
-	let server = serve([], []);
+fn a_signed_out_user_sees_the_live_channels_under_an_offer_to_log_in() {
+	let (release, first) = held(top(["Ann"], false));
+	let server = serve_all(first, [], []);
 	let mut tab = Tab::signed_out(&server);
 	assert_eq!(tab.screen.texts(), OFFER);
+	assert!(tab.screen.has_label("Loading"));
+	let first = server.received();
+	assert_eq!(first.body["variables"]["options"]["sort"], "RELEVANCE");
+	assert_eq!(first.header("authorization"), None);
 
-	tab.screen.tap("Log in with Twitch");
-	assert_eq!(*tab.opened.borrow(), ["login "]);
-	assert_eq!(server.unseen(), 0);
+	release.send(()).unwrap();
+	tab.wait_for_text("Ann plays");
+	assert_eq!(tab.screen.texts(), [
+		"Welcome to Iris",
+		"Log in with Twitch to see the channels you follow.",
+		"Log in with Twitch",
+		"Recommended For You",
+		"1",
+		"A",
+		"Ann",
+		"Ann plays",
+		"Chess",
+		"Live",
+	]);
+	for text in ["Log in with Twitch", "Account", "Ann plays"] {
+		tab.screen.tap(text);
+	}
+	assert_eq!(*tab.opened.borrow(), ["login ", "offer ", "player ann"]);
+}
+
+#[test]
+fn the_live_channels_load_again_in_the_order_chosen() {
+	let server = serve_all([top(["Ann"], false), top(["Bob"], false)], [], []);
+	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Ann plays");
+	server.received();
+
+	tab.screen.tap("Recommended For You");
+	tab.screen.tap("Viewers: High to Low");
+	let sorted = server.received();
+	assert_eq!(sorted.body["variables"]["options"]["sort"], "VIEWER_COUNT");
+	tab.wait_for_text("Bob plays");
+	assert!(!tab.screen.says("Ann plays"));
+}
+
+#[test]
+fn the_live_channels_keep_the_order_chosen_where_twitch_lags_behind_it() {
+	let pages = [
+		top(["Cat"], false),
+		watched([("Eve", 7), ("Bob", 9)], true),
+		watched([("Ann", 5), ("Dan", 12)], false),
+	];
+	let server = serve_all(pages, [], []);
+	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Cat plays");
+	tab.screen.tap("Recommended For You");
+	tab.screen.tap("Viewers: High to Low");
+	tab.wait_for_text("Dan plays");
+	assert_eq!(tab.live_channels(), ["dan", "bob", "eve", "ann"]);
+}
+
+#[test]
+fn more_live_channels_load_near_the_end_without_repetitions() {
+	let names = |range: Range<u32>| range.map(|number| format!("Ann{number}"));
+	let ids = |range: Range<u32>| names(range).map(|name| name.to_lowercase());
+	let pages = [top(names(0..8), true), top(names(4..30), false)];
+	let server = serve_all(pages, [], []);
+	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Ann29 plays");
+	assert!(server.received().body["variables"]["after"].is_null());
+	assert_eq!(server.received().body["variables"]["after"], "ann3");
+	assert_eq!(tab.live_channels(), ids(0..30).collect::<Vec<_>>());
+	assert!(!tab.screen.has_label("Loading"));
+	assert_eq!(server.unseen(), 0, "there are no more");
 }
 
 #[test]
@@ -220,20 +372,23 @@ fn placeholders_show_until_the_channels_load() {
 	let tab = Tab::signed_in(&server);
 	assert_eq!(tab.screen.texts(), ["Following"]);
 	assert!(tab.screen.has_label("Loading"));
+	assert!(tab.screen.has_label("Your channel"));
 }
 
 #[test]
 fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 	let server = serve([live(&["2"])], [followed(["1", "2", "3"], None)]);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	assert_eq!(tab.screen.texts(), [
-		"Live",
-		"1.2K",
+		"Recommended For You",
+		"2.5K",
 		"Name2",
 		"Title2",
 		"Chess",
 		"2h 5m",
 		"Offline",
+		"2",
 		"Name1",
 		"login1",
 		"Name3",
@@ -249,7 +404,7 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 		);
 	}
 
-	for text in ["Title2", "Name2", "Name1", "login3"] {
+	for text in ["Title2", "Name2", "Name1", "login3", "Your channel"] {
 		tab.screen.tap(text);
 	}
 	assert_eq!(*tab.opened.borrow(), [
@@ -257,7 +412,46 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 		"player login2",
 		"channel login1",
 		"channel login3",
+		"channel me",
 	]);
+}
+
+#[test]
+fn the_offline_channels_show_once_they_are_unfolded() {
+	let pages = [followed(["1", "2", "3"], Some("a")), followed(["4"], None)];
+	let server = serve([live(&["1"])], pages);
+	let mut tab = Tab::loaded(&server);
+	assert!(tab.screen.says("2+"));
+	assert!(!tab.screen.says("Name2"));
+	server.received();
+	server.received();
+	assert_eq!(server.unseen(), 0, "the folded channels wait");
+
+	tab.fold_offline();
+	tab.wait_for_text("Name4");
+	assert!(tab.screen.says("3"));
+	tab.fold_offline();
+	assert!(!tab.screen.says("Name2"));
+	assert!(tab.screen.says("Offline"));
+}
+
+#[test]
+fn the_live_channels_that_the_user_follows_are_sorted_without_loading_again() {
+	let server = serve([live(&["1", "2"])], [followed([""; 0], None)]);
+	let mut tab = Tab::loaded(&server);
+	let titles = |tab: &Tab| -> Vec<String> {
+		let texts = tab.screen.texts().into_iter();
+		let titles = texts.filter(|text| text.starts_with("Title"));
+		titles.map(str::to_owned).collect()
+	};
+	assert_eq!(titles(&tab), ["Title1", "Title2"]);
+
+	tab.screen.tap("Recommended For You");
+	tab.screen.tap("Viewers: High to Low");
+	assert_eq!(titles(&tab), ["Title2", "Title1"]);
+	server.received();
+	server.received();
+	assert_eq!(server.unseen(), 0);
 }
 
 #[test]
@@ -274,11 +468,12 @@ fn a_user_who_follows_nobody_is_told_so() {
 #[test]
 fn the_offline_channels_show_while_nobody_is_live() {
 	let server = serve([live(&[])], [followed(["1"], None)]);
-	let tab = Tab::loaded(&server);
+	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	assert_eq!(tab.screen.texts(), [
-		"Live",
 		"None of the channels you follow are live.",
 		"Offline",
+		"1",
 		"Name1",
 		"login1",
 		"Following",
@@ -300,6 +495,7 @@ fn more_channels_load_near_the_end_of_the_list_without_repetitions() {
 	];
 	let server = serve([live(&["2"])], pages);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	let first_page: Vec<String> = (numbers(1..41).into_iter())
 		.filter(|id| id != "2")
 		.collect();
@@ -329,6 +525,7 @@ fn a_page_without_new_channels_is_followed_by_the_next() {
 	];
 	let server = serve([live(&[])], pages);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	tab.wait_for_text("Name2");
 	assert_eq!(tab.offline(), ["1", "2"]);
 	assert!(!tab.screen.has_label("Loading"));
@@ -340,6 +537,7 @@ fn a_page_that_does_not_load_can_be_asked_for_again() {
 	let pages = [followed(["1"], Some("a")), Reply::Status(503)];
 	let server = serve([live(&[])], pages.into_iter().chain(next));
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	tab.wait_for_text(NO_MORE_LOADED);
 	assert!(tab.screen.says("Name1"));
 
@@ -362,6 +560,7 @@ fn cursors_that_lead_in_circles_are_not_followed() {
 	];
 	let server = serve([live(&[])], pages);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	tab.wait_for_text(NO_MORE_LOADED);
 	assert_eq!(tab.offline(), ["1", "2"]);
 	assert_eq!(server.unseen(), 4);
@@ -373,6 +572,7 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 	let followed = iter::once(followed(["1"], None)).chain(again);
 	let server = serve([live(&[]), live(&["1"])], followed);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	let gradients = |tab: &Tab| {
 		tab.screen
 			.all(|view| view.is(PropId::BackgroundGradient))
@@ -388,6 +588,7 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 	release.send(()).unwrap();
 	tab.wait_for_text("Title1");
 	assert_eq!(tab.offline(), ["2"]);
+	assert!(tab.screen.says("Name2"), "the channels stay unfolded");
 	assert_eq!(
 		gradients(&tab),
 		without_ring + 1,
@@ -408,7 +609,7 @@ fn channels_that_do_not_load_can_be_asked_for_again() {
 	tab.screen.tap("Try again");
 	assert!(tab.screen.has_label("Loading"));
 	release.send(()).unwrap();
-	tab.wait_for_text("Name1");
+	tab.wait_for_text("Offline");
 	assert!(!tab.screen.says(NOT_LOADED));
 }
 
@@ -421,6 +622,7 @@ fn channels_stay_if_they_do_not_load_again() {
 		followed.into_iter().chain(again),
 	);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	tab.screen.pull();
 	tab.wait_for_text(NOT_LOADED);
 	assert!(tab.screen.says("Name1"));
@@ -438,7 +640,7 @@ fn signing_out_cancels_the_first_load() {
 	let server = serve([Reply::Never], [Reply::Never]);
 	let mut tab = Tab::signed_in(&server);
 	server.received();
-	tab.update_store(FollowingStore::signed_out);
+	tab.sign_out();
 	server.aborted();
 	assert_eq!(tab.screen.texts(), OFFER);
 }
@@ -452,16 +654,21 @@ fn signing_out_cancels_the_next_page_and_forgets_the_channels() {
 	];
 	let server = serve([live(&[]), live(&[])], pages);
 	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
 	for _ in 0..3 {
 		server.received();
 	}
-	tab.update_store(FollowingStore::signed_out);
+	tab.sign_out();
 	server.aborted();
 	assert_eq!(tab.screen.texts(), OFFER);
 
 	tab.sign_in();
 	assert!(!tab.screen.says("Name1"));
-	tab.wait_for_text("Name2");
+	tab.wait_for_text("Offline");
+	assert!(
+		!tab.screen.says("Name2"),
+		"the channels of the next user start folded"
+	);
 	assert_eq!(tab.offline(), ["2"]);
 }
 
@@ -474,14 +681,15 @@ fn the_next_user_starts_at_the_top_of_the_list() {
 		];
 		let server = serve([live(&[]), live(&[])], pages);
 		let mut tab = Tab::loaded(&server);
+		tab.fold_offline();
 		tab.screen.scroll(20..30);
 		assert!(tab.screen.has_label("Scroll to top"));
 
 		if signs_out_first {
-			tab.update_store(FollowingStore::signed_out);
+			tab.sign_out();
 		}
 		tab.sign_in();
-		tab.wait_for_text("Live");
+		tab.wait_for_text("Offline");
 		assert!(
 			!tab.screen.has_label("Scroll to top"),
 			"signs out first: {signs_out_first}"
@@ -499,7 +707,7 @@ fn signing_out_ends_a_pull() {
 	]);
 	let mut tab = Tab::loaded(&server);
 	tab.screen.pull();
-	tab.update_store(FollowingStore::signed_out);
+	tab.sign_out();
 	assert_eq!(tab.screen.texts(), OFFER);
 	tab.sign_in();
 	assert!(!tab.screen.has_label("Refreshing"));

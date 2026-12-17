@@ -4,11 +4,11 @@ use gpui::components::Navigator;
 use gpui::prelude::*;
 use gpui::{AnyView, App, Entity, SharedString, Window};
 
-use crate::api::{FollowedChannel, TwitchClient, User};
+use crate::api::{TwitchClient, User};
 use crate::auth::{AuthStore, LoginClosed, LoginScreen};
 use crate::browse::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
 use crate::channel::ChannelScreen;
-use crate::following::{FollowingScreen, FollowingStore};
+use crate::following::{FollowingScreen, FollowingStore, LoginOfferScreen};
 use crate::moderation::ReportScreen;
 use crate::navigation::{Route, Tab};
 use crate::player::{PlayerScreen, Show};
@@ -33,18 +33,10 @@ impl Screens {
 	) -> Self {
 		let following = cx.new(|cx| {
 			cx.observe(&account, |following: &mut FollowingStore, account, cx| {
-				if account.read(cx).is_some() {
-					following.signed_in(cx);
-				} else {
-					following.signed_out(cx);
-				}
+				following.set_account(account.read(cx).clone(), cx);
 			})
 			.detach();
-			let mut following = FollowingStore::new(twitch.clone());
-			if account.read(cx).is_some() {
-				following.signed_in(cx);
-			}
-			following
+			FollowingStore::new(twitch.clone(), account.read(cx).clone(), cx)
 		});
 		Self {
 			twitch,
@@ -105,6 +97,12 @@ impl Screens {
 				.into()
 			}
 			Route::Channel { login } => self.channel(login, cx).into(),
+			Route::LoginOffer => {
+				let on_log_in = goes(|navigator, cx| navigator.replace(Route::Login, cx), cx);
+				let on_close = goes(Navigator::pop, cx);
+				cx.new(|_| LoginOfferScreen::new(on_log_in, on_close))
+					.into()
+			}
 			Route::Login => self.login(cx).into(),
 			Route::Report { login } => self.report(login, cx).into(),
 		}
@@ -112,16 +110,18 @@ impl Screens {
 
 	fn following(&self, cx: &mut Context<Navigator<Route>>) -> Entity<FollowingScreen> {
 		let on_open_login = goes(|navigator, cx| navigator.push(Route::Login, cx), cx);
+		let on_open_login_offer = goes(|navigator, cx| navigator.push(Route::LoginOffer, cx), cx);
 		let on_open_live_player = self.watches_stream();
 		let on_open_channel = opens(
-			|channel: &FollowedChannel| Route::Channel {
-				login: SharedString::from(&channel.user.login),
+			|login: &SharedString| Route::Channel {
+				login: login.clone(),
 			},
 			cx,
 		);
 		cx.new(|cx| {
 			FollowingScreen::new(&self.following, cx)
 				.on_open_login(on_open_login)
+				.on_open_login_offer(on_open_login_offer)
 				.on_open_live_player(on_open_live_player)
 				.on_open_channel(on_open_channel)
 		})

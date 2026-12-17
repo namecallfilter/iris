@@ -188,14 +188,14 @@ mod tests {
 	#[test]
 	fn launches_iris_root_screen() {
 		let mut app = launch(WindowAppearance::Light, None);
-		assert!(app.find_tag("welcome-title").is_some());
+		assert!(app.find_tag("following-title").is_some());
 		let batches = app.take_batches();
 		let has_text = batches.iter().any(|bytes| {
 			let batch = Batch::parse(bytes).expect("the engine writes well-formed batches");
 			batch.ops().any(|op| match op {
 				Op::SetProps { props, .. } => props
 					.into_iter()
-					.any(|change| change == PropChange::Set(Prop::Text("Welcome to Iris"))),
+					.any(|change| change == PropChange::Set(Prop::Text("Live"))),
 				_ => false,
 			})
 		});

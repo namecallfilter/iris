@@ -365,6 +365,7 @@ fn the_navigation_bar_shows_under_the_screens_that_do_not_fill_the_window() {
 		(channel("shroud"), true),
 		(category("Chess"), true),
 		(Route::Search, true),
+		(Route::LoginOffer, false),
 		(Route::Login, false),
 		(
 			Route::Report {
@@ -378,6 +379,43 @@ fn the_navigation_bar_shows_under_the_screens_that_do_not_fill_the_window() {
 		launched.back();
 		assert_eq!(launched.bar().len(), Tab::ALL.len(), "{route:?}");
 	}
+}
+
+#[test]
+fn the_account_button_offers_to_log_in_and_then_opens_the_users_channel() {
+	let mut launched = Launched::new();
+	for leave in ["Continue without an account", "Close"] {
+		launched.tap("Account");
+		assert_eq!(launched.route(), Route::LoginOffer);
+		launched.tap(leave);
+		assert_eq!(launched.route(), Route::Tab(Tab::Following), "{leave}");
+	}
+	launched.tap("Account");
+	launched.tap("Log in with Twitch");
+	assert_eq!(launched.route(), Route::Login);
+	launched.back();
+	assert_eq!(launched.route(), Route::Tab(Tab::Following));
+
+	launched.sign_in("ann");
+	launched.tap("Your channel");
+	assert_eq!(launched.route(), channel("ann"));
+}
+
+#[test]
+fn the_first_tab_is_named_for_whose_channels_it_shows() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Settings);
+	let name = |launched: &Launched| {
+		let names = ["Live", "Following"].into_iter();
+		names
+			.filter(|name| launched.screen.says(name))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(name(&launched), ["Live"]);
+	launched.sign_in("ann");
+	assert_eq!(name(&launched), ["Following"]);
+	launched.set_account(None);
+	assert_eq!(name(&launched), ["Live"]);
 }
 
 #[test]
@@ -546,6 +584,7 @@ fn the_following_tab_keeps_its_channels_while_another_is_shown() {
 	assert!(launched.shows("live-title"));
 	launched.back();
 	launched.tap("Close player");
+	launched.tap("Offline");
 	launched.open("Name2");
 	assert_eq!(launched.route(), channel("login2"));
 	launched.back();
@@ -631,14 +670,17 @@ fn each_screen_has_room_for_large_text() {
 		}
 	};
 	let mut launched = Launched::new();
-	launched.until_says("Welcome to Iris");
-	check(&mut launched, "welcome");
+	launched.until_says("Ann plays");
+	check(&mut launched, "live channels");
+	launched.tap("Account");
+	check(&mut launched, "login offer");
 	launched.open("Log in with Twitch");
 	check(&mut launched, "login");
 	launched.back();
 
 	launched.sign_in("ann");
 	launched.until_says("Title1");
+	launched.tap("Offline");
 	check(&mut launched, "following");
 	launched.push(channel("ann"));
 	launched.until_says("ANN");

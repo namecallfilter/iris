@@ -1,8 +1,8 @@
 use gpui::components::{ShortNavigationBar, ShortNavigationBarItem, TabNavigator};
-use gpui::material_symbols::{APPS, FAVORITE, SETTINGS};
+use gpui::material_symbols::{FAVORITE, SETTINGS};
 use gpui::native::{AppExt, Intents};
 use gpui::prelude::*;
-use gpui::{Entity, EventEmitter, Result, Subscription, Task, TaskExt, Window, div, px};
+use gpui::{Entity, EventEmitter, Result, Subscription, Svg, Task, TaskExt, Window, div, px, svg};
 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AccountChanged, AuthStore};
@@ -93,6 +93,7 @@ impl Shell {
 	/// [`TwitchClient`] in or out, also if the user signs in to the same account again.
 	pub fn set_account(&mut self, account: Option<User>, cx: &mut Context<Self>) {
 		self.account.write(cx, account);
+		cx.notify();
 	}
 
 	/// Opens the screen of `route` on the tab that the user is on.
@@ -133,18 +134,40 @@ fn route_of(event: &PlayerScreenEvent) -> Route {
 	}
 }
 
-fn navigation_bar(selected: usize, cx: &Context<Shell>) -> ShortNavigationBar {
+/// The bar of the tabs, whose first is the Following tab of a user who is `signed_in` and the live
+/// channels of Twitch otherwise.
+fn navigation_bar(selected: usize, signed_in: bool, cx: &Context<Shell>) -> ShortNavigationBar {
+	let custom = |icon: &'static [u8]| svg().data(icon);
 	ShortNavigationBar::new().items(Tab::ALL.into_iter().enumerate().map(|(index, tab)| {
-		let (id, label, symbol) = match tab {
-			Tab::Following => ("following", "Following", FAVORITE),
-			Tab::Browse => ("browse", "Browse", APPS),
-			Tab::Settings => ("settings", "Settings", SETTINGS),
-		};
 		let is_selected = index == selected;
-		let icon = if is_selected {
-			symbol.filled()
-		} else {
-			symbol.svg()
+		let pick = |outlined: Svg, filled: Svg| if is_selected { filled } else { outlined };
+		let (id, label, icon) = match tab {
+			Tab::Following if signed_in => (
+				"following",
+				"Following",
+				pick(FAVORITE.svg(), FAVORITE.filled()),
+			),
+			Tab::Following => (
+				"following",
+				"Live",
+				pick(
+					custom(include_bytes!("icons/live_tv.svg")),
+					custom(include_bytes!("icons/live_tv_filled.svg")),
+				),
+			),
+			Tab::Browse => (
+				"browse",
+				"Browse",
+				pick(
+					custom(include_bytes!("icons/explore.svg")),
+					custom(include_bytes!("icons/explore_filled.svg")),
+				),
+			),
+			Tab::Settings => (
+				"settings",
+				"Settings",
+				pick(SETTINGS.svg(), SETTINGS.filled()),
+			),
 		};
 		ShortNavigationBarItem::new(id, label, icon, is_selected).on_click(cx.listener(
 			move |shell, _, _, cx| {
@@ -180,6 +203,7 @@ impl Render for Shell {
 		self.player
 			.update(cx, |player, cx| player.set_covered(covers_player, cx));
 		let shows_player_alone = self.player.read(cx).fills_window();
+		let signed_in = self.account.read(cx).is_some();
 		div()
 			.relative()
 			.flex()
@@ -196,7 +220,7 @@ impl Render for Shell {
 			)
 			.child(self.player.clone())
 			.when(!covers_player && !shows_player_alone, |shell| {
-				shell.child(navigation_bar(selected, cx))
+				shell.child(navigation_bar(selected, signed_in, cx))
 			})
 	}
 }

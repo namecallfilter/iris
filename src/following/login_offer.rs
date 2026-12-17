@@ -1,52 +1,63 @@
 use std::fmt;
+use std::rc::Rc;
 
-use gpui::components::{Button, Theme, TypeStyleExt};
-use gpui::material_symbols::LOGIN;
-use gpui::native::{AccessibleElement, Role, SafeAreaElement, Sides};
+use gpui::components::{Button, ButtonSize, IconButton, Theme, TypeStyleExt};
+use gpui::material_symbols::{CLOSE, FAVORITE, LOGIN};
+use gpui::native::{AccessibleElement, Role, SafeAreaElement};
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, FontWeight, Hsla, ReadGlobal, Window, div, px};
+use gpui::{App, FontWeight, ReadGlobal, Window, div, px};
 
-use crate::ui::{color_scheme, spacing};
+use crate::ui::{TintedIcon, color_scheme, spacing};
 
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What the Following tab shows a user who is signed out: what signing in is for, and a button
-/// that starts it.
-#[derive(IntoElement)]
+/// The screen that offers a user who is signed out to log in: what signing in is for, a button that
+/// starts it, and ways to go on without an account.
 #[must_use]
-pub struct LoginOfferView {
-	on_open_login: ClickHandler,
+pub struct LoginOfferScreen {
+	on_log_in: Handler,
+	on_close: Handler,
 }
 
-impl fmt::Debug for LoginOfferView {
+impl fmt::Debug for LoginOfferScreen {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_struct("LoginOfferView").finish_non_exhaustive()
+		f.debug_struct("LoginOfferScreen").finish_non_exhaustive()
 	}
 }
 
-impl LoginOfferView {
-	/// The offer, whose button calls `on_open_login`.
-	pub fn new(on_open_login: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+impl LoginOfferScreen {
+	/// The screen, whose button to log in calls `on_log_in`, and whose ways to go on without an
+	/// account call `on_close`.
+	pub fn new(
+		on_log_in: impl Fn(&mut Window, &mut App) + 'static,
+		on_close: impl Fn(&mut Window, &mut App) + 'static,
+	) -> Self {
 		Self {
-			on_open_login: Box::new(on_open_login),
+			on_log_in: Rc::new(on_log_in),
+			on_close: Rc::new(on_close),
 		}
 	}
 }
 
-impl RenderOnce for LoginOfferView {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Render for LoginOfferScreen {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
 		let typography = &Theme::global(cx).typography;
+		let (on_log_in, on_close) = (Rc::clone(&self.on_log_in), Rc::clone(&self.on_close));
+		let on_continue = Rc::clone(&on_close);
 		let welcome = div()
 			.flex()
 			.flex_col()
 			.flex_1()
+			.items_center()
 			.justify_center()
-			.gap(spacing::SM)
+			.gap(spacing::MD)
+			.py(spacing::XXL)
 			.text_center()
+			.child(TintedIcon::primary(FAVORITE.filled()))
 			.child(
 				div()
-					.test_tag("welcome-title")
+					.test_tag("login-offer-title")
 					.type_style(typography.headline_medium)
 					.font_weight(FontWeight::BLACK)
 					.text_color(scheme.on_surface)
@@ -56,31 +67,49 @@ impl RenderOnce for LoginOfferView {
 			.child(
 				div()
 					.type_style(typography.body_large)
-					.text_color(Hsla::from(scheme.on_surface).alpha(0.62))
+					.text_color(scheme.on_surface_variant)
 					.child("Log in with Twitch to see the channels you follow."),
+			);
+		let actions = div()
+			.flex()
+			.flex_col()
+			.gap(spacing::SM)
+			.child(
+				Button::filled("log-in", "Log in with Twitch")
+					.icon(LOGIN.svg())
+					.button_size(ButtonSize::Medium)
+					.w_full()
+					.on_click(move |_, window, cx| on_log_in(window, cx)),
+			)
+			.child(
+				Button::text("continue", "Continue without an account")
+					.w_full()
+					.on_click(move |_, window, cx| on_continue(window, cx)),
 			);
 		div()
 			.id("login-offer")
 			.size_full()
 			.overflow_y_scroll()
 			.bg(scheme.background)
-			.safe_area_padding_at(Sides::TOP | Sides::LEFT | Sides::RIGHT)
+			.safe_area_padding()
 			.child(
 				div()
 					.flex()
 					.flex_col()
-					.gap(spacing::XL)
 					.w_full()
 					.max_w(px(520.))
 					.min_h_full()
 					.mx_auto()
-					.p(spacing::XL)
-					.child(welcome)
+					.px(spacing::XL)
+					.pb(spacing::XL)
 					.child(
-						Button::filled("log-in", "Log in with Twitch")
-							.icon(LOGIN.svg())
-							.on_click(self.on_open_login),
-					),
+						div().pt(spacing::SM).ml(px(-12.)).child(
+							IconButton::standard("close", "Close", CLOSE.svg())
+								.on_click(move |_, window, cx| on_close(window, cx)),
+						),
+					)
+					.child(welcome)
+					.child(actions),
 			)
 	}
 }

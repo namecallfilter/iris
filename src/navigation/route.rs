@@ -14,6 +14,8 @@ pub enum Route {
 	},
 	/// Finds channels and categories.
 	Search,
+	/// What signing in is for, and the ways to sign in or to go on without.
+	LoginOffer,
 	Login,
 	/// Reports the channel to Twitch.
 	Report {
@@ -38,7 +40,7 @@ impl Route {
 	#[must_use]
 	pub const fn fills_window(&self) -> bool {
 		match self {
-			Self::Login | Self::Report { .. } => true,
+			Self::LoginOffer | Self::Login | Self::Report { .. } => true,
 			Self::Tab(_) | Self::Channel { .. } | Self::CategoryStreams { .. } | Self::Search => {
 				false
 			}
@@ -50,7 +52,9 @@ impl components::Route for Route {
 	fn parent(&self) -> Option<Self> {
 		match self {
 			Self::Tab(_) => None,
-			Self::Channel { .. } | Self::Login => Some(Self::Tab(Tab::Following)),
+			Self::Channel { .. } | Self::LoginOffer | Self::Login => {
+				Some(Self::Tab(Tab::Following))
+			}
 			Self::CategoryStreams { .. } | Self::Search => Some(Self::Tab(Tab::Browse)),
 			Self::Report { login } => Some(Self::Channel {
 				login: login.clone(),

@@ -1,7 +1,7 @@
 use std::fmt::{self, Debug, Formatter};
 
 use gpui::components::{
-	Button, CircularProgressIndicator, LinearProgressIndicator, Theme, TypeStyleExt,
+	Button, ButtonSize, LinearWavyProgressIndicator, LoadingIndicator, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::REFRESH;
 use gpui::native::{
@@ -10,8 +10,8 @@ use gpui::native::{
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, AsyncApp, Entity, EventEmitter, ReadGlobal, SharedString, Task, WeakEntity, Window,
-	div, px,
+	AnyElement, AsyncApp, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Task, WeakEntity,
+	Window, div, px,
 };
 use gpui_native_webview::{PageEvent, WebPage, WebPageOptions, cookies};
 use thiserror::Error;
@@ -21,6 +21,10 @@ use super::saved_session::WebSession;
 use super::{AuthStore, IntegrityPage, SavedSession};
 use crate::api::{ApiError, CurrentUser, InvalidCredential, Secret};
 use crate::ui::{ErrorBanner, PageHeader, color_scheme, spacing};
+
+/// How tall the wavy indicator over the page is, which the page leaves room for whether it shows or
+/// not.
+const PROGRESS_HEIGHT: Pixels = px(10.);
 
 /// Where the cookies of the user's session on Twitch's website are read.
 const WEBSITE: &str = "https://www.twitch.tv/";
@@ -259,13 +263,16 @@ impl Render for LoginScreen {
 				can_go_back,
 			} => {
 				went_back = can_go_back.then_some(page);
-				let progress = is_loading
-					.then(|| LinearProgressIndicator::indeterminate("loading", "Loading").w_full());
+				let progress = is_loading.then(|| {
+					LinearWavyProgressIndicator::indeterminate("loading", "Loading")
+						.w_full()
+						.h(PROGRESS_HEIGHT)
+				});
 				div()
 					.flex()
 					.flex_col()
 					.size_full()
-					.child(div().h(px(4.)).children(progress))
+					.child(div().h(PROGRESS_HEIGHT).px(spacing::LG).children(progress))
 					.child(div().flex_1().min_h(px(0.)).child(page.view().size_full()))
 					.into_any_element()
 			}
@@ -279,10 +286,7 @@ impl Render for LoginScreen {
 					.justify_center()
 					.gap(spacing::LG)
 					.bg(scheme.background)
-					.child(CircularProgressIndicator::indeterminate(
-						"confirming",
-						"Loading",
-					))
+					.child(LoadingIndicator::indeterminate("confirming", "Loading").contained())
 					.child(
 						div()
 							.type_style(type_style)
@@ -295,14 +299,25 @@ impl Render for LoginScreen {
 			Stage::Failed(message) => div()
 				.flex()
 				.flex_col()
-				.items_center()
-				.gap(spacing::SM)
+				.size_full()
+				.justify_center()
 				.p(spacing::LG)
-				.child(ErrorBanner::new(message.clone()))
 				.child(
-					Button::tonal("retry", "Try again")
-						.icon(REFRESH.svg())
-						.on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+					div()
+						.flex()
+						.flex_col()
+						.gap(spacing::LG)
+						.w_full()
+						.max_w(px(520.))
+						.mx_auto()
+						.child(ErrorBanner::new(message.clone()))
+						.child(
+							Button::filled("retry", "Try again")
+								.icon(REFRESH.svg())
+								.button_size(ButtonSize::Medium)
+								.w_full()
+								.on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+						),
 				)
 				.into_any_element(),
 		};
