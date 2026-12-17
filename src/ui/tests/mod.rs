@@ -354,6 +354,22 @@ fn a_header_s_trailing_button_leaves_what_is_under_it_where_it_is() {
 }
 
 #[test]
+fn a_header_s_button_and_the_sort_pill_have_room_for_their_touch_targets() {
+	let header = Screen::new(|_, _| {
+		PageHeader::new("Following").trailing(IconButton::standard(
+			"me",
+			"Me",
+			ACCOUNT_CIRCLE.svg(),
+		))
+	});
+	for mut screen in [header, sort_screen()] {
+		let control = screen.only(|view| view.is(PropId::Clickable));
+		let room = screen.area(&Environment::default(), screen.parent(control));
+		assert!(room.bottom - room.top >= 48., "{:?}", screen.texts());
+	}
+}
+
+#[test]
 fn an_error_is_read_out() {
 	let screen = Screen::new(|_, _| ErrorBanner::new("No connection"));
 	assert_eq!(screen.spoken(), ["No connection"]);

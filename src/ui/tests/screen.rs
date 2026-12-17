@@ -406,6 +406,11 @@ impl Screen {
 		&self.views[&node]
 	}
 
+	/// The view that `node` is in.
+	pub fn parent(&self, node: NodeId) -> NodeId {
+		self.only(|view| view.children.contains(&node))
+	}
+
 	/// Whether a view says `text`.
 	pub fn says(&self, text: &str) -> bool {
 		self.has(|view| view.text == text)

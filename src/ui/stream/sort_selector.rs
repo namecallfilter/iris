@@ -149,11 +149,9 @@ impl RenderOnce for StreamSortSelector {
 					.text_color(on_trigger),
 			);
 
-		div()
-			.flex()
-			.justify_end()
-			.py(spacing::XS)
-			.child(div().min_w_0().child(trigger).children(menu))
+		// gpui-native cuts a touch target where its element's parent ends, so the parent leaves room.
+		let anchor = div().min_w_0().py(spacing::XS).child(trigger);
+		div().flex().justify_end().child(anchor.children(menu))
 	}
 }
 
