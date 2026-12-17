@@ -5,9 +5,9 @@ use std::time::{Duration, SystemTime};
 use std::{future, io, mem, thread};
 
 use parking_lot::Mutex;
-use reqwest::Client;
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN};
 use reqwest::redirect::Policy;
+use reqwest::{Client, RequestBuilder, Response};
 use rustls::{ClientConfig, RootCertStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +20,11 @@ use webpki_roots::TLS_SERVER_ROOTS;
 
 use super::cache::{CacheKey, ResponseCache};
 use super::session::{ActiveSession, CLIENT_ID_HEADER, DEVICE_ID_HEADER};
-use super::{ApiError, Auth, Cacheable, GraphQlError, Operation, Paginated, Session};
+use super::watch_time::{self, Report};
+use super::{
+	ApiError, Auth, Cacheable, CurrentUser, GraphQlError, Operation, Paginated, Session, UserKeys,
+	Users,
+};
 
 const ENDPOINT: &str = "https://gql.twitch.tv/gql";
 /// The client ID that requests without credentials are sent with.
@@ -40,6 +44,7 @@ pub struct TwitchClient(Arc<Inner>);
 struct Inner {
 	http: Client,
 	endpoint: String,
+	watch_time_endpoint: String,
 	/// Twitch ties recommendations and the cursors of its lists to the device.
 	device_id: HeaderValue,
 	state: Mutex<State>,
@@ -60,7 +65,7 @@ impl TwitchClient {
 	///
 	/// Returns an error if the system cannot start the client's network thread.
 	pub fn new() -> io::Result<Self> {
-		Self::with_endpoint(ENDPOINT)
+		Self::with_endpoints(ENDPOINT, watch_time::ENDPOINT)
 	}
 
 	/// Creates a client that sends its requests, credentials included, to `endpoint` instead of
@@ -70,6 +75,10 @@ impl TwitchClient {
 	///
 	/// Returns an error if the system cannot start the client's network thread.
 	pub fn with_endpoint(endpoint: &str) -> io::Result<Self> {
+		Self::with_endpoints(endpoint, endpoint)
+	}
+
+	fn with_endpoints(endpoint: &str, watch_time_endpoint: &str) -> io::Result<Self> {
 		let runtime = Builder::new_current_thread().enable_all().build()?;
 		let network = runtime.handle().clone();
 		let (stop_network, stopped) = oneshot::channel::<()>();
@@ -79,6 +88,7 @@ impl TwitchClient {
 		Ok(Self(Arc::new(Inner {
 			http: http_client().map_err(io::Error::other)?,
 			endpoint: endpoint.to_owned(),
+			watch_time_endpoint: watch_time_endpoint.to_owned(),
 			device_id: new_device_id(),
 			state: Mutex::new(State {
 				session: None,
@@ -228,6 +238,34 @@ impl TwitchClient {
 		.await
 	}
 
+	/// Reports that the user watched another minute of the live stream of the channel with this
+	/// login, which Twitch counts for watch streaks and Channel Points.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the user is signed out, the channel is offline or a request fails. Twitch
+	/// may have counted the minute even so, so it must not be reported again.
+	pub async fn report_minute_watched(&self, login: &str) -> Result<(), ApiError> {
+		let session = self.session_for(&CurrentUser)?;
+		let channel = Users(UserKeys::Logins(vec![login.to_owned()]));
+		let inner = Arc::clone(&self.0);
+		self.run(session.clone(), async move {
+			let viewer = inner.execute(session.as_deref(), &CurrentUser).await?;
+			let channels = inner.execute(None, &channel).await?;
+			let report = channels
+				.first()
+				.and_then(|channel| Report::new(&viewer, channel))
+				.ok_or(ApiError::NotFound(watch_time::EVENT))?;
+			let request = (inner.http)
+				.post(&inner.watch_time_endpoint)
+				.header(ORIGIN, "https://www.twitch.tv")
+				.form(&report);
+			send(request).await?;
+			Ok(())
+		})
+		.await
+	}
+
 	/// Returns the session to send `operation` with.
 	fn session_for<O: Operation>(
 		&self, operation: &O,
@@ -343,13 +381,18 @@ impl Inner {
 			.post(&self.endpoint)
 			.headers(headers)
 			.body(request);
-		let response = request.send().await.map_err(ApiError::Transport)?;
-		let status = response.status();
-		if !status.is_success() {
-			return Err(ApiError::Status(status.as_u16()));
-		}
+		let response = send(request).await?;
 		response.text().await.map_err(ApiError::Transport)
 	}
+}
+
+async fn send(request: RequestBuilder) -> Result<Response, ApiError> {
+	let response = request.send().await.map_err(ApiError::Transport)?;
+	let status = response.status();
+	if !status.is_success() {
+		return Err(ApiError::Status(status.as_u16()));
+	}
+	Ok(response)
 }
 
 #[derive(Serialize)]

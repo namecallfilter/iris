@@ -1,4 +1,5 @@
-//! Twitch's GraphQL API: typed operations, the client that sends them and its response cache.
+//! Twitch's GraphQL API: typed operations, the client that sends them and its response cache. The
+//! client also reports the time that the user watches.
 //!
 //! ```no_run
 //! use iris::api::{TopStreams, TwitchClient};
@@ -23,6 +24,7 @@ mod operation;
 mod operations;
 mod page;
 mod session;
+mod watch_time;
 
 pub use client::TwitchClient;
 #[cfg(test)]

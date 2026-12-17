@@ -506,6 +506,72 @@ fn only_network_and_server_failures_are_transient() {
 }
 
 #[test]
+fn a_watched_minute_is_reported_as_by_twitchs_website() {
+	let game = json!({"id": "30", "displayName": "Chess"});
+	for (game, name, id) in [(game, "Chess", "30"), (Value::Null, "", "")] {
+		let server = Server::script([
+			current_user(),
+			Reply::live_channel("streamer", &game),
+			Reply::Status(204),
+		]);
+		let client = client(&server);
+		client.sign_in(session(no_grant()));
+
+		wait(client.report_minute_watched("streamer")).unwrap();
+
+		assert_eq!(server.received().body["operationName"], "CurrentUser");
+		let logins = json!({"logins": ["streamer"]});
+		assert_eq!(server.received().body["variables"], logins);
+		let report = server.received();
+		assert_eq!(report.header("origin"), Some("https://www.twitch.tv"));
+		for credential in ["authorization", "client-integrity", "x-device-id"] {
+			assert_eq!(report.header(credential), None);
+		}
+		let properties = json!({
+			"channel_id": "20",
+			"broadcast_id": "40",
+			"player": "site",
+			"user_id": 1,
+			"live": true,
+			"channel": "streamer",
+			"game": name,
+			"game_id": id,
+		});
+		let event = json!({"event": "minute-watched", "properties": properties});
+		assert_eq!(report.body, json!([event]));
+	}
+}
+
+#[test]
+fn only_a_live_stream_that_a_signed_in_user_watched_is_reported() {
+	let offline = Reply::data(&json!({"users": [user()]}));
+	let server = Server::script([current_user(), offline]);
+	let client = client(&server);
+	let error = wait(client.report_minute_watched("streamer")).unwrap_err();
+	assert!(matches!(error, ApiError::SignedOut(_)), "{error:?}");
+	assert_eq!(server.unseen(), 0);
+
+	client.sign_in(session(no_grant()));
+	let error = wait(client.report_minute_watched("streamer")).unwrap_err();
+	assert!(matches!(error, ApiError::NotFound(_)), "{error:?}");
+	assert_eq!(server.unseen(), 2);
+}
+
+#[test]
+fn a_report_that_fails_is_not_sent_again() {
+	let server = Server::script([
+		current_user(),
+		Reply::live_channel("streamer", &Value::Null),
+		Reply::Status(503),
+	]);
+	let client = client(&server);
+	client.sign_in(session(no_grant()));
+	let error = wait(client.report_minute_watched("streamer")).unwrap_err();
+	assert!(matches!(error, ApiError::Status(503)), "{error:?}");
+	assert_eq!(server.unseen(), 3);
+}
+
+#[test]
 fn redirects_are_not_followed() {
 	let elsewhere = Server::script([]);
 	let server = Server::script([Reply::Redirect(elsewhere.endpoint.clone())]);
