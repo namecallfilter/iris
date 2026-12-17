@@ -24,9 +24,10 @@ test('Browse and the login open from the Following tab, and back returns to it',
   await app.open();
 
   const welcome = screen.getByText('Welcome to Iris');
+  const browseTab = screen.getByText('Browse', { visible: true });
   const settingsTab = screen.getByText('Settings', { visible: true });
   await expect(welcome).toBeVisible();
-  await screen.getByText('Browse', { visible: true }).tap();
+  await browseTab.tap();
   await expect(screen.getByText('Search Twitch')).toBeVisible();
   await expect(welcome).toBeHidden();
   await expect(settingsTab).toBeVisible();
@@ -40,4 +41,11 @@ test('Browse and the login open from the Following tab, and back returns to it',
   await device.back();
   await expect(welcome).toBeVisible();
   await expect(settingsTab).toBeVisible();
+
+  await settingsTab.tap();
+  await screen.getByText('Sign in to Twitch').tap();
+  await expect(browseTab).toBeHidden();
+  await screen.getByLabel('Back').tap();
+  await expect(screen.getByText('Appearance')).toBeVisible();
+  await expect(browseTab).toBeVisible();
 });

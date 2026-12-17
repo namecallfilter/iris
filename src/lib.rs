@@ -1,6 +1,7 @@
 //! Iris — a Twitch client for Android built in Rust with `gpui-native`.
 
 pub mod api;
+pub mod auth;
 pub mod browse;
 pub mod channel;
 pub mod chat;
@@ -21,6 +22,7 @@ use gpui::{
 };
 
 use crate::api::TwitchClient;
+use crate::auth::{AuthStore, IntegrityPage, SavedSession};
 use crate::navigation::Shell;
 use crate::settings::PreferencesStore;
 
@@ -35,20 +37,23 @@ fn main() {
 /// Root view of the Iris application.
 #[derive(Debug)]
 pub struct IrisApp {
+	auth: Entity<AuthStore>,
 	shell: Entity<Shell>,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
 }
 
 impl IrisApp {
 	fn new(
-		twitch: TwitchClient, preferences: &Entity<PreferencesStore>, window: &mut Window,
-		cx: &mut Context<Self>,
+		twitch: TwitchClient, session: Option<SavedSession>,
+		preferences: &Entity<PreferencesStore>, window: &mut Window, cx: &mut Context<Self>,
 	) -> Self {
 		show_system_bar_icons(window, cx);
 		let mut theme = preferences.read(cx).preferences().theme;
+		let auth = cx.new(|cx| AuthStore::new(twitch.clone(), session, cx));
 		Self {
-			shell: cx.new(|cx| Shell::new(twitch, preferences.clone(), cx)),
+			shell: cx.new(|cx| Shell::new(twitch, auth.clone(), preferences.clone(), cx)),
 			_subscriptions: [
+				cx.observe(&auth, |_, _, cx| cx.notify()),
 				cx.observe_window_appearance(window, |_, window, cx| {
 					show_system_bar_icons(window, cx);
 				}),
@@ -61,6 +66,7 @@ impl IrisApp {
 					}
 				}),
 			],
+			auth,
 		}
 	}
 }
@@ -77,26 +83,29 @@ fn show_system_bar_icons(window: &mut Window, cx: &App) {
 }
 
 impl Render for IrisApp {
-	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-		self.shell.clone()
+	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		IntegrityPage::behind(self.auth.read(cx).integrity_page(), self.shell.clone())
 	}
 }
 
-/// Opens the Iris application window once it has read the user's preferences, so that the window
-/// shows in the theme that they chose from the start. Every screen loads with `twitch`.
+/// Opens the Iris application window once it has read the user's preferences and session, so that
+/// the window shows from the start in the theme that they chose and what they are signed in to see.
+/// Every screen loads with `twitch`.
 ///
 /// # Errors
 ///
 /// The task returns an error if the app already has a window.
 pub fn open(twitch: TwitchClient, cx: &App) -> Task<Result<WindowHandle<IrisApp>>> {
 	let preferences = PreferencesStore::load(cx);
+	let session = SavedSession::load(cx);
 	cx.spawn(async move |cx| {
 		let preferences = preferences.await;
+		let session = session.await;
 		cx.update(|cx| {
 			ui::set_theme(preferences.preferences().theme, cx);
 			let preferences = cx.new(|_| preferences);
 			cx.open_window(WindowOptions::default(), |window, cx| {
-				cx.new(|cx| IrisApp::new(twitch, &preferences, window, cx))
+				cx.new(|cx| IrisApp::new(twitch, session, &preferences, window, cx))
 			})
 		})
 	})

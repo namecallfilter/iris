@@ -35,7 +35,8 @@ impl Launched {
 		let shell = app.update(|cx| {
 			Theme::set(theme(), cx);
 			let preferences = cx.new(|_| PreferencesStore::default());
-			let shell = cx.new(|cx| Shell::new(twitch.clone(), preferences, cx));
+			let auth = cx.new(|cx| AuthStore::new(twitch.clone(), None, cx));
+			let shell = cx.new(|cx| Shell::new(twitch.clone(), auth, preferences, cx));
 			let root = shell.clone();
 			cx.open_window(WindowOptions::default(), |_, _| root)
 				.expect("the app has no window yet");

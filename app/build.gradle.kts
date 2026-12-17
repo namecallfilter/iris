@@ -24,6 +24,7 @@ gpui {
 
 dependencies {
 	implementation("io.github.namecallfilter.gpui:host:0.3.0")
+	implementation("io.github.namecallfilter.gpui:webview:0.3.0")
 	androidTestImplementation("androidx.test:core:1.7.0")
 	androidTestImplementation("androidx.test:runner:1.7.0")
 	androidTestImplementation("androidx.test.ext:junit:1.3.0")

@@ -61,11 +61,14 @@ class AppTest {
 	@Test
 	fun theFollowingTabOffersToLogIn() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
-			click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
-			awaitTitle("login-title", "Sign in")
-			awaitGone(tab("Browse"))
-			device.pressBack()
-			awaitTitle("welcome-title", "Welcome to Iris")
+			for (leave in listOf({ device.pressBack() }, { click(By.desc("Back")) })) {
+				click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
+				awaitTitle("login-title", "Sign in")
+				awaitGone(tab("Browse"))
+				leave()
+				awaitTitle("welcome-title", "Welcome to Iris")
+				awaitGone("login-title")
+			}
 		}
 	}
 
