@@ -14,6 +14,7 @@ use gpui::{
 	Task, Window, div, img, px,
 };
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 use super::{BlockFailed, BlockedUsersSet, Handler, LoginHandler};
 use crate::api::{
@@ -430,6 +431,7 @@ impl Render for ChatUserCard {
 
 /// What Twitch tells about a user, one line each.
 fn facts(profile: &Profile) -> Vec<String> {
+	let date = |at| date(at, TimeZone::system());
 	let mut facts = vec![format!("Account created · {}", date(profile.created_at))];
 	if let Some(followed_at) = profile.followed_at {
 		facts.push(format!("Following since · {}", date(followed_at)));
@@ -461,8 +463,8 @@ fn subscription(profile: &Profile) -> String {
 	parts.join(" · ")
 }
 
-/// The day of `at` in UTC.
-fn date(at: Timestamp) -> String {
+fn date(at: Timestamp, time_zone: TimeZone) -> String {
+	let at = at.to_zoned_datetime(time_zone);
 	at.strftime("%B %-d, %Y").to_string()
 }
 
@@ -480,7 +482,16 @@ fn text(message: &ChatMessage) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+	use jiff::tz;
+
 	use super::*;
+
+	#[test]
+	fn a_date_is_told_in_the_user_s_time_zone() {
+		let at = "2020-01-01T03:00:00Z".parse().unwrap();
+		let time_zone = TimeZone::fixed(tz::offset(-5));
+		assert_eq!(date(at, time_zone), "December 31, 2019");
+	}
 
 	#[test]
 	fn a_subscription_says_only_what_twitch_tells() {

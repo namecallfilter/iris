@@ -129,9 +129,10 @@ fn message(id: &str, login: &str, text: &str) -> Arc<ChatMessage> {
 	})
 }
 
+/// The dates are the same from Hawaii to New Zealand.
 fn profile(login: &str) -> Reply {
 	let mut target = user(login);
-	target["createdAt"] = json!("2019-03-05T12:00:00Z");
+	target["createdAt"] = json!("2019-03-05T10:30:00Z");
 	target["chatColor"] = json!("#FF0000");
 	target["displayBadges"] = json!([{
 		"setID": "moderator",
@@ -140,7 +141,7 @@ fn profile(login: &str) -> Reply {
 		"imageURL": "https://images.test/moderator.png",
 	}]);
 	target["relationship"] = json!({
-		"followedAt": "2020-12-31T12:00:00Z",
+		"followedAt": "2020-12-31T10:30:00Z",
 		"cumulativeTenure": {"months": 13},
 		"subscriptionBenefit": {"tier": "2000", "purchasedWithPrime": false},
 	});
@@ -341,6 +342,7 @@ fn a_reply_does_not_quote_a_blocked_user() {
 			parent_id: parent.id.clone(),
 			parent_sender: parent.sender.as_ref().map(|sender| sender.chatter.clone()),
 			parent_body: parent.body.clone(),
+			is_parent_moderated: false,
 			thread_id: parent.id.clone(),
 			thread_login: None,
 		};
