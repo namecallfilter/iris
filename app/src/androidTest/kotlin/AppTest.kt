@@ -61,7 +61,7 @@ class AppTest {
 	@Test
 	fun theFollowingTabOffersToLogIn() {
 		ActivityScenario.launch(GpuiActivity::class.java).use {
-			for (leave in listOf({ device.pressBack() }, { click(By.desc("Back")) })) {
+			for (leave in listOf({ device.pressBack() }, { click(backButton()) })) {
 				click(By.clickable(true).hasDescendant(By.text("Log in with Twitch")))
 				awaitTitle("login-title", "Sign in")
 				awaitGone(tab("Browse"))
@@ -79,7 +79,7 @@ class AppTest {
 			click(By.text("Search Twitch"))
 			await(By.clazz("android.widget.EditText")).text = "chess"
 			device.pressEnter()
-			click(By.desc("Back"))
+			click(backButton())
 			awaitTitle("browse-title", "Browse")
 
 			click(By.text("Search Twitch"))
@@ -87,7 +87,7 @@ class AppTest {
 			await(By.text("chess"))
 			click(By.text("Clear"))
 			awaitGone(By.text("chess"))
-			click(By.desc("Back"))
+			click(backButton())
 			awaitTitle("browse-title", "Browse")
 			selectTab("Following")
 			awaitTitle("welcome-title", "Welcome to Iris")
@@ -232,6 +232,7 @@ class AppTest {
 			await(By.scrollable(true)).scroll(Direction.UP, 0.5f)
 			awaitHeader("settings-title", shown, inSight = true)
 			awaitGone(By.text("Account"))
+			scroll(Direction.UP)
 			selectTab("Following")
 		}
 	}
@@ -280,6 +281,9 @@ class AppTest {
 		.setPackage(instrumentation.targetContext.packageName)
 
 	private fun open(url: String) = instrumentation.targetContext.startActivity(link(url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+	// The system's navigation bar has a button labelled "Back" too, under three-button navigation.
+	private fun backButton(): BySelector = By.pkg(instrumentation.targetContext.packageName).desc("Back")
 
 	// The host makes the selected tab unclickable, as Compose does.
 	private fun tab(name: String): BySelector = By.clickable(true).hasDescendant(By.text(name))
