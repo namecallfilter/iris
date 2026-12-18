@@ -131,6 +131,7 @@ fn sending_takes_the_user_to_the_latest_message() {
 	assert_eq!(room.screen.jumps, 0);
 	confirm(&mut room, "mine");
 	room.screen.until(|screen| screen.jumps == 1);
+	room.screen.scroll(/* is_at_end= */ true);
 	assert!(!room.screen.has("jump-to-latest"));
 }
 

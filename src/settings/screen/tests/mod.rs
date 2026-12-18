@@ -168,13 +168,13 @@ fn is_dark(phone: &Phone) -> bool {
 #[test]
 fn the_theme_is_the_one_chosen_or_as_the_system_is() {
 	let mut phone = Phone::new();
-	assert!(phone.is_on("System"));
+	assert!(phone.is_chosen("System"));
 	assert!(!is_dark(&phone));
 	phone.turn(WindowAppearance::Dark);
 	assert!(is_dark(&phone));
 
 	phone.tap("Light");
-	assert!(phone.is_on("Light") && !phone.is_on("System"));
+	assert!(phone.is_chosen("Light") && !phone.is_chosen("System"));
 	assert!(!is_dark(&phone));
 	phone.turn(WindowAppearance::Light);
 	phone.turn(WindowAppearance::Dark);
@@ -187,7 +187,7 @@ fn the_theme_is_the_one_chosen_or_as_the_system_is() {
 	phone.tap("Dark");
 	assert!(is_dark(&phone));
 	let mut phone = phone.restart();
-	assert!(phone.is_on("Dark"));
+	assert!(phone.is_chosen("Dark"));
 	assert!(is_dark(&phone));
 
 	phone.tap("System");

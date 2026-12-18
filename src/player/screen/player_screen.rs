@@ -7,8 +7,8 @@ use gpui::android::{
 };
 use gpui::prelude::*;
 use gpui::{
-	App, Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription,
-	Window, black, div, px,
+	App, Bounds, ClickEvent, Entity, EventEmitter, Pixels, SharedString, Subscription, Window,
+	black, div, px,
 };
 use gpui_android_video::Player;
 
@@ -30,7 +30,7 @@ use crate::settings::PreferencesStore;
 use crate::ui::{color_scheme, radius, show_system_bar_icons, spacing};
 
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
-/// parent has room for at the bottom. Its parent starts where the window does.
+/// parent has room for at the bottom.
 pub struct PlayerScreen {
 	player: Entity<PlayerController>,
 	chats: Chats,
@@ -41,7 +41,6 @@ pub struct PlayerScreen {
 	/// Whether the chat is beside a landscape video. Below an upright one it always is.
 	is_chat_open: bool,
 	shown: Shown,
-	frames: Frames,
 	_block_failures: Subscription,
 	_subscriptions: [Subscription; 4],
 }
@@ -62,13 +61,6 @@ struct Shown {
 	video: Option<Player>,
 	is_audio_only: bool,
 	is_in_picture_in_picture: bool,
-}
-
-/// Where the host laid out the screen in its parent, and the video in the screen.
-#[derive(Debug, Clone, Copy, Default)]
-struct Frames {
-	screen: Point<Pixels>,
-	video: Option<Bounds<Pixels>>,
 }
 
 /// Where the user wants to go from the player.
@@ -141,7 +133,6 @@ impl PlayerScreen {
 			is_covered: false,
 			is_chat_open: false,
 			shown: Shown::default(),
-			frames: Frames::default(),
 			_subscriptions: subscriptions,
 		}
 	}
@@ -363,19 +354,6 @@ impl PlayerScreen {
 		cx.notify();
 	}
 
-	/// Tells the player where its video is in the window, once the host has laid out what `change`
-	/// says.
-	fn laid_out(&mut self, change: impl FnOnce(&mut Frames), cx: &mut Context<Self>) {
-		change(&mut self.frames);
-		if let Some(video) = self.frames.video {
-			let bounds = Bounds {
-				origin: self.frames.screen + video.origin,
-				..video
-			};
-			(self.player).update(cx, |player, cx| player.set_video_bounds(bounds, cx));
-		}
-	}
-
 	/// Has the window fullscreen while the player fills the screen, with the system bars' icons that
 	/// show over the video then.
 	fn fill_screen(&self, window: &mut Window, cx: &App) {
@@ -422,14 +400,10 @@ impl Render for PlayerScreen {
 		if is_alone {
 			return root.absolute().inset_0().child(video.size_full());
 		}
-		let root = root.test_tag("player").on_layout(cx.listener(
+		let root = root.test_tag("player");
+		let video = video.test_tag("video").on_layout_in_window(cx.listener(
 			|this: &mut Self, bounds: &Bounds<Pixels>, _, cx| {
-				this.laid_out(|frames| frames.screen = bounds.origin, cx);
-			},
-		));
-		let video = video.test_tag("video").on_layout(cx.listener(
-			|this: &mut Self, bounds: &Bounds<Pixels>, _, cx| {
-				this.laid_out(|frames| frames.video = Some(*bounds), cx);
+				(this.player).update(cx, |player, cx| player.set_video_bounds(*bounds, cx));
 			},
 		));
 		if !self.is_expanded {
@@ -450,7 +424,6 @@ impl Render for PlayerScreen {
 				.absolute()
 				.inset_0()
 				.accessibility(|video| video.label("Video").click_label("Expand player"));
-			// The video is the card's own child, so that its frame is where it is in the card.
 			let insets = window.safe_area_insets();
 			return root
 				.when(self.is_covered, Styled::hidden)

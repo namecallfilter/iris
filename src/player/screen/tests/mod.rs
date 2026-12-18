@@ -378,9 +378,9 @@ fn picture_in_picture_grows_out_of_where_the_video_is() {
 	let mut phone = Phone::watching_stream();
 	let bounds =
 		|x, y, width, height| Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
-	let laid_out = |phone: &mut Phone, tag: &str, frame: Bounds<Pixels>| {
-		let node = phone.tagged(tag).expect("the view is shown");
-		phone.screen().app.laid_out(node, frame);
+	let laid_out = |phone: &mut Phone, frame: Bounds<Pixels>| {
+		let video = phone.tagged("video").expect("the video is shown");
+		phone.screen().app.laid_out_in_window(video, frame);
 		phone.sync();
 		let calls = told(phone, "set_picture_in_picture_on_leave");
 		calls
@@ -389,7 +389,7 @@ fn picture_in_picture_grows_out_of_where_the_video_is() {
 	};
 	let under_the_status_bar = bounds(0., 24., 400., 225.);
 	assert_eq!(
-		laid_out(&mut phone, "video", under_the_status_bar),
+		laid_out(&mut phone, under_the_status_bar),
 		Some(json!(under_the_status_bar))
 	);
 	phone.tap("Picture-in-picture");
@@ -403,16 +403,16 @@ fn picture_in_picture_grows_out_of_where_the_video_is() {
 	phone.turn(true);
 	phone.tap("Show chat");
 	assert_eq!(
-		laid_out(&mut phone, "video", bounds(0., 0., 488., 400.)),
+		laid_out(&mut phone, bounds(0., 0., 488., 400.)),
 		Some(json!(bounds(0., 62.75, 488., 274.5)))
 	);
 
 	phone.turn(false);
 	phone.back();
-	laid_out(&mut phone, "player", bounds(0., 728., 400., 72.));
+	let in_the_bar = bounds(8., 736., 128., 72.);
 	assert_eq!(
-		laid_out(&mut phone, "video", bounds(0., 0., 128., 72.)),
-		Some(json!(bounds(0., 728., 128., 72.))),
+		laid_out(&mut phone, in_the_bar),
+		Some(json!(in_the_bar)),
 		"the mini-player's video is where the bar is"
 	);
 }

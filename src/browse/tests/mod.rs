@@ -5,9 +5,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui::android::Role;
 use gpui::prelude::*;
 use gpui::{App, Entity, WindowAppearance};
-use gpui_android_wire::{Batch, NodeKind, Op};
+use gpui_android_wire::{Batch, NodeKind, Op, PropId};
 use serde_json::{Value, json};
 
 use self::twitch::{Request, Twitch};
@@ -491,6 +492,21 @@ fn a_list_without_items_says_so() {
 	phone.screen.tap("Live Channels");
 	phone.look_at(0..2);
 	phone.wait_for("No live channels found.");
+}
+
+#[test]
+fn a_screen_reader_is_told_that_the_lists_of_browse_are_tabs() {
+	let mut phone = Phone::browse();
+	phone.wait_for("Categories");
+	let is_selected = |phone: &Phone, name: &str| {
+		let view = phone.screen.view(phone.screen.taps(name).unwrap());
+		assert_eq!(view.role, Some(Role::Tab), "{name:?} is a tab");
+		view.is(PropId::Selected)
+	};
+	assert!(is_selected(&phone, "Categories") && !is_selected(&phone, "Live Channels"));
+	phone.screen.tap("Live Channels");
+	phone.look_at(0..2);
+	assert!(!is_selected(&phone, "Categories") && is_selected(&phone, "Live Channels"));
 }
 
 #[test]

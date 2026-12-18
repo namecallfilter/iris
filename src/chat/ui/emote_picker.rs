@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use gpui::android::{AccessibleElement, ListElement, Role};
 use gpui::components::{
-	Button, ButtonSize, ConnectedButtonGroup, LinearProgressIndicator, ToggleButton, TypeStyleExt,
+	Button, ButtonSize, ConnectedButtonGroup, LinearProgressIndicator, ToggleButton, ToggleRole,
+	TypeStyleExt,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -185,7 +186,11 @@ impl Render for EmotePicker {
 					.overflow_x_scroll()
 					.px(spacing::MD)
 					.py(spacing::SM)
-					.child(ConnectedButtonGroup::new().buttons(pages)),
+					.child(
+						ConnectedButtonGroup::new()
+							.role(ToggleRole::Tab)
+							.buttons(pages),
+					),
 			)
 			.when(self.is_loading(cx), |picker| {
 				picker.child(

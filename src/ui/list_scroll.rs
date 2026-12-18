@@ -1,6 +1,6 @@
 //! Where a screen's list is scrolled to, which the chrome around it follows.
 
-use gpui::android::DrivenValue;
+use gpui::android::{DrivenValue, ListStateExt};
 use gpui::{AppContext, Context, Entity, EventEmitter, ListOffset, ListScrollEvent, ListState};
 
 /// How far, in dp, a list scrolls to take the header over it away or to bring it back, which is as
@@ -58,6 +58,12 @@ impl ListScroll {
 		self.at_top = true;
 		self.deep = false;
 		cx.notify();
+	}
+
+	/// Scrolls up to the top of the list a frame at a time, for the user who asks to go there. The
+	/// list tells where it is as it goes, as it does when the user scrolls it.
+	pub fn animate_to_top(&self) {
+		self.list.animate_scroll_to(ListOffset::default());
 	}
 
 	/// How far the header is out of sight, from 0 to [`HEADER_TRAVEL`].

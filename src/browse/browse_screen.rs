@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::{fmt, iter};
 
 use gpui::android::{AccessibleElement, AppExt, HapticFeedback, RippleElement, Role};
-use gpui::components::{ConnectedButtonGroup, Theme, ToggleButton, TypeStyleExt};
+use gpui::components::{ConnectedButtonGroup, Theme, ToggleButton, ToggleRole, TypeStyleExt};
 use gpui::material_symbols::SEARCH;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Pixels, ReadGlobal, WeakEntity, Window, div, px};
@@ -227,13 +227,15 @@ fn grid_skeleton() -> AnyElement {
 }
 
 fn section_selector(selected: Section, screen: &WeakEntity<BrowseScreen>) -> ConnectedButtonGroup {
-	ConnectedButtonGroup::new().buttons(Section::ALL.map(|section| {
-		let screen = screen.clone();
-		ToggleButton::tonal(section.label(), section.label(), section == selected)
-			.flex_1()
-			.on_change(move |_, _, cx| {
-				// A tap comes from the screen, so it is there.
-				let _ = screen.update(cx, |screen, cx| screen.select(section, cx));
-			})
-	}))
+	ConnectedButtonGroup::new()
+		.role(ToggleRole::Tab)
+		.buttons(Section::ALL.map(|section| {
+			let screen = screen.clone();
+			ToggleButton::tonal(section.label(), section.label(), section == selected)
+				.flex_1()
+				.on_change(move |_, _, cx| {
+					// A tap comes from the screen, so it is there.
+					let _ = screen.update(cx, |screen, cx| screen.select(section, cx));
+				})
+		}))
 }

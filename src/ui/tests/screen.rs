@@ -38,9 +38,11 @@ pub(crate) struct View {
 	/// Whether it is a list that lays its rows out side by side.
 	horizontal: bool,
 	/// The version of the rows.
-	version: u32,
+	pub version: u32,
 	/// The row that the app last scrolled the list to.
 	pub first_row: u32,
+	/// The row that the app last scrolled the list to a frame at a time.
+	pub animated_to: Option<u32>,
 	/// Where the view's back handler comes among those of the window.
 	pub back: Option<u32>,
 	pub text: String,
@@ -331,6 +333,13 @@ impl Screen {
 				node, version, row, ..
 			} => self.scrolled(node, version, row),
 			Op::ListScrollToStart { node, version } => self.scrolled(node, version, 0),
+			Op::ListAnimateScrollTo {
+				node, version, row, ..
+			} => {
+				let list = self.view_mut(node);
+				list.version = version;
+				list.animated_to = Some(row);
+			}
 			Op::CreateValue {
 				value,
 				number,

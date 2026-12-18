@@ -4,16 +4,12 @@ use std::fmt;
 use std::time::Duration;
 
 use gpui::android::{
-	AppExt, Bound, CubicBezier, Drag, DragBound, DragEnded, DrawingStops, DrivenElement,
-	DrivenValue, HapticFeedback, SafeAreaElement, Sides, StrokeTrim, StyledExt, Timing,
-	driven_canvas,
+	AppExt, Bound, CubicBezier, Drag, DragBound, DragEnded, DrivenElement, DrivenValue,
+	HapticFeedback, SafeAreaElement, Sides, StyledExt, Timing,
 };
 use gpui::components::LoadingIndicator;
 use gpui::prelude::*;
-use gpui::{
-	AnyElement, App, Axis, Bounds, Context, Entity, LineCap, Path, PathBuilder, PathStyle, Pixels,
-	StrokeOptions, Subscription, Task, Window, div, point, px,
-};
+use gpui::{AnyElement, App, Axis, Context, Entity, Pixels, Subscription, Task, Window, div, px};
 
 use super::{ListScroll, PageHeaderLayout, color_scheme};
 
@@ -24,9 +20,6 @@ const TRAVEL: Pixels = px(60.);
 const SETTLE: Duration = Duration::from_millis(150);
 const EASE_OUT_CUBIC: CubicBezier = CubicBezier::new(0.215, 0.61, 0.355, 1.);
 const DISC: Pixels = px(40.);
-const RING: Pixels = px(24.);
-/// The stroke of the ring that the pull draws, before it turns into a [`LoadingIndicator`].
-const STROKE: Pixels = px(4.);
 
 type RefreshHandler = Box<dyn Fn(&mut App) -> Task<()>>;
 
@@ -141,7 +134,6 @@ impl ParentElement for PullToRefreshArea {
 impl RenderOnce for PullToRefreshArea {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let ring_color = scheme.on_primary_container;
 		let refresh = self.refresh.read(cx);
 		let pull = &refresh.pull;
 		let refreshing = refresh.is_refreshing();
@@ -150,22 +142,10 @@ impl RenderOnce for PullToRefreshArea {
 		let pulls = !refreshing && refresh.scroll.read(cx).is_at_top();
 		let top = self.layout.refresh_top(window);
 
-		let ring = if refreshing {
+		let progress = if refreshing {
 			LoadingIndicator::indeterminate("refreshing", "Refreshing")
-				.contained()
-				.size(DISC)
-				.into_any_element()
 		} else {
-			driven_canvas(
-				pull,
-				|_| DrawingStops::new((0., 0.), (1., 1.), CubicBezier::LINEAR),
-				|_, end, _, _| *end.stop,
-				move |bounds, sweep, window, _| {
-					window.paint_path(arc(bounds, sweep), ring_color);
-				},
-			)
-			.size(RING)
-			.into_any_element()
+			LoadingIndicator::driven("pulled", "Pull to refresh", pull)
 		};
 		let indicator = div()
 			.absolute()
@@ -185,7 +165,7 @@ impl RenderOnce for PullToRefreshArea {
 						.elevation(px(2.))
 						.bind(pull, Bound::translate_y([(0., px(0.)), (1., TRAVEL)]))
 						.bind(pull, Bound::opacity([(0., 0.), (0.1, 1.)]))
-						.child(ring),
+						.child(progress.contained().size(DISC)),
 				),
 			);
 		div()
@@ -201,25 +181,4 @@ impl RenderOnce for PullToRefreshArea {
 			.children(self.children)
 			.child(indicator)
 	}
-}
-
-/// The part of the circle in `bounds` from its top to `end` of the way around it, clockwise.
-fn arc(bounds: Bounds<Pixels>, end: f32) -> Path {
-	let options = StrokeOptions {
-		line_width: STROKE.into(),
-		line_cap: LineCap::Round,
-		..StrokeOptions::default()
-	};
-	let radius = (bounds.size.width - STROKE) / 2.;
-	let at = |x: f32, y: f32| bounds.center() + point(radius * x, radius * y);
-	let mut circle = PathBuilder::default()
-		.with_style(PathStyle::Stroke(options))
-		.trim(0., end);
-	circle.move_to(at(0., -1.));
-	for to in [at(0., 1.), at(0., -1.)] {
-		circle.arc_to(point(radius, radius), px(0.), false, true, to);
-	}
-	circle
-		.build()
-		.expect("a circle in finite bounds can be drawn")
 }

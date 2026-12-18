@@ -90,6 +90,11 @@ fn scrolling_up_pauses_the_chat_until_the_user_jumps_to_the_latest_message() {
 
 	room.screen.tap("2 new messages");
 	assert_eq!(room.screen.jumps, 1);
+	assert!(
+		room.screen.has("jump-to-latest"),
+		"it stays until the list is at the end"
+	);
+	room.screen.scroll(/* is_at_end= */ true);
 	assert!(!room.screen.has("jump-to-latest"));
 
 	room.screen.scroll(/* is_at_end= */ false);
