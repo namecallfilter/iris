@@ -76,7 +76,7 @@ impl Shell {
 		);
 		Self {
 			tabs: cx.new(|cx| {
-				TabNavigator::new(
+				TabNavigator::lazy(
 					Tab::ALL.map(Route::Tab),
 					move |route, cx| screens.view(route, cx),
 					cx,

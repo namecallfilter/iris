@@ -83,6 +83,7 @@ impl Launched {
 		Tab::ALL[selected]
 	}
 
+	/// The stack of `tab`, which is made the first time that the user goes to it.
 	fn routes(&mut self, tab: Tab) -> Vec<Route> {
 		let shell = self.shell.clone();
 		self.screen.app.update(|cx| {
@@ -305,6 +306,23 @@ fn each_tab_keeps_its_screens_while_another_is_shown() {
 		category("Chess")
 	]);
 	assert_eq!(launched.screen.app.find_tag("channel-title"), screen);
+}
+
+#[test]
+fn a_tab_is_made_when_the_user_first_goes_to_it_with_who_is_signed_in() {
+	let mut launched = Launched::new();
+	launched.until_says("Ann plays");
+	launched.sign_in("ann");
+	for tag in ["browse-title", "settings-title"] {
+		assert_eq!(launched.screen.app.find_tag(tag), None, "{tag}");
+	}
+
+	launched.select(Tab::Browse);
+	assert!(launched.shows("browse-title"));
+	launched.received_as(Some("OAuth ann"), &["TopGames", "TopStreams"]);
+	launched.select(Tab::Settings);
+	assert!(launched.shows("settings-title"));
+	launched.until_says("@ann");
 }
 
 #[test]
