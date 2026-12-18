@@ -48,7 +48,7 @@ fn chatters_are_grouped_by_what_they_are_in_the_channel() {
 	assert!(phone.screen.has(|view| view.label == "Loading"));
 	answer.send(chatters(1_234, &["Ann", "bob"])).unwrap();
 	phone.until_says("Chatters · 1234");
-	assert!(phone.says("Twitch names only 7 of them."));
+	assert!(phone.says("Twitch lists only 7 of them."));
 	assert_eq!(phone.rows(12), [
 		"Broadcaster · 1",
 		"channel",
@@ -75,7 +75,7 @@ fn a_search_keeps_the_chatters_whose_name_has_it() {
 	let server = Server::script([chatters(7, &["Ann", "bob"])]);
 	let mut phone = Phone::signed_out(&server, sheet);
 	phone.until_says("Chatters · 7");
-	let is_partial = |text: &&str| text.starts_with("Twitch names only");
+	let is_partial = |text: &&str| text.starts_with("Twitch lists only");
 	assert!(!phone.screen.texts().iter().any(is_partial));
 
 	phone.write("", " aNN");

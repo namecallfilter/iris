@@ -322,15 +322,7 @@ impl FollowingScreen {
 				let on_select = move |sort, _: &mut Window, cx: &mut App| {
 					sorted.update(cx, |store, cx| store.sort_by(sort, cx));
 				};
-				div()
-					.pb(spacing::XS)
-					.child(StreamSortSelector::new(
-						"sort",
-						store.sort(),
-						SORTS,
-						on_select,
-					))
-					.into_any_element()
+				StreamSortSelector::new("sort", store.sort(), SORTS, on_select).into_any_element()
 			}
 			Row::State => match store.state() {
 				LoadState::Failed(message) => {

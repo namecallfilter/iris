@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{Context, Task};
+use gpui::{Context, Entity, Task};
 use tokio::sync::oneshot;
 use tokio::try_join;
 
@@ -8,6 +8,7 @@ use crate::api::{
 	self, ApiError, FollowedChannel, FollowedLiveUsers, FollowedUsers, Operation, Page, Stream,
 	TopStreams, TwitchClient, User,
 };
+use crate::settings::PreferencesStore;
 use crate::ui::{LoadState, StreamChannel, StreamSort};
 
 /// What the Following tab shows: the channels that the signed-in user follows, or the channels that
@@ -15,6 +16,7 @@ use crate::ui::{LoadState, StreamChannel, StreamSort};
 #[derive(Debug)]
 pub struct FollowingStore {
 	client: TwitchClient,
+	preferences: Entity<PreferencesStore>,
 	/// The order of the live channels.
 	sort: StreamSort,
 	state: LoadState,
@@ -84,11 +86,17 @@ pub(super) trait PageOf: Operation<Output = Page<Self::Entry>> + Clone {
 }
 
 impl FollowingStore {
-	/// The store of `account`, or of nobody, who the client is signed in as, which starts to load.
-	pub fn new(client: TwitchClient, account: Option<User>, cx: &mut Context<Self>) -> Self {
+	/// The store of `account`, or of nobody, who the client is signed in as, which starts to load
+	/// the live channels in the order that `preferences` has and keeps the one that the user
+	/// chooses there.
+	pub fn new(
+		client: TwitchClient, account: Option<User>, preferences: Entity<PreferencesStore>,
+		cx: &mut Context<Self>,
+	) -> Self {
 		let mut store = Self {
 			client,
-			sort: StreamSort::default(),
+			sort: preferences.read(cx).preferences().following_sort,
+			preferences,
 			state: LoadState::Loading,
 			loading: None,
 			shown: Shown::LiveChannels(None),
@@ -149,6 +157,9 @@ impl FollowingStore {
 	/// Puts the live channels in the order `sort`. The live channels of Twitch load again in it.
 	pub(super) fn sort_by(&mut self, sort: StreamSort, cx: &mut Context<Self>) {
 		self.sort = sort;
+		self.preferences.update(cx, |preferences, cx| {
+			preferences.update(|kept| kept.following_sort = sort, cx);
+		});
 		match &mut self.shown {
 			Shown::LiveChannels(channels) => {
 				*channels = None;

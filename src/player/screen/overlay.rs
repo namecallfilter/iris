@@ -530,24 +530,13 @@ impl Overlay {
 	/// What is in the place of the picture while only the sound plays.
 	fn audio_art(&self, window: &Window, cx: &App) -> Option<AnyElement> {
 		self.is_audio_only(cx).then(|| {
-			let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
-			let scheme = color_scheme(window, cx);
 			div()
 				.flex()
 				.flex_col()
 				.items_center()
 				.gap(spacing::SM)
 				.type_style(typography::STATUS)
-				.child(
-					div()
-						.flex()
-						.items_center()
-						.justify_center()
-						.size(px(64.))
-						.rounded_full()
-						.bg(scheme.primary_container)
-						.child(icon.size(px(32.)).text_color(scheme.on_primary_container)),
-				)
+				.child(headphones(px(64.), window, cx))
 				.child("Audio only")
 				.into_any_element()
 		})
@@ -555,15 +544,17 @@ impl Overlay {
 
 	fn controls(&self, window: &Window, cx: &Context<Self>) -> Div {
 		let notice = self.notice(cx);
-		let sides = if is_landscape(window) {
+		// The rows keep out of the cutouts at the sides, and the play button between them stays over the
+		// middle of the video.
+		let (ends, sides) = if is_landscape(window) {
 			let right = if self.is_chat_open {
 				Sides::NONE
 			} else {
 				Sides::RIGHT
 			};
-			Sides::LEFT | Sides::TOP | Sides::BOTTOM | right
+			(Sides::TOP | Sides::BOTTOM, Sides::LEFT | right)
 		} else {
-			Sides::NONE
+			(Sides::NONE, Sides::NONE)
 		};
 		let is_shown = self.are_controls_shown || window.is_touch_exploration_enabled();
 		let middle = || div().flex().flex_col().items_center().justify_center();
@@ -586,20 +577,22 @@ impl Overlay {
 				.flex()
 				.flex_col()
 				.bg(black().opacity(0.2))
-				.safe_area_padding_at(sides)
+				.safe_area_padding_at(ends)
 				.transition(Animated::Opacity, fade())
 				.entrance(|style| style.opacity(0.))
 				.exit(|style| style.opacity(0.))
 				.child(scrim(Edge::Top))
 				.child(scrim(Edge::Bottom))
-				.child(self.header(cx))
+				.child(self.header(cx).safe_area_padding_at(sides))
 				// A problem leaves little to do but what it offers, and an upright phone has room for it
 				// only under the header. A turned one keeps the footer, which has the way back upright
 				// and the chat.
-				.children(self.chips(is_problem, cx))
+				.children(
+					(self.chips(is_problem, cx)).map(|chips| chips.safe_area_padding_at(sides)),
+				)
 				.child(between)
 				.when(!is_problem || is_landscape(window), |controls| {
-					controls.child(self.footer(window, cx))
+					controls.child(self.footer(window, cx).safe_area_padding_at(sides))
 				}),
 		)
 	}
@@ -673,6 +666,21 @@ fn pill(text: impl Into<SharedString>) -> Div {
 		.text_color(white())
 		.type_style(typography::TILE_LABEL)
 		.child(text.into())
+}
+
+/// The headphones, in a circle `size` across, that are in the place of the picture while only the
+/// sound plays.
+pub(super) fn headphones(size: Pixels, window: &Window, cx: &App) -> Div {
+	let scheme = color_scheme(window, cx);
+	let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
+	div()
+		.flex()
+		.items_center()
+		.justify_center()
+		.size(size)
+		.rounded_full()
+		.bg(scheme.primary_container)
+		.child(icon.size(size / 2.).text_color(scheme.on_primary_container))
 }
 
 fn message(title: SharedString, advice: Option<&'static str>, action: Button) -> Div {

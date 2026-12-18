@@ -160,7 +160,7 @@ impl SearchScreen {
 		cx.notify();
 	}
 
-	fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+	fn header(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
 		let on_back = Rc::clone(&self.callbacks.on_back);
 		let back = IconButton::standard("back", "Back", ARROW_BACK.svg().auto_mirrored())
 			.on_click(move |_, window, cx| on_back(window, cx));
@@ -175,7 +175,12 @@ impl SearchScreen {
 			.flex_1()
 			.min_w_0()
 			.placeholder("Search channels or categories")
-			.leading_icon(SEARCH.svg().size(px(24.)));
+			.leading_icon(
+				SEARCH
+					.svg()
+					.size(px(24.))
+					.text_color(color_scheme(window, cx).on_surface),
+			);
 		let is_empty = self.input.read(cx).text().is_empty();
 		div()
 			.flex()
@@ -350,7 +355,7 @@ impl Render for SearchScreen {
 				},
 			));
 		}
-		let header = self.header(cx);
+		let header = self.header(window, cx);
 		let content = if self.query.is_empty() {
 			self.recent_searches(window, cx)
 				.unwrap_or_else(|| hint(window, cx).into_any_element())

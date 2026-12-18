@@ -23,6 +23,9 @@ pub struct Preferences {
 	pub chat: ChatPreferences,
 	#[serde(deserialize_with = "section")]
 	pub browse: BrowsePreferences,
+	/// The order that the user last chose for the live channels of the Following tab.
+	#[serde(deserialize_with = "section")]
+	pub following_sort: StreamSort,
 	#[serde(deserialize_with = "section")]
 	pub recent_searches: SearchHistory,
 }

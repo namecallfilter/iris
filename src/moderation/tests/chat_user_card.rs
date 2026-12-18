@@ -177,6 +177,34 @@ fn a_card_shows_who_a_user_is_and_what_they_wrote() {
 }
 
 #[test]
+fn a_card_shows_all_of_many_badges_only_when_asked() {
+	let mut target = user("ann");
+	target["createdAt"] = json!("2019-03-05T10:30:00Z");
+	target["displayBadges"] = (0..20)
+		.map(|at| {
+			json!({
+				"setID": format!("set-{at}"),
+				"version": "1",
+				"title": format!("Badge {at}"),
+				"imageURL": format!("https://images.test/{at}.png"),
+			})
+		})
+		.collect();
+	let server = Server::script([Reply::data(
+		&json!({"targetUser": target, "channelViewer": null}),
+	)]);
+	let mut phone = Phone::signed_out(&server, Chat::new);
+	phone.until_says(CREATED);
+	let badges = |phone: &Phone<Chat>| phone.screen.all(|view| !view.image.is_empty()).len();
+	assert_eq!(badges(&phone), 16);
+
+	phone.tap("Show all 20 badges");
+	assert_eq!(badges(&phone), 20);
+	phone.tap("Show fewer badges");
+	assert_eq!(badges(&phone), 16);
+}
+
+#[test]
 fn a_card_follows_the_chat_and_does_not_show_deleted_messages() {
 	let server = Server::script([profile("ann")]);
 	let mut phone = Phone::signed_out(&server, Chat::new);

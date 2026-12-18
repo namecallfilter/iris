@@ -103,7 +103,7 @@ impl Render for LoginOfferScreen {
 					.px(spacing::XL)
 					.pb(spacing::XL)
 					.child(
-						div().pt(spacing::SM).ml(px(-12.)).child(
+						div().flex().pt(spacing::SM).ml(px(-12.)).child(
 							IconButton::standard("close", "Close", CLOSE.svg())
 								.on_click(move |_, window, cx| on_close(window, cx)),
 						),

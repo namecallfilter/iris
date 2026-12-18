@@ -38,9 +38,11 @@ type VideoHandler = Rc<dyn Fn(&User, &Video, &mut Window, &mut App)>;
 /// The page of a channel: who it is, its stream if it is live, and its past broadcasts.
 ///
 /// Only what the app gives a handler for can be tapped to open something. The page does not hear
-/// of the user signing in or out, after which the app [refreshes](Self::refresh) it.
+/// of the user signing in or out, after which the app [sets the account](Self::set_account).
 pub struct ChannelScreen {
 	twitch: TwitchClient,
+	/// Who the user is signed in as.
+	account: Option<User>,
 	store: Entity<ChannelStore>,
 	list: ListState,
 	scroll: Entity<ListScroll>,
@@ -64,8 +66,12 @@ impl fmt::Debug for ChannelScreen {
 }
 
 impl ChannelScreen {
-	/// The page of the channel whose login is `login`, which starts to load.
-	pub fn new(twitch: TwitchClient, login: impl Into<String>, cx: &mut Context<Self>) -> Self {
+	/// The page of the channel whose login is `login`, which starts to load, for `account`, who the
+	/// user is signed in as, or nobody.
+	pub fn new(
+		twitch: TwitchClient, login: impl Into<String>, account: Option<User>,
+		cx: &mut Context<Self>,
+	) -> Self {
 		let list = ListState::new(OTHER_ROWS, ListAlignment::Top, px(0.));
 		let scroll = cx.new(|cx| ListScroll::new(&list, cx));
 		let this = cx.weak_entity();
@@ -74,9 +80,10 @@ impl ChannelScreen {
 			// The page can go while it is being pulled.
 			refreshed.unwrap_or_else(|_| Task::ready(()))
 		};
-		let (store, store_changes) = Self::open(twitch.clone(), login.into(), cx);
+		let (store, store_changes) = Self::open(twitch.clone(), login.into(), account.as_ref(), cx);
 		Self {
 			twitch,
+			account,
 			store,
 			list,
 			refresh: cx.new(|cx| PullToRefresh::new(&scroll, on_refresh, cx)),
@@ -131,7 +138,8 @@ impl ChannelScreen {
 	/// Shows the channel whose login is `login` in place of the one that is shown, whose requests
 	/// are aborted.
 	pub fn show_channel(&mut self, login: impl Into<String>, cx: &mut Context<Self>) {
-		(self.store, self.store_changes) = Self::open(self.twitch.clone(), login.into(), cx);
+		(self.store, self.store_changes) =
+			Self::open(self.twitch.clone(), login.into(), self.account.as_ref(), cx);
 		self.snackbars = cx.new(|_| SnackbarHostState::default());
 		self.asks_to_unfollow = false;
 		self.sight_end = 0;
@@ -140,10 +148,17 @@ impl ChannelScreen {
 		cx.notify();
 	}
 
-	/// Loads the channel and whether the user follows it again, as the app has it do once the user
-	/// has signed in or out. The task ends when the channel is loaded, which dropping the task
+	/// Has the page show what `account`, who the user has just signed in as, or nobody, is to the
+	/// channel, which loads again. The task ends when the channel is loaded, which dropping the task
 	/// does not stop.
-	pub fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
+	pub fn set_account(&mut self, account: Option<User>, cx: &mut Context<Self>) -> Task<()> {
+		self.store
+			.update(cx, |store, cx| store.set_account(account.as_ref(), cx));
+		self.account = account;
+		self.load_channel(cx)
+	}
+
+	fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
 		self.store.update(cx, ChannelStore::load_viewer);
 		self.load_channel(cx)
 	}
@@ -159,9 +174,9 @@ impl ChannelScreen {
 	}
 
 	fn open(
-		twitch: TwitchClient, login: String, cx: &mut Context<Self>,
+		twitch: TwitchClient, login: String, account: Option<&User>, cx: &mut Context<Self>,
 	) -> (Entity<ChannelStore>, [Subscription; 2]) {
-		let store = cx.new(|cx| ChannelStore::new(twitch, login, cx));
+		let store = cx.new(|cx| ChannelStore::new(twitch, login, account, cx));
 		let changes = [
 			cx.observe(&store, |this, _, cx| this.store_changed(cx)),
 			cx.subscribe(&store, |this, _, Problem(message), cx| {
@@ -225,7 +240,7 @@ impl ChannelScreen {
 			Some(channel) => {
 				let is_subscribed = match store.viewer() {
 					Viewer::SignedIn { is_subscribed, .. } => Some(is_subscribed),
-					Viewer::Loading | Viewer::SignedOut | Viewer::Unknown => None,
+					Viewer::Loading | Viewer::SignedOut | Viewer::Owner | Viewer::Unknown => None,
 				};
 				let stream = channel.stream.as_ref().map(|stream| {
 					let card = StreamCard::new(stream.into());
@@ -253,8 +268,9 @@ impl ChannelScreen {
 			.into_any_element()
 	}
 
-	fn follow_button(&self, store: &ChannelStore, cx: &Context<Self>) -> AnyElement {
-		match store.viewer() {
+	fn follow_button(&self, store: &ChannelStore, cx: &Context<Self>) -> Option<AnyElement> {
+		let button = match store.viewer() {
+			Viewer::Owner => return None,
 			Viewer::Loading => follow_button_skeleton().into_any_element(),
 			Viewer::SignedOut => {
 				let button = Button::tonal("follow", "Sign in to follow").icon(LOGIN.svg());
@@ -290,7 +306,8 @@ impl ChannelScreen {
 					}))
 					.into_any_element()
 			}
-		}
+		};
+		Some(button)
 	}
 
 	fn video(&self, video: &Video, window: &Window, cx: &App) -> AnyElement {

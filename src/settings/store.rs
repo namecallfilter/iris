@@ -198,6 +198,7 @@ mod tests {
 				live_channel_sort: StreamSort::ViewersLowToHigh,
 				category_stream_sort: StreamSort::RecentlyStarted,
 			};
+			preferences.following_sort = StreamSort::ViewersHighToLow;
 			preferences.recent_searches.add("chess");
 			preferences.recent_searches.add("go");
 		});

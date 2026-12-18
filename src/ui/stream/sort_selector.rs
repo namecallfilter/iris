@@ -150,8 +150,12 @@ impl RenderOnce for StreamSortSelector {
 			);
 
 		// gpui-native cuts a touch target where its element's parent ends, so the parent leaves room.
-		let anchor = div().min_w_0().py(spacing::XS).child(trigger);
-		div().flex().justify_end().child(anchor.children(menu))
+		// The menu starts where its parent does, so the parent is as wide as the menu to end it with
+		// the trigger.
+		let anchor = (div().flex().justify_end().min_w(MENU_WIDTH))
+			.py(spacing::XS)
+			.child(trigger);
+		(div().flex().justify_end().pb(spacing::XS)).child(anchor.children(menu))
 	}
 }
 
