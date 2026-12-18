@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::native::{
+use gpui::android::{
 	AppExt, HostCall, HostError, HostItems, HostMethod, HostStream, MediaSession, PictureInPicture,
 	PlaybackState,
 };

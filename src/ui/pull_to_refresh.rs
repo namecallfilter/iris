@@ -3,12 +3,12 @@
 use std::fmt;
 use std::time::Duration;
 
-use gpui::components::LoadingIndicator;
-use gpui::native::{
+use gpui::android::{
 	AppExt, Bound, CubicBezier, Drag, DragBound, DragEnded, DrawingStops, DrivenElement,
 	DrivenValue, HapticFeedback, SafeAreaElement, Sides, StrokeTrim, StyledExt, Timing,
 	driven_canvas,
 };
+use gpui::components::LoadingIndicator;
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Axis, Bounds, Context, Entity, LineCap, Path, PathBuilder, PathStyle, Pixels,

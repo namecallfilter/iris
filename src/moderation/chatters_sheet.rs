@@ -1,11 +1,11 @@
 use std::fmt;
 use std::rc::Rc;
 
+use gpui::android::{AccessibleElement, RippleElement, Role, TextInputEvent, TextInputState};
 use gpui::components::{
 	Button, IconButton, ModalBottomSheet, SearchBar, SheetState, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::{CLOSE, REFRESH, SEARCH};
-use gpui::native::{AccessibleElement, RippleElement, Role, TextInputEvent, TextInputState};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Div, Entity, FontWeight, ListAlignment, ListState, Pixels, ReadGlobal,

@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{DragEnded, Environment, HostEvent, HostRequest, NodeId, TestApp, ValueId};
+use gpui::android::{DragEnded, Environment, HostEvent, HostRequest, NodeId, TestApp, ValueId};
 use gpui::{TaskExt, WindowAppearance};
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_android_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use crate::api::TwitchClient;
@@ -54,7 +53,7 @@ impl Phone {
 	}
 
 	fn start(storage: Storage) -> Self {
-		let mut app = TestApp::with_assets(MaterialSymbols);
+		let mut app = TestApp::new();
 		let twitch = TwitchClient::with_endpoint("http://127.0.0.1:0").unwrap();
 		app.update(|cx| crate::open(twitch, cx).detach_and_log_err(cx));
 		let mut phone = Self {

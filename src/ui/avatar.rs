@@ -1,7 +1,7 @@
 //! A channel's round picture.
 
+use gpui::android::ImageCachePolicy;
 use gpui::components::TypeStyleExt;
-use gpui::native::ImageCachePolicy;
 use gpui::prelude::*;
 use gpui::{
 	App, Div, FontWeight, Pixels, SharedString, Window, div, linear_color_stop, linear_gradient,

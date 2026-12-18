@@ -5,15 +5,14 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use std::{iter, mem, thread};
 
-use gpui::components::Theme;
-use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{
+use gpui::android::{
 	DragEnded, Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
 };
+use gpui::components::Theme;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
-use gpui_native_layout::{Constraint, Frame, LayoutTree, Size};
-use gpui_native_wire::{
+use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
+use gpui_android_wire::{
 	AttachmentId, Axis, Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop,
 	PropChange, PropId, Toggled, ValueSource,
 };
@@ -220,7 +219,7 @@ impl Screen {
 		appearance: WindowAppearance, init: impl FnOnce(&mut App) -> S,
 		draw: impl Fn(&S, &mut Window, &mut App) -> E + 'static,
 	) -> Self {
-		let mut app = TestApp::with_assets(MaterialSymbols);
+		let mut app = TestApp::new();
 		app.environment_changed(Environment {
 			appearance,
 			..Environment::default()

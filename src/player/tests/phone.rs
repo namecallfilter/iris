@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::native::TestApp;
+use gpui::android::TestApp;
 use gpui::prelude::*;
 use gpui::{App, Empty, Entity, Subscription, Window, WindowOptions};
 use serde_json::{Value, json};

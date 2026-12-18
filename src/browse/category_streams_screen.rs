@@ -1,7 +1,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::native::AccessibleElement;
+use gpui::android::AccessibleElement;
 use gpui::prelude::*;
 use gpui::{Entity, Window, div};
 

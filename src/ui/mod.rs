@@ -1,9 +1,7 @@
 //! Iris's look: its theme, the measures and text styles of its layouts, and the widgets that its
 //! screens share.
 //!
-//! The app calls [`set_theme`] and serves
-//! [`MaterialSymbols`](gpui::material_symbols::MaterialSymbols) as its assets before it opens its
-//! window. Every widget panics without the one, and has no icons without the other.
+//! The app calls [`set_theme`] before it opens its window. Every widget panics without it.
 
 mod avatar;
 mod category;

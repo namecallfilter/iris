@@ -3,11 +3,11 @@
 use std::fmt;
 use std::rc::Rc;
 
+use gpui::android::{AccessibleElement, RippleElement, Role, SafeAreaElement, Sides};
 use gpui::components::{
 	AlertDialog, Button, SnackbarHost, SnackbarHostState, SnackbarVisuals, ToggleButton,
 };
 use gpui::material_symbols::{CLOSE, FAVORITE, LOGIN, REFRESH};
-use gpui::native::{AccessibleElement, RippleElement, Role, SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Entity, ListAlignment, ListScrollEvent, ListState, Subscription, Task, Window,

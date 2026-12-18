@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use std::{iter, thread};
 
-use gpui::native::{NodeId, TestApp};
-use gpui_native_wire::{Batch, NodeKind, Op, Prop, PropChange, PropId};
+use gpui::android::{NodeId, TestApp};
+use gpui_android_wire::{Batch, NodeKind, Op, Prop, PropChange, PropId};
 
 /// How long the panel has to show something.
 const LIMIT: Duration = Duration::from_secs(20);

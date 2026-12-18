@@ -7,12 +7,12 @@ mod tests;
 
 use std::fmt;
 
+use gpui::android::{AccessibleElement, SafeAreaElement, Sides};
 use gpui::components::{Button, ConnectedButtonGroup, Slider, ToggleButton};
 use gpui::material_symbols::{
 	ACCOUNT_CIRCLE, ARROW_UPWARD, CHAT, DARK_MODE, GROUP, INFO, LOGIN, LOGOUT, OPEN_IN_NEW,
 	PLAY_ARROW, SYNC, Symbol,
 };
-use gpui::native::{AccessibleElement, SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Entity, EventEmitter, ListAlignment, ListState, Pixels, Window, div, list, px,

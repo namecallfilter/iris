@@ -5,11 +5,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{Environment, NodeId, TestApp};
+use gpui::android::{Environment, NodeId, TestApp};
 use gpui::prelude::*;
 use gpui::{Entity, Pixels, Subscription, Window, WindowOptions, div, px, size};
-use gpui_native_wire::NodeKind;
+use gpui_android_wire::NodeKind;
 use serde_json::{Value, json};
 
 use crate::api::test_server::{Reply, Request, Server};
@@ -71,7 +70,7 @@ impl Phone {
 		let client = TwitchClient::with_endpoint(&twitch.endpoint).unwrap();
 		let (chat, dial) = MockTwitch::new();
 		let connector = ChatConnector::with_dial(client.clone(), dial);
-		let mut app = TestApp::with_assets(MaterialSymbols);
+		let mut app = TestApp::new();
 		let upright = environment(px(400.), px(800.));
 		app.environment_changed(upright.clone());
 		let events: Rc<RefCell<Vec<PlayerScreenEvent>>> = Rc::default();

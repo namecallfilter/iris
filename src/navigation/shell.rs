@@ -1,8 +1,8 @@
-use gpui::components::{ShortNavigationBar, ShortNavigationBarItem, TabNavigator};
-use gpui::material_symbols::{FAVORITE, SETTINGS};
-use gpui::native::{AppExt, Intents};
+use gpui::android::{AppExt, Intents};
+use gpui::components::{Navigator, ShortNavigationBar, ShortNavigationBarItem, TabNavigator};
+use gpui::material_symbols::{EXPLORE, FAVORITE, LIVE_TV, SETTINGS};
 use gpui::prelude::*;
-use gpui::{Entity, EventEmitter, Result, Subscription, Svg, Task, TaskExt, Window, div, px, svg};
+use gpui::{App, Entity, EventEmitter, Result, Subscription, Svg, Task, TaskExt, Window, div, px};
 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AccountChanged, AuthStore};
@@ -96,10 +96,15 @@ impl Shell {
 		cx.notify();
 	}
 
+	/// The navigator of the tab that the user is on.
+	fn navigator(&self, cx: &mut App) -> Entity<Navigator<Route>> {
+		self.tabs
+			.update(cx, |tabs, cx| tabs.tab(tabs.selected(), cx))
+	}
+
 	/// Opens the screen of `route` on the tab that the user is on.
-	fn open(&self, route: Route, cx: &mut Context<Self>) {
-		let tabs = self.tabs.read(cx);
-		let navigator = tabs.tabs()[tabs.selected()].clone();
+	fn open(&self, route: Route, cx: &mut App) {
+		let navigator = self.navigator(cx);
 		navigator.update(cx, |navigator, cx| navigator.push(route, cx));
 	}
 
@@ -137,7 +142,6 @@ fn route_of(event: &PlayerScreenEvent) -> Route {
 /// The bar of the tabs, whose first is the Following tab of a user who is `signed_in` and the live
 /// channels of Twitch otherwise.
 fn navigation_bar(selected: usize, signed_in: bool, cx: &Context<Shell>) -> ShortNavigationBar {
-	let custom = |icon: &'static [u8]| svg().data(icon);
 	ShortNavigationBar::new().items(Tab::ALL.into_iter().enumerate().map(|(index, tab)| {
 		let is_selected = index == selected;
 		let pick = |outlined: Svg, filled: Svg| if is_selected { filled } else { outlined };
@@ -147,22 +151,8 @@ fn navigation_bar(selected: usize, signed_in: bool, cx: &Context<Shell>) -> Shor
 				"Following",
 				pick(FAVORITE.svg(), FAVORITE.filled()),
 			),
-			Tab::Following => (
-				"following",
-				"Live",
-				pick(
-					custom(include_bytes!("icons/live_tv.svg")),
-					custom(include_bytes!("icons/live_tv_filled.svg")),
-				),
-			),
-			Tab::Browse => (
-				"browse",
-				"Browse",
-				pick(
-					custom(include_bytes!("icons/explore.svg")),
-					custom(include_bytes!("icons/explore_filled.svg")),
-				),
-			),
+			Tab::Following => ("following", "Live", pick(LIVE_TV.svg(), LIVE_TV.filled())),
+			Tab::Browse => ("browse", "Browse", pick(EXPLORE.svg(), EXPLORE.filled())),
 			Tab::Settings => (
 				"settings",
 				"Settings",
@@ -193,9 +183,9 @@ fn follow_links(cx: &Context<Shell>) -> Task<Result<()>> {
 impl Render for Shell {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let tabs = self.tabs.read(cx);
-		let selected = tabs.selected();
-		let covers_player = tabs.tabs()[selected]
+		let selected = self.tabs.read(cx).selected();
+		let navigator = self.navigator(cx);
+		let covers_player = navigator
 			.read(cx)
 			.routes()
 			.last()

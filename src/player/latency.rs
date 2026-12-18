@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_native_video::{Id3Frame, LivePosition, TimedMetadata};
+use gpui_android_video::{Id3Frame, LivePosition, TimedMetadata};
 use serde::Deserialize;
 use serde_json::Value;
 

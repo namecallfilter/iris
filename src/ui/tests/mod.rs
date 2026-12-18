@@ -6,15 +6,15 @@ use std::future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
+use gpui::android::{DragEnded, Environment, ImageLoad, Role};
 use gpui::components::IconButton;
 use gpui::material_symbols::ACCOUNT_CIRCLE;
-use gpui::native::{DragEnded, Environment, ImageLoad, Role};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Bounds, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance,
 	div, list, point, px, size,
 };
-use gpui_native_wire::{Axis, NodeKind, PropId, ValueSource};
+use gpui_android_wire::{Axis, NodeKind, PropId, ValueSource};
 
 use self::screen::Screen;
 use super::{

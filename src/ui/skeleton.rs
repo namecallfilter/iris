@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::native::{Bound, DrivenElement, DrivenValue, Repeat};
+use gpui::android::{Bound, DrivenElement, DrivenValue, Repeat};
 use gpui::prelude::*;
 use gpui::{
 	App, Entity, Global, Hsla, Refineable, StyleRefinement, Window, div, linear_color_stop,

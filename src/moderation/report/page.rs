@@ -1,8 +1,8 @@
 //! The parts of the pages of a report that have nothing to tap but links.
 
+use gpui::android::{AccessibleElement, Role};
 use gpui::components::{Button, Theme, TypeStyleExt};
 use gpui::material_symbols::OPEN_IN_NEW;
-use gpui::native::{AccessibleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, Div, ReadGlobal, Window, div};
 

@@ -1,7 +1,8 @@
+use gpui::android::TextInputState;
 use gpui::components::{Button, TextField, Theme, TypeStyleExt};
-use gpui::native::TextInputState;
+use gpui::material_symbols::{LOCAL_FIRE_DEPARTMENT, STARS};
 use gpui::prelude::*;
-use gpui::{Context, Div, Empty, Entity, FontWeight, ReadGlobal, Window, div, svg};
+use gpui::{Context, Div, Empty, Entity, FontWeight, ReadGlobal, Window, div};
 
 use super::EngagementController;
 use super::milestones::{MAX_MESSAGE_CHARACTERS, Milestone};
@@ -44,16 +45,13 @@ impl Render for MilestoneShareBanner {
 		};
 		let (icon, title) = match milestone {
 			Milestone::WatchStreak { streams, .. } => (
-				svg().data(include_bytes!("icons/local_fire_department.svg")),
+				LOCAL_FIRE_DEPARTMENT.svg(),
 				format!("You have watched {streams} streams in a row!"),
 			),
-			Milestone::SubscriptionAnniversary { months, .. } => (
-				svg().data(include_bytes!("icons/stars.svg")),
-				match months {
-					1 => "You have subscribed for 1 month!".to_owned(),
-					months => format!("You have subscribed for {months} months!"),
-				},
-			),
+			Milestone::SubscriptionAnniversary { months, .. } => (STARS.svg(), match months {
+				1 => "You have subscribed for 1 month!".to_owned(),
+				months => format!("You have subscribed for {months} months!"),
+			}),
 		};
 		let scheme = color_scheme(window, cx);
 		let typography = &Theme::global(cx).typography;

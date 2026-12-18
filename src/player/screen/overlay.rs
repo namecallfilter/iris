@@ -1,20 +1,21 @@
 use std::time::{Duration, SystemTime};
 
-use gpui::components::{Button, LoadingIndicator, SheetState, TypeStyleExt};
-use gpui::material_symbols::{
-	ARROW_BACK, CHAT, FULLSCREEN, FULLSCREEN_EXIT, KEYBOARD_ARROW_DOWN, PAUSE, PLAY_ARROW, REFRESH,
-	SETTINGS, VISIBILITY,
-};
-use gpui::native::{
+use gpui::android::{
 	Accessibility, AccessibleElement, Animated, CubicBezier, DoubleTapEvent, GestureElement,
 	LiveRegion, MeasuredElement, RippleElement, Role, SafeAreaElement, Sides, TimedContent, Timing,
 	TouchTargetElement, TransitionElement, WindowExt,
+};
+use gpui::components::{Button, LoadingIndicator, SheetState, TypeStyleExt};
+use gpui::material_symbols::{
+	ARROW_BACK, CATEGORY, CHAT, FAST_FORWARD, FULLSCREEN, FULLSCREEN_EXIT, HEADPHONES,
+	KEYBOARD_ARROW_DOWN, PAUSE, PICTURE_IN_PICTURE_ALT, PLAY_ARROW, REFRESH, SETTINGS, SPEED,
+	VISIBILITY,
 };
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Bounds, ClickEvent, Div, Entity, EventEmitter, FontWeight, Pixels,
 	SharedString, Stateful, Subscription, Svg, Task, Window, black, div, linear_color_stop,
-	linear_gradient, px, relative, svg, white,
+	linear_gradient, px, relative, white,
 };
 
 use super::format::clock;
@@ -238,7 +239,7 @@ impl Overlay {
 		};
 		let shows_video = self.player.read(cx).quality(cx) != QualitySelection::AudioOnly;
 		let picture_in_picture = shows_video.then(|| {
-			let icon = svg().data(include_bytes!("../../ui/icons/picture_in_picture_alt.svg"));
+			let icon = PICTURE_IN_PICTURE_ALT.svg();
 			let enter = Self::does(
 				|this, cx| this.player.read(cx).enter_picture_in_picture(cx),
 				cx,
@@ -317,7 +318,7 @@ impl Overlay {
 		let category = channel.map(|channel| &channel.category);
 		let category = category.filter(|category| !is_problem && !category.is_empty());
 		let category = category.map(|category| {
-			let icon = svg().data(include_bytes!("icons/category.svg"));
+			let icon = CATEGORY.filled();
 			chip(icon, category.clone())
 				.id("category")
 				.max_w_full()
@@ -327,7 +328,7 @@ impl Overlay {
 				.on_click(Self::asks(OverlayEvent::OpenCategory, cx))
 		});
 		let audio = self.is_audio_only(cx).then(|| {
-			let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
+			let icon = HEADPHONES.svg();
 			chip(icon, "Audio only".into())
 		});
 		if category.is_none() && audio.is_none() {
@@ -369,12 +370,7 @@ impl Overlay {
 		match &self.seek_bar {
 			Some(bar) => footer.child(bar.clone()),
 			None => footer.children(self.stats(cx)).children([
-				control(
-					"live-edge",
-					"Go to live",
-					svg().data(include_bytes!("icons/fast_forward.svg")),
-				)
-				.on_click(Self::does(
+				control("live-edge", "Go to live", FAST_FORWARD.filled()).on_click(Self::does(
 					|this, cx| this.player.update(cx, PlayerController::seek_to_live),
 					cx,
 				)),
@@ -424,7 +420,7 @@ impl Overlay {
 			.items_center()
 			.gap(px(6.))
 			.accessibility(|latency| latency.label(read))
-			.child(icon(svg().data(include_bytes!("icons/speed.svg"))))
+			.child(icon(SPEED.svg()))
 			.child(shown);
 		let stats = div()
 			.flex()
@@ -672,7 +668,7 @@ fn pill(text: impl Into<SharedString>) -> Div {
 /// sound plays.
 pub(super) fn headphones(size: Pixels, window: &Window, cx: &App) -> Div {
 	let scheme = color_scheme(window, cx);
-	let icon = svg().data(include_bytes!("../../ui/icons/headphones.svg"));
+	let icon = HEADPHONES.svg();
 	div()
 		.flex()
 		.items_center()

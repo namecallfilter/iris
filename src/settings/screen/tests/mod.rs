@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::WindowAppearance;
-use gpui::native::{Role, SystemBarIcons};
+use gpui::android::{Role, SystemBarIcons};
 use gpui::prelude::*;
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_android_wire::{NodeKind, PropId};
 use serde_json::json;
 
 use self::phone::Phone;

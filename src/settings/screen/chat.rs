@@ -1,10 +1,10 @@
 use std::ops::RangeInclusive;
 
+use gpui::android::{AccessibleElement, RippleElement, Role};
 use gpui::components::{DropdownMenu, Slider, Theme, TypeStyleExt};
 use gpui::material_symbols::{
 	ARROW_DROP_DOWN, CHECK, FAVORITE, NOTIFICATIONS, SCHEDULE, STAR, Symbol, TUNE,
 };
-use gpui::native::{AccessibleElement, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{Entity, Hsla, ReadGlobal, Window, div, px};
 

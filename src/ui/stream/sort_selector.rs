@@ -3,13 +3,13 @@
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::components::{DropdownMenu, Theme, TypeStyleExt};
-use gpui::material_symbols::{ARROW_DROP_DOWN, CHECK, SCHEDULE, SORT};
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, AppExt, HapticFeedback, RippleElement, Role, StyledExt, TouchTargetElement,
 };
+use gpui::components::{DropdownMenu, Theme, TypeStyleExt};
+use gpui::material_symbols::{ARROW_DROP_DOWN, AUTO_AWESOME, CHECK, SCHEDULE, SORT};
 use gpui::prelude::*;
-use gpui::{App, ElementId, Hsla, Pixels, ReadGlobal, Svg, Window, div, px, svg};
+use gpui::{App, ElementId, Hsla, Pixels, ReadGlobal, Svg, Window, div, px};
 
 use super::StreamSort;
 use crate::ui::{color_scheme, radius, spacing};
@@ -149,7 +149,7 @@ impl RenderOnce for StreamSortSelector {
 					.text_color(on_trigger),
 			);
 
-		// gpui-native cuts a touch target where its element's parent ends, so the parent leaves room.
+		// gpui-android cuts a touch target where its element's parent ends, so the parent leaves room.
 		// The menu starts where its parent does, so the parent is as wide as the menu to end it with
 		// the trigger.
 		let anchor = (div().flex().justify_end().min_w(MENU_WIDTH))
@@ -161,7 +161,7 @@ impl RenderOnce for StreamSortSelector {
 
 fn icon(sort: StreamSort) -> Svg {
 	let icon = match sort {
-		StreamSort::RecommendedForYou => svg().data(include_bytes!("../icons/auto_awesome.svg")),
+		StreamSort::RecommendedForYou => AUTO_AWESOME.svg(),
 		StreamSort::ViewersHighToLow => SORT.svg(),
 		StreamSort::ViewersLowToHigh => SORT.svg().scale_y(-1.),
 		StreamSort::RecentlyStarted => SCHEDULE.svg(),

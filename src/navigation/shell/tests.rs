@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
+use gpui::android::{Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
 use gpui::components::Theme;
-use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
 use gpui::{WindowOptions, px, size};
-use gpui_native_wire::NodeKind;
+use gpui_android_wire::NodeKind;
 use serde_json::json;
 
 use super::*;
@@ -37,7 +36,7 @@ impl Launched {
 		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
 		let (chat, dial) = MockTwitch::new();
 		let connector = ChatConnector::with_dial(twitch.clone(), dial);
-		let mut app = TestApp::with_assets(MaterialSymbols);
+		let mut app = TestApp::new();
 		let shell = app.update(|cx| {
 			Theme::set(theme(), cx);
 			let preferences = cx.new(|_| PreferencesStore::default());
@@ -88,7 +87,8 @@ impl Launched {
 		let shell = self.shell.clone();
 		self.screen.app.update(|cx| {
 			let tabs = shell.read(cx).tabs.read(cx);
-			let navigator = tabs.tabs()[tab as usize].read(cx);
+			let navigator = tabs.tabs().nth(tab as usize).flatten();
+			let navigator = navigator.expect("the user went to the tab").read(cx);
 			navigator.routes().cloned().collect()
 		})
 	}
@@ -103,11 +103,7 @@ impl Launched {
 
 	fn push(&mut self, route: Route) {
 		let shell = self.shell.clone();
-		self.screen.app.update(|cx| {
-			let tabs = shell.read(cx).tabs.read(cx);
-			let navigator = tabs.tabs()[tabs.selected()].clone();
-			navigator.update(cx, |navigator, cx| navigator.push(route, cx));
-		});
+		(self.screen.app).update(|cx| shell.update(cx, |shell, cx| shell.open(route, cx)));
 		self.settle();
 	}
 

@@ -468,43 +468,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
-name = "gpui-macros"
-version = "0.3.0"
+name = "gpui-android"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "162fc413a9240af4af03d54e03eb4d0f27854334243891dbcb53bf4a50662dfe"
+checksum = "ccd52741f489d73304ee3792c33c1bd5ebdfc0858600c58daa25975cf27d44b8"
 dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "gpui-android-components",
+ "gpui-android-core",
 ]
 
 [[package]]
-name = "gpui-native"
-version = "0.4.1"
+name = "gpui-android-components"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "295a6eb6ac54829a1ebdd1241258a78119c50ca2f116503427e46de952d0e007"
-dependencies = [
- "gpui-native-components",
- "gpui-native-core",
-]
-
-[[package]]
-name = "gpui-native-components"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc190e0d410bf6d99c4dcb95b19ca50a36e81975284753a2ca2fbb2ed4405f90"
+checksum = "762c808eeadb6599475435ccfeb626751d425a23e13c28ad51bda52de986552c"
 dependencies = [
  "futures-channel",
- "gpui-native-core",
+ "gpui-android-core",
+ "gpui-android-material-symbols",
  "percent-encoding",
 ]
 
 [[package]]
-name = "gpui-native-core"
-version = "0.4.1"
+name = "gpui-android-core"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7341fdeb9ff607da1ddef539306ce8bd36df5b84dc3490b67476a34a5d93597"
+checksum = "c7b7a6456240b944a135d28583379e1611882442f189d5c674982f40bfc04ab7"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -513,10 +502,10 @@ dependencies = [
  "derive_more",
  "futures-channel",
  "futures-core",
+ "gpui-android-layout",
+ "gpui-android-macros",
+ "gpui-android-wire",
  "gpui-macros",
- "gpui-native-layout",
- "gpui-native-macros",
- "gpui-native-wire",
  "gpui_refineable",
  "gpui_shared_string",
  "gpui_util",
@@ -538,48 +527,69 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-native-layout"
-version = "0.4.1"
+name = "gpui-android-layout"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7de103381645e10a9fcea1965b79674b3c2a3afa7b348b5da6559f0019dc9754"
+checksum = "0975d51cb21894f7f2083beb1c2feb0555658c76ca1a676d15d1d9ad59e3def7"
 dependencies = [
- "gpui-native-wire",
+ "gpui-android-wire",
  "taffy",
  "thiserror",
 ]
 
 [[package]]
-name = "gpui-native-macros"
-version = "0.4.1"
+name = "gpui-android-macros"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "628c0b162d06bae793a13c40fc3796ba9f0b8300792278b9741a0905d308fb9f"
+checksum = "d78ffec9975cd2e9f2eb10c963ae90cc47b06a323d931a81d8c4300aaff37759"
 
 [[package]]
-name = "gpui-native-video"
-version = "0.4.1"
+name = "gpui-android-material-symbols"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b994283de2b01d43127093efbf1817bd8ef4f4cb3a97e04c667a0f4182900a5b"
+checksum = "222527d32b043d9501ab702ad868fd8333fdf6053339f8ada3aa51e26e72a005"
 dependencies = [
- "gpui-native-core",
+ "gpui-android-core",
+]
+
+[[package]]
+name = "gpui-android-video"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5044bc1fbff55988632649151098737bd60562787625234f9cefcc8a2f0e5d3b"
+dependencies = [
+ "gpui-android-core",
  "serde",
 ]
 
 [[package]]
-name = "gpui-native-webview"
-version = "0.4.1"
+name = "gpui-android-webview"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f7345168293df120e5abe2c75fe4be3ad4c05a09de7648c1e6f303edfd30c56"
+checksum = "fadee25780e47fd6026360af668f619101f5d030efd1cde0484878b44833eefc"
 dependencies = [
- "gpui-native-core",
+ "gpui-android-core",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "gpui-native-wire"
-version = "0.4.1"
+name = "gpui-android-wire"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8208f0635c33f9e09c291f0c82900a446a71b284e0739c5694d8b12d37a5cd3d"
+checksum = "c7850350cef62660655afe8f7428b775aa40bcd08f7b6c81ddc0e066cd4e7098"
+
+[[package]]
+name = "gpui-macros"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "162fc413a9240af4af03d54e03eb4d0f27854334243891dbcb53bf4a50662dfe"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "gpui_derive_refineable"
@@ -935,11 +945,11 @@ dependencies = [
  "base64",
  "futures-util",
  "getrandom 0.4.4",
- "gpui-native",
- "gpui-native-layout",
- "gpui-native-video",
- "gpui-native-webview",
- "gpui-native-wire",
+ "gpui-android",
+ "gpui-android-layout",
+ "gpui-android-video",
+ "gpui-android-webview",
+ "gpui-android-wire",
  "http-body-util",
  "hyper",
  "hyper-util",

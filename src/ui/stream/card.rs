@@ -4,10 +4,10 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::components::TypeStyleExt;
-use gpui::native::{
+use gpui::android::{
 	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
 };
+use gpui::components::TypeStyleExt;
 use gpui::prelude::*;
 use gpui::{
 	App, Div, ElementId, Hsla, Pixels, SharedString, Stateful, Window, black, div, px, relative,

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{App, Entity, WindowAppearance};
-use gpui_native_wire::PropId;
+use gpui_android_wire::PropId;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 

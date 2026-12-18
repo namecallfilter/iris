@@ -1,8 +1,8 @@
-use gpui::components::{Switch, Theme, TypeStyleExt};
-use gpui::material_symbols::{CHEVRON_RIGHT, EXPAND_MORE};
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, Animated, RippleElement, Role, StyledExt, TransitionElement,
 };
+use gpui::components::{Switch, Theme, TypeStyleExt};
+use gpui::material_symbols::{CHEVRON_RIGHT, EXPAND_MORE};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ClickEvent, FontWeight, Hsla, ReadGlobal, SharedString, Svg, Window, div, px,

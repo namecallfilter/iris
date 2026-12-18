@@ -4,8 +4,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::android::{SafeAreaElement, Sides};
 use gpui::components::Button;
-use gpui::native::{SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, List, SharedString, Window, div, list};
 

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, WindowAppearance, div};
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_android_wire::{NodeKind, PropId};
 use serde_json::Value;
 
 use super::screen::{Screen, View};

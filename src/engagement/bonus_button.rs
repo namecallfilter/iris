@@ -1,6 +1,7 @@
 use gpui::components::Button;
+use gpui::material_symbols::REDEEM;
 use gpui::prelude::*;
-use gpui::{Context, Entity, Window, div, svg};
+use gpui::{Context, Entity, Window, div};
 
 use super::EngagementController;
 use super::parts::ErrorText;
@@ -27,7 +28,7 @@ impl Render for ChannelPointsBonusButton {
 		let error = bonus.and_then(|bonus| bonus.error()).cloned();
 		let claim = bonus.map(|_| {
 			Button::tonal("claim-bonus", "Claim bonus")
-				.icon(svg().data(include_bytes!("icons/redeem.svg")))
+				.icon(REDEEM.svg())
 				.on_click(cx.listener(|this, _, _, cx| {
 					(this.controller).update(cx, EngagementController::claim_bonus);
 				}))

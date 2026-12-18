@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
+use gpui::android::{SystemBarIcons, WindowExt};
 use gpui::components::{ColorScheme, Colors, MotionScheme, Shapes, Theme};
-use gpui::native::{SystemBarIcons, WindowExt};
 use gpui::{App, Hsla, ReadGlobal, Rgba, Window, rgb};
 use serde::{Deserialize, Serialize};
 

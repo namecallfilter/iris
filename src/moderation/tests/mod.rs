@@ -17,10 +17,10 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::native::{AttachmentId, Environment, HostEvent, NodeId};
+use gpui::android::{AttachmentId, Environment, HostEvent, NodeId};
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, WindowAppearance, div};
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_android_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use self::server::{Reply, Request, Server};

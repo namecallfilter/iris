@@ -2,11 +2,11 @@ use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::components::{LoadingIndicator, TypeStyleExt};
-use gpui::material_symbols::ARROW_DOWNWARD;
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role, WindowExt,
 };
+use gpui::components::{LoadingIndicator, TypeStyleExt};
+use gpui::material_symbols::ARROW_DOWNWARD;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px};
 use tokio::sync::watch;

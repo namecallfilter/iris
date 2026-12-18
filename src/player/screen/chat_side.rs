@@ -1,9 +1,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::android::{AccessibleElement, AppExt, Role};
 use gpui::components::{IconButton, TypeStyleExt};
 use gpui::material_symbols::GROUP;
-use gpui::native::{AccessibleElement, AppExt, Role};
 use gpui::prelude::*;
 use gpui::{
 	App, Div, Entity, EventEmitter, Result, SharedString, Stateful, Task, Window, div, px, relative,

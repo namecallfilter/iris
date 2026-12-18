@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 
 use gpui::prelude::*;
 use gpui::{Entity, WindowAppearance, div};
-use gpui_native_wire::PropId;
+use gpui_android_wire::PropId;
 use serde_json::{Value, json};
 
 use super::ChannelScreen;

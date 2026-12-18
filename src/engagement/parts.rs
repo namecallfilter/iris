@@ -1,14 +1,14 @@
 //! What the cards of polls and predictions are made of.
 
+use gpui::android::{Accessibility, AccessibleElement, LiveRegion, RippleElement, Role};
 use gpui::components::{
 	Button, ButtonSize, IconButton, LinearWavyProgressIndicator, RadioButton, Theme, TypeStyleExt,
 };
-use gpui::material_symbols::{CHECK_CIRCLE, CLOSE, EXPAND_LESS, EXPAND_MORE};
-use gpui::native::{Accessibility, AccessibleElement, LiveRegion, RippleElement, Role};
+use gpui::material_symbols::{CHECK_CIRCLE, CLOSE, EMOJI_EVENTS, EXPAND_LESS, EXPAND_MORE};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, ReadGlobal, SharedString, Svg,
-	Window, div, px, relative, svg, transparent_black,
+	Window, div, px, relative, transparent_black,
 };
 
 use crate::ui::{color_scheme, radius, spacing};
@@ -137,7 +137,7 @@ impl RenderOnce for OptionRow {
 			self.detail
 		};
 		let mark = if self.has_won {
-			let trophy = svg().data(include_bytes!("icons/emoji_events.svg"));
+			let trophy = EMOJI_EVENTS.svg();
 			Some(marked(trophy, scheme.primary.into()))
 		} else if self.is_own {
 			Some(marked(CHECK_CIRCLE.svg(), scheme.primary.into()))

@@ -2,10 +2,10 @@
 
 use std::rc::Rc;
 
-use gpui::components::TypeStyleExt;
-use gpui::native::{
+use gpui::android::{
 	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
 };
+use gpui::components::TypeStyleExt;
 use gpui::prelude::*;
 use gpui::{App, Div, Pixels, Window, div, px, relative};
 

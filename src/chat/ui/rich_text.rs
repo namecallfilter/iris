@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::native::{InlineImage, StyledTextExt};
+use gpui::android::{InlineImage, StyledTextExt};
 use gpui::{ElementId, HighlightStyle, InteractiveText, Pixels, SharedUri, Size, StyledText};
 
 use super::handlers::Handlers;

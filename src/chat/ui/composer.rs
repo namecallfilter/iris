@@ -1,16 +1,16 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::components::{Button, IconButton, Theme, TypeStyleExt};
-use gpui::material_symbols::{CLOSE, SEND};
-use gpui::native::{
+use gpui::android::{
 	Accessibility, AccessibleElement, BackHandlingElement, ImeAction, LiveRegion, StyledExt,
 	TextInputEvent, TextInputState, WindowExt, text_input,
 };
+use gpui::components::{Button, IconButton, Theme, TypeStyleExt};
+use gpui::material_symbols::{CLOSE, MOOD, REPLY, SEND};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Subscription, Task, Window,
-	div, px, svg,
+	div, px,
 };
 
 use super::super::ChatStatus;
@@ -274,7 +274,7 @@ impl Composer {
 			None => message.body.text(),
 		};
 		let close = IconButton::standard("cancel-reply", "Cancel the reply", CLOSE.svg());
-		let icon = svg().data(include_bytes!("icons/reply.svg"));
+		let icon = REPLY.svg();
 		let banner = div()
 			.id("reply")
 			.test_tag("reply")
@@ -332,7 +332,7 @@ impl Composer {
 	fn input_row(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
 		let scheme = color_scheme(window, cx);
 		let text = self.input.read(cx).text();
-		let mood = svg().data(include_bytes!("icons/mood.svg"));
+		let mood = MOOD.svg();
 		let label = if self.shows_picker(window) {
 			"Hide the emotes"
 		} else {

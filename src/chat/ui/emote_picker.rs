@@ -1,9 +1,9 @@
 use std::ops::Range;
 
+use gpui::android::{AccessibleElement, ListElement, Role};
 use gpui::components::{
 	Button, ButtonSize, ConnectedButtonGroup, LinearProgressIndicator, ToggleButton, TypeStyleExt,
 };
-use gpui::native::{AccessibleElement, ListElement, Role};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Entity, EventEmitter, ObjectFit, SharedString, SharedUri, Subscription, Window,

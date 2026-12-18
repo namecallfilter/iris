@@ -1,5 +1,5 @@
 use gpui::SharedString;
-use gpui_native_video::PlaybackError;
+use gpui_android_video::PlaybackError;
 
 use super::watching::Show;
 use crate::api::ApiError;

@@ -10,7 +10,7 @@ mod screen;
 #[expect(clippy::duplicate_mod, reason = "it is private to the tests of Browse")]
 mod twitch;
 
-use gpui::native::HostRequest;
+use gpui::android::HostRequest;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 

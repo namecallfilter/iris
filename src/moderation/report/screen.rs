@@ -1,14 +1,14 @@
 use std::fmt;
 use std::rc::Rc;
 
+use gpui::android::{
+	Accessibility, AccessibleElement, BackHandlingElement, InputType, KeyboardAvoidingElement,
+	RippleElement, Role, SafeAreaElement, Sides, StyledExt, TextInputState,
+};
 use gpui::components::{
 	Button, Checkbox, ListItem, LoadingIndicator, TextField, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::{CHECK_CIRCLE, CHEVRON_RIGHT, LOGIN, REFRESH, SEND};
-use gpui::native::{
-	Accessibility, AccessibleElement, BackHandlingElement, InputType, KeyboardAvoidingElement,
-	RippleElement, Role, SafeAreaElement, Sides, StyledExt, TextInputState,
-};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ClickEvent, Div, Entity, FontWeight, ReadGlobal, SharedString, Stateful,
