@@ -34,18 +34,12 @@ fn thread() -> Value {
 	json!({"message": thread})
 }
 
-/// A chat whose thread fails to load at first, and that shows a question and an answer to it.
-fn room() -> Room {
-	let mut attempts = 0;
+/// A chat that shows a question and an answer to it, and whose thread Twitch tells with `replies`.
+fn room(mut replies: impl FnMut() -> Reply + Send + 'static) -> Room {
 	let mut room = Room::open(/* is_signed_in= */ true, move |request| {
 		(operation(request) == "ChatReplies").then(|| {
 			assert_eq!(request.body["variables"]["messageID"], "root");
-			attempts += 1;
-			if attempts == 1 {
-				Reply::Status(500)
-			} else {
-				Reply::data(&thread())
-			}
+			replies()
 		})
 	});
 	room.receive("root", "a question");
@@ -57,7 +51,15 @@ fn room() -> Room {
 
 #[test]
 fn the_quote_of_a_reply_opens_its_thread_with_what_twitch_and_the_chat_have() {
-	let mut room = room();
+	let mut attempts = 0;
+	let mut room = room(move || {
+		attempts += 1;
+		if attempts == 1 {
+			Reply::Status(500)
+		} else {
+			Reply::data(&thread())
+		}
+	});
 	room.screen.tap("Replying to Bob: a question");
 	room.screen
 		.until(|screen| screen.says("Couldn't load the replies."));
@@ -85,7 +87,7 @@ fn the_quote_of_a_reply_opens_its_thread_with_what_twitch_and_the_chat_have() {
 
 #[test]
 fn the_thread_is_answered_from_its_sheet() {
-	let mut room = room();
+	let mut room = room(|| Reply::data(&thread()));
 	room.screen.tap("Replying to Bob: a question");
 	room.screen.until(|screen| screen.has("thread"));
 	room.screen.tap("Reply");
@@ -103,5 +105,20 @@ fn the_thread_is_answered_from_its_sheet() {
 	assert_eq!(room.screen.texts_in("reply"), [
 		"Replying to Cat",
 		"an early answer"
+	]);
+}
+
+#[test]
+fn a_thread_that_twitch_no_longer_has_is_told_so() {
+	let mut room = room(|| Reply::data(&json!({"message": null})));
+	room.screen.tap("Replying to Bob: a question");
+	room.screen
+		.until(|screen| screen.says("This thread is no longer available."));
+	assert_eq!(room.screen.texts_in("thread"), [
+		"Replies",
+		"Reply",
+		"This thread is no longer available.",
+		"Bob: a question",
+		"Bob: an answer",
 	]);
 }

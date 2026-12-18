@@ -39,7 +39,8 @@ pub struct Thread {
 	/// The ID of the first message of the thread.
 	root_id: String,
 	state: LoadState,
-	/// What Twitch said of the thread at the last load, which stays if another fails.
+	/// What Twitch said of the thread at the last load, which stays if another fails. It is empty
+	/// if Twitch no longer has the thread.
 	fetched: Vec<Arc<ChatMessage>>,
 	request: Task<()>,
 	sheet: Entity<SheetState>,
@@ -145,8 +146,8 @@ pub fn thread_sheet(
 				.icon(REPLY.svg())
 				.on_click(move |_, window, cx| on_reply(&answered, window, cx))
 		});
-	let empty = (tree.is_empty() && shown_thread.state == LoadState::Loaded)
-		.then(|| EmptyMessage::new("This thread is no longer available."));
+	let is_gone = shown_thread.state == LoadState::Loaded && shown_thread.fetched.is_empty();
+	let gone = is_gone.then(|| EmptyMessage::new("This thread is no longer available."));
 	ModalBottomSheet::new(&shown_thread.sheet, move |_, window, cx| {
 		on_close(window, cx);
 	})
@@ -160,7 +161,7 @@ pub fn thread_sheet(
 			.pb(spacing::LG)
 			.child(header(reply, window, cx))
 			.children(status(thread, &shown_thread.state))
-			.children(empty)
+			.children(gone)
 			.child(
 				div()
 					.id("replies")
