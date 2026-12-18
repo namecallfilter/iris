@@ -88,6 +88,15 @@ impl BrowseScreen {
 		self.live_channels.feed.update(cx, Feed::account_changed);
 	}
 
+	/// Scrolls up to the top of the list shown a frame at a time.
+	pub fn animate_to_top(&self, cx: &App) {
+		let scroll = match self.section {
+			Section::Categories => self.categories.feed.read(cx).scroll(),
+			Section::LiveChannels => self.live_channels.feed.read(cx).scroll(),
+		};
+		scroll.read(cx).animate_to_top();
+	}
+
 	fn select(&mut self, section: Section, cx: &mut Context<Self>) {
 		if section != self.section {
 			cx.perform_haptic_feedback(HapticFeedback::SegmentTick);

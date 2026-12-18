@@ -726,18 +726,18 @@ fn the_next_user_starts_at_the_top_of_the_list() {
 		let mut tab = Tab::loaded(&server);
 		tab.fold_offline();
 		tab.screen.scroll(20..30);
-		assert!(tab.screen.has_label("Scroll to top"));
+		assert_eq!(tab.screen.view(tab.screen.list()).first_row, 20);
 
 		if signs_out_first {
 			tab.sign_out();
 		}
 		tab.sign_in();
 		tab.wait_for_text("Offline");
-		assert!(
-			!tab.screen.has_label("Scroll to top"),
+		assert_eq!(
+			tab.screen.view(tab.screen.list()).first_row,
+			0,
 			"signs out first: {signs_out_first}"
 		);
-		assert_eq!(tab.screen.view(tab.screen.list()).first_row, 0);
 	}
 }
 

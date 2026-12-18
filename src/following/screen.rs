@@ -248,12 +248,17 @@ impl FollowingScreen {
 		self
 	}
 
+	/// Scrolls up to the top of the list a frame at a time.
+	pub fn animate_to_top(&self, cx: &App) {
+		self.scroll.read(cx).animate_to_top();
+	}
+
 	/// Brings the rows up to date with the store, and the list with the rows.
 	fn update_rows(&mut self, cx: &mut Context<Self>) {
 		let pulled = self.pull.read(cx).is_refreshing();
 		if !self.store.read(cx).shown().has_loaded() {
 			self.offline = Fold::Folded;
-			self.scroll.update(cx, ListScroll::scroll_to_top);
+			self.scroll.read(cx).scroll_to_top();
 			self.list.reset(0);
 			self.rows.clear();
 		}
