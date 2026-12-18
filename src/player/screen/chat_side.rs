@@ -287,6 +287,7 @@ impl ChatSide {
 	fn open_options(&mut self, cx: &mut Context<Self>) {
 		let sheet = cx.new(|cx| SheetState::new(cx).skip_partially_expanded());
 		self.sheet = Some(Sheet::Options(sheet));
+		self.options_closing = Task::ready(());
 		cx.notify();
 	}
 

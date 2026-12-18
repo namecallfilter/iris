@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::super::message::{ChatMessage, Chatter, MessageKind, PrivateNotice};
 use crate::settings::ChatPreferences;
@@ -19,20 +19,41 @@ pub enum ChatVideo {
 	/// None does, so the chat holds nothing back.
 	#[default]
 	None,
-	/// It is `latency` behind the broadcast, if that is known.
-	Playing { latency: Option<Duration> },
+	/// It is `latency` behind the broadcast, if that is known. Twitch's clock, which the messages
+	/// are sent by, is `clock_offset` ahead of this device's, if the video told.
+	Playing {
+		latency: Option<Duration>,
+		clock_offset: Option<SignedDuration>,
+	},
 }
 
 impl ChatVideo {
 	/// A video that plays `latency` behind the broadcast, to the tenth of a second, so that the chat
 	/// does not change each time the latency does a little.
 	#[must_use]
-	pub fn playing(latency: Option<Duration>) -> Self {
+	pub fn playing(latency: Option<Duration>, clock_offset: Option<SignedDuration>) -> Self {
 		let latency = latency.map(|latency| {
 			let tenths = (latency.subsec_millis() + 50) / 100;
 			Duration::from_secs(latency.as_secs()) + Duration::from_millis(u64::from(tenths * 100))
 		});
-		Self::Playing { latency }
+		Self::Playing {
+			latency,
+			clock_offset,
+		}
+	}
+
+	/// The time now by Twitch's clock, or by this device's if the video does not tell.
+	pub(super) fn now(self) -> Timestamp {
+		let now = Timestamp::now();
+		match self {
+			Self::Playing {
+				clock_offset: Some(offset),
+				..
+			} => now
+				.saturating_add(offset)
+				.expect("a signed duration has no calendar units"),
+			_ => now,
+		}
 	}
 }
 
@@ -47,7 +68,7 @@ pub struct Delay {
 impl Delay {
 	/// How long `preferences` have a chat held back along `video`, if at all.
 	pub fn of(video: ChatVideo, preferences: &ChatPreferences) -> Option<Self> {
-		let ChatVideo::Playing { latency } = video else {
+		let ChatVideo::Playing { latency, .. } = video else {
 			return None;
 		};
 		let delay = if preferences.auto_sync {
@@ -112,7 +133,7 @@ pub struct Released {
 impl Hold {
 	/// Those of `messages`, which come in the order they arrived, that `delay` lets the user see
 	/// at `now`, with a notice that counts down to when the chat is in sync with the video, from
-	/// when the chat is `connected` and holds a message back for the first time.
+	/// when the chat is connected and holds a message back for the first time.
 	pub fn release(
 		&mut self, messages: Vec<Arc<ChatMessage>>, viewer: Option<&Chatter>, delay: Option<Delay>,
 		is_connected: bool, now: Timestamp,
@@ -123,7 +144,12 @@ impl Hold {
 			self.synced_at = None;
 		}
 		let Some(delay) = delay else {
-			self.shown_until = Some(now);
+			let sent = messages
+				.iter()
+				.filter(|message| !is_shown_at_once(message, viewer))
+				.map(|message| message.sent_at)
+				.max();
+			self.shown_until = self.shown_until.max(sent);
 			self.placed.clear();
 			return Released {
 				messages,
@@ -257,10 +283,11 @@ mod tests {
 
 	#[test]
 	fn the_latency_counts_to_the_tenth_of_a_second() {
-		let playing = |millis| ChatVideo::playing(Some(Duration::from_millis(millis)));
+		let playing = |millis| ChatVideo::playing(Some(Duration::from_millis(millis)), None);
 		assert_eq!(playing(3_240), playing(3_160));
 		assert_eq!(playing(3_240), ChatVideo::Playing {
-			latency: Some(Duration::from_millis(3_200))
+			latency: Some(Duration::from_millis(3_200)),
+			clock_offset: None,
 		});
 		assert_ne!(playing(3_240), playing(3_260));
 		assert_eq!(playing(2_960), playing(3_000));
@@ -271,6 +298,7 @@ mod tests {
 		let mut preferences = ChatPreferences::default();
 		let playing = |latency: Option<u64>| ChatVideo::Playing {
 			latency: latency.map(Duration::from_millis),
+			clock_offset: None,
 		};
 		assert_eq!(
 			Delay::of(playing(Some(3_200)), &preferences),

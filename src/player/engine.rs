@@ -7,7 +7,7 @@ use gpui::android::HostError;
 use gpui::prelude::*;
 use gpui::{Task, TaskExt};
 use gpui_android_video::{Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
 
 use super::error::PlayerError;
@@ -156,6 +156,12 @@ impl Engine {
 	/// How far a live stream was behind the broadcast when it last played on.
 	pub(super) fn latency(&self) -> Option<Duration> {
 		self.latency
+	}
+
+	/// How far Twitch's clock is ahead of this device's, once the playlists told of it.
+	pub(super) fn clock_offset(&self) -> Option<SignedDuration> {
+		let offset_ms = self.status.borrow().server_clock_offset_ms?;
+		Some(SignedDuration::from_millis(offset_ms))
 	}
 
 	pub(super) fn ad(&self) -> Option<AdProgress> {

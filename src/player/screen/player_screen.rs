@@ -311,7 +311,10 @@ impl PlayerScreen {
 				},
 			},
 			ChatView::Closed | ChatView::Open => Playback {
-				video: ChatVideo::playing(self.player.read(cx).latency(cx)),
+				video: {
+					let player = self.player.read(cx);
+					ChatVideo::playing(player.latency(cx), player.clock_offset(cx))
+				},
 				video_option: VideoOption::ChatOnly,
 			},
 		};

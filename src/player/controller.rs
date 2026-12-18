@@ -6,6 +6,7 @@ use gpui::android::{
 use gpui::prelude::*;
 use gpui::{App, Bounds, Entity, EventEmitter, ImageSource, Pixels, Subscription, Task, Window};
 use gpui_android_video::{Playback, PlaybackState, Player};
+use jiff::SignedDuration;
 
 use super::engine::{Engine, Mode};
 use super::error::PlayerError;
@@ -376,6 +377,12 @@ impl PlayerController {
 	#[must_use]
 	pub fn latency(&self, cx: &App) -> Option<Duration> {
 		self.engine(cx)?.latency()
+	}
+
+	/// How far Twitch's clock is ahead of this device's, once the stream told of it.
+	#[must_use]
+	pub fn clock_offset(&self, cx: &App) -> Option<SignedDuration> {
+		self.engine(cx)?.clock_offset()
 	}
 
 	/// How far the program is through the ads that Twitch put into it, while one plays. A video

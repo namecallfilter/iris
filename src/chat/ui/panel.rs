@@ -9,7 +9,6 @@ use gpui::components::{ButtonSize, IconButton, LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::{ARROW_DOWNWARD, MORE_VERT};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px};
-use jiff::Timestamp;
 use tokio::sync::watch;
 
 use super::super::ChatStatus;
@@ -21,7 +20,7 @@ use super::super::message::{ChatMessage, Chatter};
 use super::super::source::PinnedMessage;
 use super::super::vod::{VodChat, VodChatState};
 use super::banners::{pin_banner, raid_banner};
-use super::composer::{Composer, MessageSent, Room};
+use super::composer::{Composer, FIELD_HEIGHT, MessageSent, Room};
 use super::delay::{ChatVideo, Delay, Hold};
 use super::handlers::{Handler, Handlers};
 use super::message_row::MessageLook;
@@ -309,7 +308,7 @@ impl ChatPanel {
 		};
 		let viewer = self.viewer.as_ref();
 		let is_connected = status == ChatStatus::Connected;
-		let released = (live.hold).release(messages, viewer, delay, is_connected, Timestamp::now());
+		let released = (live.hold).release(messages, viewer, delay, is_connected, live.video.now());
 		live.release = match released.next_change {
 			Some(wait) => cx.spawn(async move |panel, cx| {
 				cx.background_executor().timer(wait).await;
@@ -546,7 +545,7 @@ impl ChatPanel {
 					.flex_1()
 					.min_w(px(0.))
 					.items_center()
-					.min_h(px(56.))
+					.min_h(FIELD_HEIGHT)
 					.px(spacing::XL)
 					.rounded(radius::PILL)
 					.bg(scheme.surface_container_high)

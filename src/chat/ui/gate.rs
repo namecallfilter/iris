@@ -122,6 +122,7 @@ impl ChatGate {
 		let sheet = cx.new(|cx| SheetState::new(cx).skip_partially_expanded());
 		self.sheet = Some((gate, sheet));
 		self.error = None;
+		self.tick(cx);
 		cx.notify();
 	}
 
@@ -196,20 +197,31 @@ impl ChatGate {
 		cx.notify();
 	}
 
-	/// Has the gate tell every second until the user has followed long enough, and closes the sheet
-	/// once nothing holds them back.
+	/// Has the gate tell when the user has followed long enough, every second while the sheet shows
+	/// the wait, and closes the sheet once nothing holds them back.
 	fn tick(&mut self, cx: &mut Context<Self>) {
-		if self.blocks(Timestamp::now()).is_none() {
+		let now = Timestamp::now();
+		let gate = self.blocks(now);
+		if gate.is_none() {
 			self.sheet = None;
 		}
-		let is_waiting = matches!(self.following, Following::Yes(Some(_)))
-			&& self.blocks(Timestamp::now()) == Some(Gate::Followers);
-		if !is_waiting {
+		let remaining = match (self.following, self.room.modes.followers_only) {
+			(Following::Yes(Some(since)), Some(follow_age)) if gate == Some(Gate::Followers) => {
+				left(since, follow_age, now)
+			}
+			_ => None,
+		};
+		let Some(left) = remaining else {
 			self.ticker = Task::ready(());
 			return;
-		}
+		};
+		let wait = if self.sheet.is_some() {
+			left.min(Duration::from_secs(1))
+		} else {
+			left
+		};
 		self.ticker = cx.spawn(async move |this, cx| {
-			cx.background_executor().timer(Duration::from_secs(1)).await;
+			cx.background_executor().timer(wait).await;
 			// The ticker goes with the gate.
 			let _ = this.update(cx, |this, cx| {
 				this.tick(cx);

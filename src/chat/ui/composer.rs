@@ -28,7 +28,7 @@ use crate::ui::{color_scheme, radius, spacing, typography};
 
 const PICKER_HEIGHT: Pixels = px(280.);
 /// As tall as a medium button, which the button beside the field is.
-const FIELD_HEIGHT: Pixels = px(56.);
+pub(super) const FIELD_HEIGHT: Pixels = px(56.);
 
 /// Where the user writes messages, or is asked to sign in.
 pub struct Composer {
@@ -230,13 +230,14 @@ impl Composer {
 	}
 
 	fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if let Some(gate) = self.gate.read(cx).blocks(Timestamp::now()) {
+		let opens = !self.shows_picker(window);
+		if opens && let Some(gate) = self.gate.read(cx).blocks(Timestamp::now()) {
 			self.gate
 				.update(cx, |chat_gate, cx| chat_gate.open(gate, cx));
 			return;
 		}
-		self.is_picker_open = !self.shows_picker(window);
-		if self.is_picker_open {
+		self.is_picker_open = opens;
+		if opens {
 			// The picker takes the place of the keyboard.
 			window.blur(cx);
 			self.picker.update(cx, EmotePicker::load);
@@ -391,7 +392,7 @@ impl Composer {
 			field.child(IconButton::standard("emotes", label, MOOD.svg()).on_click(
 				cx.listener(|composer, _, window, cx| composer.toggle_picker(window, cx)),
 			));
-		let action = if text.trim().is_empty() {
+		let action = if text.trim().is_empty() || gate.is_some() {
 			self.options_button()
 		} else {
 			let send = IconButton::filled(

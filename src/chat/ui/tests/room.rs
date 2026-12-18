@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::android::TestApp;
 use gpui::prelude::*;
@@ -109,13 +108,11 @@ impl Room {
 		self.screen.sync();
 	}
 
-	/// Plays the stream along with the chat, `latency` behind the broadcast if that is known.
-	pub fn play(&mut self, latency: Option<Duration>) {
+	/// Plays `video` along with the chat.
+	pub fn play(&mut self, video: ChatVideo) {
 		let panel = &self.shown.panel;
 		self.screen.app.update(|cx| {
-			panel.update(cx, |panel, cx| {
-				panel.set_video(ChatVideo::Playing { latency }, cx);
-			});
+			panel.update(cx, |panel, cx| panel.set_video(video, cx));
 		});
 		self.screen.sync();
 	}
