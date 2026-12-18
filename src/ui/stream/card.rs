@@ -186,13 +186,16 @@ impl RenderOnce for StreamCard {
 		);
 		shell(channel.id.clone(), window, cx).child(stream).child(
 			details()
-				.child(opens(
-					identity,
-					"Open channel",
-					&channel,
-					self.on_open_channel,
-					ripple,
-				))
+				.child(
+					opens(
+						identity,
+						"Open channel",
+						&channel,
+						self.on_open_channel,
+						ripple,
+					)
+					.touch_target(px(48.)),
+				)
 				.child(title)
 				.when(self.show_category, |details| details.child(category)),
 		)
@@ -358,14 +361,12 @@ fn thumbnail(channel: &StreamChannel) -> Stateful<Div> {
 		.type_style(typography::BADGE)
 		.text_color(white())
 		.child(live_dot(px(7.)))
-		.child(
-			div()
-				.accessibility(|viewers| viewers.label(format!("{} viewers", channel.viewer_count)))
-				.child(compact_count(channel.viewer_count)),
-		);
+		.child(compact_count(channel.viewer_count));
+	let label = format!("{}, {} viewers", channel.name(), channel.viewer_count);
 	thumbnail_frame()
 		.id("stream")
 		.rounded(radius::SM)
+		.accessibility(|stream| stream.label(label))
 		.child(
 			div()
 				.size_full()

@@ -575,7 +575,7 @@ fn browse_opens_what_is_tapped() {
 	phone.look_at(0..2);
 	phone.wait_for("Ann");
 	phone.screen.tap("Ann");
-	phone.screen.tap("1 viewers");
+	phone.screen.tap("Ann, 1 viewers");
 	phone.screen.tap("Chess");
 	assert_eq!(phone.take_opened(), [
 		"channel ann",
@@ -591,7 +591,7 @@ fn a_category_goes_back_and_opens_its_streams() {
 		.request("GameStreams")
 		.answer(&streams_of_category(&[stream("Ann", 1)], false));
 	phone.wait_for("Ann");
-	phone.screen.tap("1 viewers");
+	phone.screen.tap("Ann, 1 viewers");
 	phone.screen.tap("Back");
 	assert_eq!(phone.take_opened(), ["stream ann", "back "]);
 }

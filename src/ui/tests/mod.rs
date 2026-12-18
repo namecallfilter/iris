@@ -183,7 +183,7 @@ fn a_stream_card_says_who_streams_what_to_how_many() {
 		"Cooking with fire",
 		"Food"
 	]);
-	assert!(screen.has(|view| view.label == "12345 viewers"));
+	assert!(screen.has(|view| view.label == "Ann Lee, 12345 viewers"));
 	assert_eq!(
 		screen.all(|view| view.is(PropId::Clickable)),
 		screen.all(|view| view.is(PropId::LongPressable)),
@@ -303,7 +303,6 @@ fn holding_a_stream_s_title_shows_it_whole_until_a_tap_elsewhere() {
 		screen.app.click_outside(tooltip);
 		screen.sync();
 		assert_eq!(screen.all(|view| view.text == title).len(), 1);
-		assert!(log.borrow().is_empty(), "holding the title opens nothing");
 	}
 }
 

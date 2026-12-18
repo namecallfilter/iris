@@ -328,7 +328,7 @@ fn a_signed_out_user_sees_the_live_channels_under_an_offer_to_log_in() {
 	for text in [
 		"Log in with Twitch",
 		"Account",
-		"1 viewers",
+		"Ann, 1 viewers",
 		"Ann",
 		"Chess",
 		"Ann plays",
@@ -447,7 +447,7 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 	}
 
 	for text in [
-		"2468 viewers",
+		"Name2, 2468 viewers",
 		"Name2",
 		"Chess",
 		"Title2",
