@@ -7,9 +7,10 @@ use gpui::native::{
 };
 use gpui::prelude::*;
 use gpui::{
-	Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription, Window,
-	black, div, px,
+	App, Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription,
+	Window, black, div, px,
 };
+use gpui_native_video::Player;
 
 use super::chat_drawer::ChatDrawer;
 use super::chat_side::{ChatSide, ChatSideEvent};
@@ -26,7 +27,7 @@ use crate::moderation::BlockFailed;
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::{color_scheme, radius, spacing};
+use crate::ui::{color_scheme, radius, show_system_bar_icons, spacing};
 
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
 /// parent has room for at the bottom. Its parent starts where the window does.
@@ -57,7 +58,8 @@ struct Watched {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Shown {
 	state: Option<PlayerState>,
-	has_video: bool,
+	/// The player whose video is shown, unless only the sound plays.
+	video: Option<Player>,
 	is_audio_only: bool,
 	is_in_picture_in_picture: bool,
 }
@@ -247,7 +249,7 @@ impl PlayerScreen {
 		let is_audio_only = player.quality(cx) == QualitySelection::AudioOnly;
 		let shown = Shown {
 			state: player.state(cx),
-			has_video: player.view(cx).is_some() && !is_audio_only,
+			video: player.video(cx).filter(|_| !is_audio_only),
 			is_audio_only,
 			is_in_picture_in_picture: player.is_in_picture_in_picture(),
 		};
@@ -374,6 +376,19 @@ impl PlayerScreen {
 		}
 	}
 
+	/// Has the window fullscreen while the player fills the screen, with the system bars' icons that
+	/// show over the video then.
+	fn fill_screen(&self, window: &mut Window, cx: &App) {
+		let fills_screen = self.is_expanded
+			&& is_landscape(window)
+			&& !self.is_covered
+			&& !self.shown.is_in_picture_in_picture;
+		if window.is_fullscreen() != fills_screen {
+			window.toggle_fullscreen();
+			show_system_bar_icons(window, cx);
+		}
+	}
+
 	fn close(&mut self, cx: &mut Context<Self>) {
 		self.player.update(cx, PlayerController::close);
 		self.chats.close(cx);
@@ -389,25 +404,21 @@ impl PlayerScreen {
 
 impl Render for PlayerScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		self.fill_screen(window, cx);
 		let is_landscape = is_landscape(window);
 		let is_alone = self.shown.is_in_picture_in_picture;
-		let fills_screen = self.is_expanded && is_landscape && !self.is_covered && !is_alone;
-		if window.is_fullscreen() != fills_screen {
-			window.toggle_fullscreen();
-		}
 		let root = div().id("player").flex();
 		let Some(watched) = &self.watched else {
 			return root.hidden();
 		};
 		let scheme = color_scheme(window, cx);
-		let view = self.player.read(cx).view(cx);
 		let video = div()
 			.id("video")
 			.relative()
 			.flex_none()
 			.overflow_hidden()
 			.bg(black())
-			.children(view.filter(|_| self.shown.has_video).map(Styled::size_full));
+			.children(self.shown.video.map(|video| video.view().size_full()));
 		if is_alone {
 			return root.absolute().inset_0().child(video.size_full());
 		}
@@ -425,7 +436,15 @@ impl Render for PlayerScreen {
 			let expand = || cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx));
 			let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
 			let show = watched.watching.read(cx).show();
-			let beside = mini_player(show, &self.player, expand(), close, window, cx);
+			let beside = mini_player(
+				show,
+				&self.player,
+				self.shown.state,
+				expand(),
+				close,
+				window,
+				cx,
+			);
 			let over = div()
 				.id("expand-video")
 				.absolute()

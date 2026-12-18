@@ -201,6 +201,8 @@ pub(crate) struct Screen {
 	animated: Vec<(ValueId, u32, f32)>,
 	/// The icons that the status bar was last given.
 	pub status_bar_icons: Option<SystemBarIcons>,
+	/// The icons that the navigation bar was last given.
+	pub navigation_bar_icons: Option<SystemBarIcons>,
 }
 
 impl Screen {
@@ -245,6 +247,7 @@ impl Screen {
 			numbers: HashMap::new(),
 			animated: Vec::new(),
 			status_bar_icons: None,
+			navigation_bar_icons: None,
 		};
 		screen.sync();
 		screen
@@ -347,8 +350,11 @@ impl Screen {
 				..
 			} => self.animated.push((value, token, target)),
 			Op::SetText { node, text, .. } => text.clone_into(&mut self.view_mut(node).text),
-			Op::SetSystemBarIcons { status, .. } => {
+			Op::SetSystemBarIcons {
+				status, navigation, ..
+			} => {
 				self.status_bar_icons = status.or(self.status_bar_icons);
+				self.navigation_bar_icons = navigation.or(self.navigation_bar_icons);
 			}
 			_ => {}
 		}

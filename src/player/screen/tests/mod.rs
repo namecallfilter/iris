@@ -2,19 +2,21 @@ mod chat;
 mod phone;
 
 use std::sync::mpsc;
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{any, thread};
 
-use gpui::native::{DragEnded, RangeAction};
+use gpui::native::{AppExt, DragEnded, RangeAction, SystemBarIcons};
 use gpui::{Bounds, Pixels, point, px, size};
 use gpui_native_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, video};
 use super::overlay::CONTROLS_STAY;
+use super::seek_bar::SeekBar;
 use crate::api::test_server::Reply;
 use crate::chat::test_room::operation;
-use crate::player::{PlayerScreenEvent, Show};
+use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
+use crate::ui::{ThemeMode, set_theme};
 
 fn track(id: &str, height: u32, frame_rate: u32) -> Value {
 	json!({
@@ -76,6 +78,48 @@ fn an_upright_phone_shows_the_chat_under_the_video_and_a_turned_one_fills_the_sc
 	]);
 	assert_eq!(phone.video(), Some(video));
 	assert!(phone.tagged("chat").is_some());
+}
+
+#[test]
+fn the_system_bars_have_light_icons_over_the_video_that_fills_the_screen() {
+	let icons = |phone: &mut Phone| {
+		let screen = phone.screen();
+		(screen.status_bar_icons, screen.navigation_bar_icons)
+	};
+	for (theme, upright) in [
+		(ThemeMode::Light, SystemBarIcons::Dark),
+		(ThemeMode::Dark, SystemBarIcons::Light),
+	] {
+		let mut phone = Phone::watching_stream();
+		phone.screen().app.update(|cx| set_theme(theme, cx));
+		phone.turn(true);
+		let light = Some(SystemBarIcons::Light);
+		assert_eq!(icons(&mut phone), (light, light), "{theme:?}");
+		phone.turn(false);
+		assert_eq!(
+			icons(&mut phone),
+			(Some(upright), Some(upright)),
+			"{theme:?}"
+		);
+	}
+}
+
+#[test]
+fn the_screen_is_not_rendered_again_as_the_video_plays_on() {
+	let mut phone = Phone::watching_video();
+	phone.player_tells(&json!({"position_millis": 61_000}));
+	let rendered: Vec<&str> = phone.screen().app.update(|cx| {
+		let renders = cx.last_renders().iter();
+		renders.map(|render| render.view_type).collect()
+	});
+	assert!(
+		rendered.contains(&any::type_name::<SeekBar>()),
+		"the seek bar shows where the video is: {rendered:?}"
+	);
+	assert!(
+		!rendered.contains(&any::type_name::<PlayerScreen>()),
+		"{rendered:?}"
+	);
 }
 
 #[test]

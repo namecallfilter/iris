@@ -20,9 +20,10 @@ pub(super) fn bar_height(window: &Window) -> Pixels {
 	VIDEO.max(lines * window.font_scale()) + PADDING * 2.
 }
 
-/// What the card of the docked player has beside the video, from left to right.
+/// What the card of the docked player has beside the video, from left to right, while the player
+/// is in `state`.
 pub(super) fn mini_player(
-	show: &Show, player: &Entity<PlayerController>,
+	show: &Show, player: &Entity<PlayerController>, state: Option<PlayerState>,
 	on_expand: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 	on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &Window, cx: &App,
 ) -> [AnyElement; 3] {
@@ -54,10 +55,7 @@ pub(super) fn mini_player(
 				.truncate()
 				.child(name)
 		}));
-	let plays = matches!(
-		player.read(cx).state(cx),
-		Some(PlayerState::Playing | PlayerState::Buffering)
-	);
+	let plays = matches!(state, Some(PlayerState::Playing | PlayerState::Buffering));
 	let (label, icon) = if plays {
 		("Pause", PAUSE)
 	} else {

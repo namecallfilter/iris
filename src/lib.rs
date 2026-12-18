@@ -16,7 +16,6 @@ pub mod ui;
 use std::io;
 
 use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{SystemBarIcons, WindowExt};
 use gpui::prelude::*;
 use gpui::{
 	App, Application, Entity, Result, Subscription, Task, TaskExt, Window, WindowHandle,
@@ -63,7 +62,7 @@ impl IrisApp {
 		twitch: TwitchClient, session: Option<SavedSession>,
 		preferences: &Entity<PreferencesStore>, window: &mut Window, cx: &mut Context<Self>,
 	) -> Self {
-		show_system_bar_icons(window, cx);
+		ui::show_system_bar_icons(window, cx);
 		let mut theme = preferences.read(cx).preferences().theme;
 		let auth = cx.new(|cx| AuthStore::new(twitch.clone(), session, cx));
 		Self {
@@ -81,31 +80,20 @@ impl IrisApp {
 			_subscriptions: [
 				cx.observe(&auth, |_, _, cx| cx.notify()),
 				cx.observe_window_appearance(window, |_, window, cx| {
-					show_system_bar_icons(window, cx);
+					ui::show_system_bar_icons(window, cx);
 				}),
 				cx.observe_in(preferences, window, move |_, preferences, window, cx| {
 					let chosen = preferences.read(cx).preferences().theme;
 					if chosen != theme {
 						theme = chosen;
 						ui::set_theme(theme, cx);
-						show_system_bar_icons(window, cx);
+						ui::show_system_bar_icons(window, cx);
 					}
 				}),
 			],
 			auth,
 		}
 	}
-}
-
-/// Gives the system bars the icons that show on the theme's background.
-fn show_system_bar_icons(window: &mut Window, cx: &App) {
-	let icons = if ui::is_dark(window, cx) {
-		SystemBarIcons::Light
-	} else {
-		SystemBarIcons::Dark
-	};
-	window.set_status_bar_icons(icons);
-	window.set_navigation_bar_icons(icons);
 }
 
 impl Render for IrisApp {
@@ -140,7 +128,7 @@ pub fn open(twitch: TwitchClient, cx: &App) -> Task<Result<WindowHandle<IrisApp>
 #[cfg(test)]
 mod tests {
 	use gpui::WindowAppearance;
-	use gpui::native::{Environment, HostEvent, HostRequest, TestApp};
+	use gpui::native::{Environment, HostEvent, HostRequest, SystemBarIcons, TestApp};
 	use gpui_native_wire::{Batch, Op, Prop, PropChange};
 	use serde_json::json;
 
