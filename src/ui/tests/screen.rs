@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use std::{iter, mem, thread};
 
 use gpui::android::{
-	DragEnded, Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
+	Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
 };
 use gpui::components::Theme;
 use gpui::prelude::*;
@@ -53,8 +53,12 @@ pub(crate) struct View {
 	on: Vec<PropId>,
 	pub text_color: u32,
 	pub drags: Option<ValueId>,
-	/// The value that slides it up and down, and how far down it is, in dp, at the last stop.
-	pub slides: Option<(ValueId, f32)>,
+	/// The value that slides it up and down, and how far down it is at the last stop.
+	pub slides: Option<(ValueId, DefiniteLength)>,
+	/// The length in dp that a fraction of how far down it slides is of, if not its own height.
+	pub slides_relative_to: Option<f32>,
+	/// How far below the top of the list, in dp, the indicator that it refreshes comes down from.
+	pub refresh_offset: f32,
 	/// The value that hides it, and the number of the value that it is hidden at.
 	hidden_at: Option<(ValueId, f32)>,
 }
@@ -122,6 +126,17 @@ impl View {
 			}
 			PropChange::Set(Prop::TextColor(color)) => self.text_color = color.0,
 			PropChange::Set(Prop::Drag(drag)) => self.drags = drag.map(|drag| drag.value),
+			PropChange::Set(Prop::TrackedFrame(frame)) => {
+				self.turn(PropId::TrackedFrame, frame.is_some());
+			}
+			PropChange::Set(Prop::ListRefreshable(refreshable)) => {
+				self.turn(PropId::ListRefreshable, refreshable);
+			}
+			PropChange::Set(Prop::ListRefreshing(refreshing)) => {
+				self.turn(PropId::ListRefreshing, refreshing);
+			}
+			PropChange::Set(Prop::TranslateYRelativeTo(length)) => self.slides_relative_to = length,
+			PropChange::Set(Prop::ListRefreshOffset(offset)) => self.refresh_offset = offset,
 			PropChange::Set(Prop::BackHandler(back)) => self.back = back,
 			PropChange::Bind(Binding {
 				value,
@@ -130,7 +145,7 @@ impl View {
 			}) => self.hidden_at = Some((value, number)),
 			PropChange::Bind(binding) => {
 				if let Mapping::Stops(stops) = binding.mapping
-					&& let Some((_, Prop::TranslateY(DefiniteLength::Dp(y)))) = stops.iter().last()
+					&& let Some((_, Prop::TranslateY(y))) = stops.iter().last()
 				{
 					self.slides = Some((binding.value, y));
 				}
@@ -169,6 +184,38 @@ fn measure(
 			}
 			_ => Size::default(),
 		}
+	}
+}
+
+/// Lays out the views in `window` as a host in which fonts are `font_scale` times their size does,
+/// with the lengths that follow the frames that it lays out.
+fn compute(
+	views: &mut HashMap<NodeId, View>, layout: &mut LayoutTree, window: Size<Option<f32>>,
+	font_scale: f32,
+) {
+	layout.compute(window, measure(views, font_scale));
+	// A host lays out again once it shows the lengths that follow the frames it laid out.
+	loop {
+		let mut followed = Vec::new();
+		layout.resolve_frame_lengths(|node, prop| followed.push((node, prop)));
+		if followed.is_empty() {
+			return;
+		}
+		for (node, prop) in followed {
+			show_followed(views, layout, node, prop);
+		}
+		layout.compute(window, measure(views, font_scale));
+	}
+}
+
+/// Shows `prop` of `node` at the length that it takes from a frame, or at its own, as a host does.
+fn show_followed(
+	views: &mut HashMap<NodeId, View>, layout: &mut LayoutTree, node: NodeId, prop: Prop<'static>,
+) {
+	layout.show(node, prop);
+	// A host can show a prop of a node that a batch deletes.
+	if let Some(view) = views.get_mut(&node) {
+		view.set(PropChange::Set(prop));
 	}
 }
 
@@ -284,6 +331,11 @@ impl Screen {
 			self.layout.1.apply(&batch).unwrap();
 			for op in batch.ops() {
 				self.apply(op);
+			}
+			let mut restored = Vec::new();
+			(self.layout.1).unfollow_frame_lengths(|node, prop| restored.push((node, prop)));
+			for (node, prop) in restored {
+				show_followed(&mut self.views, &mut self.layout.1, node, prop);
 			}
 		}
 	}
@@ -473,16 +525,16 @@ impl Screen {
 		self.sync();
 	}
 
-	/// Pulls the one list shown that loads again when it is pulled all the way down.
+	/// Pulls the one list shown that loads again when it is pulled far enough down.
 	pub fn pull(&mut self) {
-		let pulled = self.only(|view| view.drags.is_some());
-		let value = self.views[&pulled].drags.unwrap();
-		let ended = DragEnded::Settled {
-			snap: None,
-			number: 1.,
-		};
-		self.app.drag_ended(value, ended);
+		let pulled = self.only(|view| view.is(PropId::ListRefreshable));
+		self.app.refresh_list(pulled);
 		self.sync();
+	}
+
+	/// Whether a list shows that it loads again.
+	pub fn refreshes(&self) -> bool {
+		self.has(|view| view.is(PropId::ListRefreshing))
 	}
 
 	/// The one list shown.
@@ -557,12 +609,12 @@ impl Screen {
 		for (&node, _) in texts {
 			layout.measure_again(node);
 		}
-		let mut measure = measure(views, font_scale);
 		let window = Size {
 			width: Some(f32::from(environment.viewport_size.width)),
 			height: Some(f32::from(environment.viewport_size.height)),
 		};
-		layout.compute(window, &mut measure);
+		compute(views, layout, window, font_scale);
+		let mut measure = measure(views, font_scale);
 		let mut frames: HashMap<NodeId, Frame> = layout.frames().collect();
 
 		let mut misfits = Vec::new();
@@ -642,12 +694,6 @@ impl Screen {
 			texts,
 			areas,
 		}
-	}
-
-	/// The targets of the animations that the host was given since the last call.
-	pub fn take_animated(&mut self) -> Vec<(ValueId, f32)> {
-		let animated = mem::take(&mut self.animated).into_iter();
-		animated.map(|(value, _, target)| (value, target)).collect()
 	}
 
 	/// Ends each animation that the host was given at its target.

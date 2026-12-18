@@ -16,12 +16,10 @@ use super::listings::{Categories, LiveStreams};
 use crate::api::TwitchClient;
 use crate::settings::PreferencesStore;
 use crate::ui::{
-	BrowseCategory, CategoryCard, CategoryCardSkeleton, PageHeader, PageHeaderLayout,
-	StreamCardSkeleton, color_scheme, spacing,
+	BrowseCategory, CategoryCard, CategoryCardSkeleton, PageHeader, StreamCardSkeleton,
+	color_scheme, header_room, spacing,
 };
 
-/// The layout under the title and the search field.
-const LAYOUT: PageHeaderLayout = PageHeaderLayout::new(px(144.), px(120.));
 const SEARCH_FIELD_HEIGHT: Pixels = px(56.);
 const GRID_GAP: Pixels = px(10.);
 /// About as many rows of categories as fill a phone's screen.
@@ -142,14 +140,16 @@ impl BrowseScreen {
 		let this = cx.weak_entity();
 		let feed = list.feed.clone();
 		let preferences = self.preferences.clone();
-		move |window, cx| {
-			div()
+		move |_, cx| {
+			let selectors = div()
 				.flex()
 				.flex_col()
 				.gap(spacing::SM)
-				.pt(LAYOUT.content_top(window))
 				.child(section_selector(section, &this))
-				.child(sort_selector(&feed, &preferences, cx))
+				.child(sort_selector(&feed, &preferences, cx));
+			div()
+				.child(header_room(feed.read(cx).scroll().read(cx), spacing::XXL))
+				.child(selectors)
 				.into_any_element()
 		}
 	}
@@ -170,7 +170,7 @@ impl Render for BrowseScreen {
 					move |categories| category_row(categories, &callbacks).into_any_element(),
 					cx,
 				);
-				categories.screen(header, LAYOUT, rows, window, cx)
+				categories.screen(header, rows, window, cx)
 			}
 			Section::LiveChannels => {
 				let channels = &self.live_channels;
@@ -191,7 +191,7 @@ impl Render for BrowseScreen {
 					},
 					cx,
 				);
-				channels.screen(header, LAYOUT, rows, window, cx)
+				channels.screen(header, rows, window, cx)
 			}
 		}
 	}

@@ -20,8 +20,8 @@ use super::welcome_card::WelcomeCard;
 use crate::api::User;
 use crate::ui::{
 	AvatarRing, EmptyMessage, ErrorBanner, ListScroll, LoadState, PageHeader, PullToRefresh,
-	PullToRefreshArea, ScrollChrome, SectionBody, SegmentedItem, StreamCard, StreamCardSkeleton,
-	StreamChannel, StreamSort, StreamSortSelector, color_scheme, loading_row, spacing,
+	ScrollChrome, SectionBody, SegmentedItem, StreamCard, StreamCardSkeleton, StreamChannel,
+	StreamSort, StreamSortSelector, color_scheme, header_room, loading_row, refreshable, spacing,
 };
 
 /// How many rows before the end of the list comes into sight the next page loads.
@@ -293,7 +293,7 @@ impl FollowingScreen {
 		}
 	}
 
-	fn row(&self, row: usize, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+	fn row(&self, row: usize, cx: &Context<Self>) -> Option<AnyElement> {
 		let store = self.store.read(cx);
 		let shown = store.shown();
 		let (channels, feed) = match shown {
@@ -303,7 +303,7 @@ impl FollowingScreen {
 		let element = match self.rows[row] {
 			Row::Header => div()
 				.safe_area_padding_at(Sides::TOP)
-				.child(div().h(PageHeader::MAIN_LAYOUT.content_top(window)))
+				.child(header_room(self.scroll.read(cx), PageHeader::MAIN_GAP))
 				.into_any_element(),
 			Row::Welcome => {
 				let on_open_login = Rc::clone(&self.on_open_login);
@@ -437,16 +437,20 @@ impl FollowingScreen {
 
 impl Render for FollowingScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let rows = cx.processor(|this, row, window, cx| {
+		let rows = cx.processor(|this, row, _, cx| {
 			let is_last = row + 1 == this.rows.len();
 			div()
 				.px(spacing::LG)
 				.when(is_last, |last| last.pb(spacing::XXL))
-				.children(this.row(row, window, cx))
+				.children(this.row(row, cx))
 				.into_any_element()
 		});
-		let list = PullToRefreshArea::new(&self.pull, PageHeader::MAIN_LAYOUT)
-			.child(list(self.list.clone(), rows).size_full());
+		let list = refreshable(
+			list(self.list.clone(), rows).size_full(),
+			&self.pull,
+			window,
+			cx,
+		);
 		let title = match self.store.read(cx).shown() {
 			Shown::LiveChannels(_) => "Live",
 			Shown::Following { .. } => "Following",

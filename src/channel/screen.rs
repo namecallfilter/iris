@@ -20,8 +20,8 @@ use super::store::{ChannelStore, Problem, Viewer};
 use super::video_card::{video_card, video_card_skeleton};
 use crate::api::{TwitchClient, User, Video};
 use crate::ui::{
-	ListScroll, LoadState, PageHeader, PullToRefresh, PullToRefreshArea, ScrollChrome, SectionBody,
-	SectionHeader, StreamCard, StreamChannel, color_scheme, spacing,
+	ListScroll, LoadState, PageHeader, PullToRefresh, ScrollChrome, SectionBody, SectionHeader,
+	StreamCard, StreamChannel, color_scheme, header_room, refreshable, spacing,
 };
 
 /// The rows of the list that are not videos: the channel above them, and how their last load went
@@ -234,7 +234,6 @@ impl ChannelScreen {
 			.flex_col()
 			.gap(spacing::MD)
 			.px(spacing::LG)
-			.pt(PageHeader::BACK_LAYOUT.content_top(window))
 			.pb(spacing::SM);
 		let row = match store.channel() {
 			Some(channel) => {
@@ -264,6 +263,7 @@ impl ChannelScreen {
 		};
 		div()
 			.safe_area_padding_at(Sides::TOP)
+			.child(header_room(self.scroll.read(cx), PageHeader::BACK_GAP))
 			.child(row)
 			.into_any_element()
 	}
@@ -407,12 +407,12 @@ impl Render for ChannelScreen {
 			.size_full()
 			.bg(color_scheme(window, cx).background)
 			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
-			.child(
-				ScrollChrome::new(&self.scroll, header).child(
-					PullToRefreshArea::new(&self.refresh, PageHeader::BACK_LAYOUT)
-						.child(rows.size_full()),
-				),
-			)
+			.child(ScrollChrome::new(&self.scroll, header).child(refreshable(
+				rows.size_full(),
+				&self.refresh,
+				window,
+				cx,
+			)))
 			.children(self.unfollow_dialog(cx))
 			.child(snackbars)
 	}

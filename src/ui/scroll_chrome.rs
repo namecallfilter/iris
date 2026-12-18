@@ -3,15 +3,15 @@
 use std::fmt;
 
 use gpui::android::{
-	AccessibleElement, Animated, Bound, DrivenElement, MeasuredElement, RippleElement, Role,
+	AccessibleElement, Animated, Bound, DrivenElement, FrameElement, RippleElement, Role,
 	SafeAreaElement, Sides, StyledExt, TransitionElement,
 };
 use gpui::components::{Theme, TypeStyleExt};
 use gpui::material_symbols::ARROW_UPWARD;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, FontWeight, Hsla, ReadGlobal, Window, div, linear_color_stop,
-	linear_gradient, px, rgb,
+	AnyElement, App, Div, Entity, FontWeight, Hsla, Pixels, ReadGlobal, Window, div,
+	linear_color_stop, linear_gradient, px, relative, rgb,
 };
 
 use super::list_scroll::HEADER_TRAVEL;
@@ -22,8 +22,7 @@ use super::{ListScroll, color_scheme, spacing};
 ///
 /// The header slides out of sight as the list scrolls down and back as it scrolls up, and leaves a
 /// veil under the status bar. Far down the list, a button under the header goes back to the top.
-/// The list's first item leaves room for the header, as
-/// [`PageHeaderLayout`](super::PageHeaderLayout) has it.
+/// The list's first item leaves room for the header with a [`header_room`].
 #[derive(IntoElement)]
 #[must_use]
 pub struct ScrollChrome {
@@ -65,9 +64,9 @@ impl RenderOnce for ScrollChrome {
 		} else {
 			scheme.background
 		});
-		let height = window.use_keyed_state("header-height", cx, |_, _| px(0.));
-		let hidden = Bound::translate_y([(0., px(0.)), (HEADER_TRAVEL, -*height.read(cx))]);
 		let scroll = self.scroll.read(cx);
+		let frame = scroll.header_frame();
+		let hidden = Bound::translate_y([(0., relative(0.)), (HEADER_TRAVEL, relative(-1.))]);
 		let button = scroll
 			.is_deep()
 			.then(|| top_button(self.scroll.clone(), window, cx));
@@ -97,20 +96,21 @@ impl RenderOnce for ScrollChrome {
 			.child(
 				over_top().safe_area_padding_at(Sides::TOP).child(
 					div()
+						.translate_y_relative_to(frame.height())
 						.bind(scroll.header(), hidden)
-						.child(
-							div()
-								.bg(veil)
-								.on_layout(move |bounds, _, cx| {
-									height.write(cx, bounds.size.height);
-								})
-								.child(self.header),
-						)
+						.child(div().bg(veil).track_frame(&frame).child(self.header))
 						.child(under_header),
 				),
 			)
 			.child(over_top().safe_area_padding_at(Sides::TOP).bg(veil))
 	}
+}
+
+/// The room under the safe area at the top of the first item of the list under a [`ScrollChrome`]
+/// that the header takes, as tall as the host lays the header out, with `gap` under it.
+#[must_use]
+pub fn header_room(scroll: &ListScroll, gap: Pixels) -> Div {
+	div().h_frame(scroll.header_frame().height() + gap)
 }
 
 fn over_top() -> Div {

@@ -1,37 +1,21 @@
 //! The pull that loads a screen's content again.
 
 use std::fmt;
-use std::time::Duration;
 
-use gpui::android::{
-	AppExt, Bound, CubicBezier, Drag, DragBound, DragEnded, DrivenElement, DrivenValue,
-	HapticFeedback, SafeAreaElement, Sides, StyledExt, Timing,
-};
-use gpui::components::LoadingIndicator;
-use gpui::prelude::*;
-use gpui::{AnyElement, App, Axis, Context, Entity, Pixels, Subscription, Task, Window, div, px};
+use gpui::android::{AppExt, FrameHandle, HapticFeedback, ListElement, WindowExt};
+use gpui::{App, Context, Entity, List, Task, Window};
 
-use super::{ListScroll, PageHeaderLayout, color_scheme};
-
-/// How far the finger pulls to refresh.
-const PULL: Pixels = px(175.);
-/// How far the indicator comes down in that pull.
-const TRAVEL: Pixels = px(60.);
-const SETTLE: Duration = Duration::from_millis(150);
-const EASE_OUT_CUBIC: CubicBezier = CubicBezier::new(0.215, 0.61, 0.355, 1.);
-const DISC: Pixels = px(40.);
+use super::{ListScroll, color_scheme};
 
 type RefreshHandler = Box<dyn Fn(&mut App) -> Task<()>>;
 
-/// Whether a screen's content is being pulled, or is loading again because it was.
+/// Whether a screen's content is loading again because its list was pulled.
 ///
-/// A screen keeps one, and shows it with a [`PullToRefreshArea`] around its list.
+/// A screen keeps one, and has its list pulled with [`refreshable`].
 pub struct PullToRefresh {
-	scroll: Entity<ListScroll>,
+	header: FrameHandle,
 	on_refresh: RefreshHandler,
-	pull: Entity<DrivenValue>,
 	refreshing: Option<Task<()>>,
-	_pull_ended: Subscription,
 }
 
 impl fmt::Debug for PullToRefresh {
@@ -46,16 +30,12 @@ impl PullToRefresh {
 	/// The pull of the list that `scroll` follows, which calls `on_refresh` to load the content
 	/// again, and shows that it loads until the task is done.
 	pub fn new(
-		scroll: &Entity<ListScroll>, on_refresh: impl Fn(&mut App) -> Task<()> + 'static,
-		cx: &mut Context<Self>,
+		scroll: &Entity<ListScroll>, on_refresh: impl Fn(&mut App) -> Task<()> + 'static, cx: &App,
 	) -> Self {
-		let pull = cx.new(|cx| DrivenValue::free(0., cx));
 		Self {
-			scroll: scroll.clone(),
+			header: scroll.read(cx).header_frame(),
 			on_refresh: Box::new(on_refresh),
 			refreshing: None,
-			_pull_ended: cx.subscribe(&pull, |this, _, ended, cx| this.pull_ended(*ended, cx)),
-			pull,
 		}
 	}
 
@@ -65,14 +45,7 @@ impl PullToRefresh {
 		self.refreshing.is_some()
 	}
 
-	fn pull_ended(&mut self, ended: DragEnded, cx: &mut Context<Self>) {
-		let DragEnded::Settled { number, .. } = ended else {
-			return;
-		};
-		if number < 1. {
-			self.let_go(cx);
-			return;
-		}
+	fn pulled(&mut self, cx: &mut Context<Self>) {
 		cx.perform_haptic_feedback(HapticFeedback::Confirm);
 		let refresh = (self.on_refresh)(cx);
 		self.refreshing = Some(cx.spawn(async move |this, cx| {
@@ -80,105 +53,24 @@ impl PullToRefresh {
 			// A screen that is gone has no indicator to put away.
 			let _ = this.update(cx, |this, cx| {
 				this.refreshing = None;
-				this.let_go(cx);
 				cx.notify();
 			});
 		}));
 		cx.notify();
 	}
-
-	fn let_go(&self, cx: &mut Context<Self>) {
-		let settle = Timing::tween(SETTLE, EASE_OUT_CUBIC);
-		self.pull
-			.update(cx, |pull, cx| pull.animate_to(0., settle, cx))
-			.detach();
-	}
 }
 
-/// The area around a list that the user pulls down from its top to refresh it, with the indicator
-/// that comes out from under the screen's header.
-#[derive(IntoElement)]
-#[must_use]
-pub struct PullToRefreshArea {
-	refresh: Entity<PullToRefresh>,
-	layout: PageHeaderLayout,
-	children: Vec<AnyElement>,
-}
-
-impl fmt::Debug for PullToRefreshArea {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_struct("PullToRefreshArea")
-			.field("refresh", &self.refresh)
-			.field("layout", &self.layout)
-			.finish_non_exhaustive()
-	}
-}
-
-impl PullToRefreshArea {
-	/// The area that `refresh` is pulled in, under a header with `layout`. Its child is the list.
-	pub fn new(refresh: &Entity<PullToRefresh>, layout: PageHeaderLayout) -> Self {
-		Self {
-			refresh: refresh.clone(),
-			layout,
-			children: Vec::new(),
-		}
-	}
-}
-
-impl ParentElement for PullToRefreshArea {
-	fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-		self.children.extend(elements);
-	}
-}
-
-impl RenderOnce for PullToRefreshArea {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let scheme = color_scheme(window, cx);
-		let refresh = self.refresh.read(cx);
-		let pull = &refresh.pull;
-		let refreshing = refresh.is_refreshing();
-		// The fling of a list moves a drag's value with what is left of it at the list's top, so a
-		// list that is on its way there has no drag for it to move.
-		let pulls = !refreshing && refresh.scroll.read(cx).is_at_top();
-		let top = self.layout.refresh_top(window);
-
-		let progress = if refreshing {
-			LoadingIndicator::indeterminate("refreshing", "Refreshing")
-		} else {
-			LoadingIndicator::driven("pulled", "Pull to refresh", pull)
-		};
-		let indicator = div()
-			.absolute()
-			.top_0()
-			.left_0()
-			.right_0()
-			.safe_area_padding_at(Sides::TOP)
-			.child(
-				div().flex().justify_center().pt(top).child(
-					div()
-						.flex()
-						.items_center()
-						.justify_center()
-						.size(DISC)
-						.rounded_full()
-						.bg(scheme.primary_container)
-						.elevation(px(2.))
-						.bind(pull, Bound::translate_y([(0., px(0.)), (1., TRAVEL)]))
-						.bind(pull, Bound::opacity([(0., 0.), (0.1, 1.)]))
-						.child(progress.contained().size(DISC)),
-				),
-			);
-		div()
-			.relative()
-			.size_full()
-			.when(pulls, |area| {
-				area.drag(
-					Drag::new(Axis::Vertical, pull)
-						.travel(PULL)
-						.scrolls_content_at(DragBound::Start),
-				)
-			})
-			.children(self.children)
-			.child(indicator)
-	}
+/// `rows`, which the user pulls down from their top to load the content of `refresh` again, with
+/// the indicator coming out from under the screen's header.
+pub fn refreshable(rows: List, refresh: &Entity<PullToRefresh>, window: &Window, cx: &App) -> List {
+	let scheme = color_scheme(window, cx);
+	let pull = refresh.read(cx);
+	let offset = pull.header.height() + window.safe_area_insets().top;
+	let refreshing = pull.is_refreshing();
+	let refresh = refresh.clone();
+	rows.on_refresh(move |_, _, cx| refresh.update(cx, PullToRefresh::pulled))
+		.refreshing(refreshing)
+		.refresh_offset_frame(offset)
+		.refresh_color(scheme.on_primary_container)
+		.refresh_container_color(scheme.primary_container)
 }
