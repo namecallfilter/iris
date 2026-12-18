@@ -9,7 +9,6 @@ runs:
         rustup toolchain install nightly --profile minimal --component rustfmt --no-self-update
     - uses: Swatinem/rust-cache@v2
       with:
-        shared-key: iris-rust-checks
         save-if: ${{ github.workflow == 'CI' && github.ref == 'refs/heads/master' }}
     - shell: bash
       run: |

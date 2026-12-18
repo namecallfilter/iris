@@ -15,7 +15,6 @@ runs:
         sudo apt-get install -y -qq --no-install-recommends libegl1 libgles2 libgl1-mesa-dri
     - uses: Swatinem/rust-cache@v2
       with:
-        shared-key: iris-android-rust
         save-if: ${{ github.workflow == 'CI' && github.ref == 'refs/heads/master' }}
     - shell: bash
       run: cargo install cargo-ndk --locked --version 4.1.2

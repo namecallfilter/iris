@@ -50,7 +50,7 @@ bash .github/scripts/e2e.sh --agent  # full e2e suite with Codex Astra 6.3 high 
 # Full emulator / physical device instrumentation (required for playback, WebView login, PiP, audio, lifecycle, or API 29 quirks)
 ./gradlew :app:connectedDebugAndroidTest -Pabis=x86_64
 
-# Queue and CI check-selection unit tests (when touching .github/)
+# CI script unit tests (.github/scripts/test_*.py, e.g. changed_checks.py check selection; when touching .github/)
 python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 ```
 
@@ -64,8 +64,8 @@ python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 - Default to small (~100–400 LOC), independent PRs off `origin/master` in short-lived worktrees.
 - Never use branch prefixes (use `auth-webview-login`, not `feat/auth-webview-login`). Use conventional commits and PR titles, and never add AI attribution (`Generated with ...`, `Co-Authored-By`, etc.).
 - Before opening or editing a PR, read `.github/pull_request_template.md`, fill out every section with one Risk Tier box checked, and paste real verification results. There is intentionally no `lint-pr` GitHub workflow — agents enforce the template themselves.
-- Only stack PRs (max 2–3 deep) when a PR strictly depends on an unmerged PR. Put `Depends-On: #<pr>` on its own line in the dependent PR body so the merge queue enforces merge order. Use `Closes #<issue>` only on the PR that completes the issue.
-- Merging uses the in-repo merge queue (`.github/workflows/merge-queue.yml` + `.github/scripts/merge_queue.py`) triggered by GitHub Auto-Merge: once review has converged, run `gh pr merge <pr> --auto --merge` (do not use a `ready` label; use `gh pr merge <pr> --disable-auto` to withdraw).
+- Only stack PRs (max 2–3 deep) when a PR strictly depends on an unmerged PR. Base the child PR on the parent PR's branch and put `Stacked on #<pr>` on its own line in its body. Enable the child's auto-merge only after the parent has merged and GitHub has retargeted the child to `master`: no check is required on another base branch, so auto-merge would merge it into the parent's branch at once. Use `Closes #<issue>` only on the PR that completes the issue.
+- Merging uses GitHub native Auto-Merge: once review has converged, run `gh pr merge <pr> --auto --merge`, and GitHub merges the PR when the `master` ruleset's required checks, `rust` and `android`, pass (do not use a `ready` label; `gh pr merge <pr> --disable-auto` cancels it).
 - Never bypass branch protection or push directly to `master` without explicit user authorization.
 
 ## Orchestration: Threads vs Sub-agents
