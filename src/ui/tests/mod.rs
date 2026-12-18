@@ -2,9 +2,10 @@ pub(crate) mod fit;
 pub(crate) mod screen;
 
 use std::cell::{Cell, RefCell};
-use std::future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
+use std::time::SystemTime;
+use std::{convert, future};
 
 use gpui::android::{Environment, ImageLoad, Role};
 use gpui::components::IconButton;
@@ -183,9 +184,10 @@ fn a_stream_card_says_who_streams_what_to_how_many() {
 		"Food"
 	]);
 	assert!(screen.has(|view| view.label == "12345 viewers"));
-	assert!(
-		!screen.has(|view| view.is(PropId::Clickable)),
-		"nothing to open"
+	assert_eq!(
+		screen.all(|view| view.is(PropId::Clickable)),
+		screen.all(|view| view.is(PropId::LongPressable)),
+		"nothing to open, only the title to hold"
 	);
 
 	let screen = Screen::new(|_, _| StreamCard::new(channel()).without_category());
@@ -204,28 +206,53 @@ fn a_stream_card_fills_in_what_twitch_leaves_empty() {
 }
 
 #[test]
+fn a_stream_card_s_avatar_has_no_ring() {
+	let screen = Screen::new(|_, _| {
+		let channel = StreamChannel {
+			avatar_url: Some(PICTURE.into()),
+			thumbnail_url: Some("https://cdn/live_ann-{width}x{height}.jpg".into()),
+			started_at: Some(SystemTime::now()),
+			..channel()
+		};
+		StreamCard::new(channel).with_uptime()
+	});
+	assert!(screen.says("0m"));
+	assert!(screen.has(|view| view.image == PICTURE));
+	assert!(!screen.has(|view| view.is(PropId::BackgroundGradient)));
+}
+
+#[test]
 fn each_part_of_a_stream_card_opens_its_own_screen() {
 	let log = Log::default();
 	let mut screen = Screen::new({
 		let log = Rc::clone(&log);
 		move |_, _| card(channel(), &log)
 	});
-	for part in ["Cooking with fire", "12.3K", "Ann Lee", "AL", "Food"] {
+	let badge = screen.only(|view| view.kind == Some(NodeKind::Svg));
+	assert_eq!(
+		screen.taps("Ann Lee"),
+		Some(screen.parent(badge)),
+		"the badge opens the channel with its name"
+	);
+	for part in ["12.3K", "Ann Lee", "AL", "Food", "Cooking with fire"] {
 		screen.tap(part);
 	}
-	assert_eq!(*log.borrow(), [
-		"stream ann_lee",
-		"stream ann_lee",
-		"channel ann_lee",
-		"channel ann_lee",
-		"category ann_lee",
-	]);
+	assert_eq!(
+		*log.borrow(),
+		[
+			"stream ann_lee",
+			"channel ann_lee",
+			"channel ann_lee",
+			"category ann_lee",
+		],
+		"the title opens nothing"
+	);
 }
 
 #[test]
-fn a_stream_without_a_category_opens_from_where_the_category_goes() {
+fn a_stream_without_a_category_has_none_to_open() {
 	let log = Log::default();
-	let mut screen = Screen::new({
+	let screen = Screen::new({
 		let log = Rc::clone(&log);
 		move |_, _| {
 			let channel = StreamChannel {
@@ -236,8 +263,48 @@ fn a_stream_without_a_category_opens_from_where_the_category_goes() {
 			card(channel, &log)
 		}
 	});
-	screen.tap("Live");
-	assert_eq!(*log.borrow(), ["stream ann_lee"]);
+	assert!(screen.says("Live"));
+	assert_eq!(screen.taps("Live"), None);
+}
+
+#[test]
+fn holding_a_stream_s_title_shows_it_whole_until_a_tap_elsewhere() {
+	let title = "Cooking with fire from breakfast to a midnight feast, with recipes from the chat";
+	for layout in [convert::identity, StreamCard::without_category] as [fn(_) -> _; 2] {
+		let log = Log::default();
+		let mut screen = Screen::new({
+			let log = Rc::clone(&log);
+			move |_, _| {
+				let held = StreamChannel {
+					id: "2".into(),
+					title: title.into(),
+					..channel()
+				};
+				div()
+					.child(layout(card(held, &log)))
+					.child(layout(card(channel(), &log)))
+			}
+		});
+		screen.long_press(title);
+		assert_eq!(screen.all(|view| view.text == title).len(), 2);
+		let other = screen.all(|view| view.text == "Cooking with fire");
+		assert_eq!(other.len(), 1, "only the title held shows twice");
+		// The largest font scale on a phone as wide as most, and a large one on a small phone.
+		for (width, font_scale) in [(412., 2.), (360., 1.5)] {
+			let phone = Environment {
+				viewport_size: size(px(width), px(640.)),
+				font_scale,
+				..Environment::default()
+			};
+			assert_eq!(screen.misfits(&phone), [] as [String; 0], "{font_scale}x");
+		}
+
+		let tooltip = screen.only(|view| view.kind == Some(NodeKind::Overlay));
+		screen.app.click_outside(tooltip);
+		screen.sync();
+		assert_eq!(screen.all(|view| view.text == title).len(), 1);
+		assert!(log.borrow().is_empty(), "holding the title opens nothing");
+	}
 }
 
 #[test]

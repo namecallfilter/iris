@@ -8,7 +8,6 @@ use std::time::{Duration, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{App, Entity, WindowAppearance};
-use gpui_android_wire::PropId;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -76,7 +75,7 @@ impl Tab {
 			move |login: &str| opened.borrow_mut().push(format!("{what} {login}"))
 		};
 		let (login, offer) = (log("login"), log("offer"));
-		let (player, channel) = (log("player"), log("channel"));
+		let (player, channel, category) = (log("player"), log("channel"), log("category"));
 		let screen = Screen::with_state(
 			WindowAppearance::Dark,
 			|cx| {
@@ -94,6 +93,7 @@ impl Tab {
 						.on_open_login_offer(move |_, _| offer(""))
 						.on_open_live_player(move |live, _, _| player(&live.login))
 						.on_open_channel(move |login, _, _| channel(login))
+						.on_open_category(move |live, _, _| category(&live.category_id))
 				})
 			},
 			|tab, _, _| tab.clone(),
@@ -325,10 +325,23 @@ fn a_signed_out_user_sees_the_live_channels_under_an_offer_to_log_in() {
 		"Chess",
 		"Live",
 	]);
-	for text in ["Log in with Twitch", "Account", "Ann plays"] {
+	for text in [
+		"Log in with Twitch",
+		"Account",
+		"1 viewers",
+		"Ann",
+		"Chess",
+		"Ann plays",
+	] {
 		tab.screen.tap(text);
 	}
-	assert_eq!(*tab.opened.borrow(), ["login ", "offer ", "player ann"]);
+	assert_eq!(*tab.opened.borrow(), [
+		"login ",
+		"offer ",
+		"player ann",
+		"channel ann",
+		"category chess",
+	]);
 }
 
 #[test]
@@ -433,16 +446,28 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 		);
 	}
 
-	for text in ["Title2", "Name2", "Name1", "login3", "Your channel"] {
+	for text in [
+		"2468 viewers",
+		"Name2",
+		"Chess",
+		"Title2",
+		"Name1",
+		"login3",
+		"Your channel",
+	] {
 		tab.screen.tap(text);
 	}
 	assert_eq!(*tab.opened.borrow(), [
 		"player login2",
-		"player login2",
+		"channel login2",
+		"category 9",
 		"channel login1",
 		"channel login3",
 		"channel me",
 	]);
+
+	tab.screen.long_press("Title2");
+	assert_eq!(tab.screen.all(|view| view.text == "Title2").len(), 2);
 }
 
 #[test]
@@ -602,12 +627,6 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 	let server = serve([live(&[]), live(&["1"])], followed);
 	let mut tab = Tab::loaded(&server);
 	tab.fold_offline();
-	let gradients = |tab: &Tab| {
-		tab.screen
-			.all(|view| view.is(PropId::BackgroundGradient))
-			.len()
-	};
-	let without_ring = gradients(&tab);
 
 	tab.screen.pull();
 	assert!(tab.screen.refreshes());
@@ -618,11 +637,6 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 	tab.wait_for_text("Title1");
 	assert_eq!(tab.offline(), ["2"]);
 	assert!(tab.screen.says("Name2"), "the channels stay unfolded");
-	assert_eq!(
-		gradients(&tab),
-		without_ring + 1,
-		"a live avatar has a ring"
-	);
 	assert!(!tab.screen.has_label("Loading"));
 }
 

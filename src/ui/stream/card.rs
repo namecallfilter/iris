@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use gpui::android::{
 	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
 };
-use gpui::components::TypeStyleExt;
+use gpui::components::{RichTooltip, TooltipBox, TooltipState, TypeStyleExt};
 use gpui::prelude::*;
 use gpui::{
 	App, Div, ElementId, Hsla, Pixels, SharedString, Stateful, Window, black, div, px, relative,
@@ -20,8 +20,6 @@ use crate::ui::viewers::{compact_count, live_dot};
 use crate::ui::{AvatarRing, Skeleton, color_scheme, radius, spacing, typography, verified_icon};
 
 const AVATAR: Pixels = px(28.);
-/// The picture with the ring of a channel that is live around it.
-const RINGED_AVATAR: Pixels = px(32.);
 const VERIFIED: Pixels = px(14.);
 /// The space between the card's edge and its picture.
 const INSET: Pixels = px(10.);
@@ -31,8 +29,10 @@ type ChannelHandler = Rc<dyn Fn(&StreamChannel, &mut Window, &mut App)>;
 /// A live stream in a list, on a card of its own: a picture of it with its viewers, its channel,
 /// title and category.
 ///
-/// A tap on the card opens the stream, one on the channel's picture or name the channel, and one
-/// on the category the category, for as many of them as the app gives a handler.
+/// A tap on the picture of the stream opens the stream, one on the channel's picture, name or badge
+/// the channel, and one on the category the category, for as many of them as the app gives a
+/// handler. A tap on the title opens nothing, and a long press on it shows the whole title in a
+/// tooltip.
 #[derive(IntoElement)]
 #[must_use]
 pub struct StreamCard {
@@ -74,8 +74,8 @@ impl StreamCard {
 		self
 	}
 
-	/// Adds how long the stream has been live beside its category, and the ring of a channel that is
-	/// live around the channel's picture, for a list where channels that are not live follow.
+	/// Adds how long the stream has been live beside its category, for a list where channels that
+	/// are not live follow.
 	pub fn with_uptime(mut self) -> Self {
 		self.show_uptime = true;
 		self
@@ -113,6 +113,7 @@ impl RenderOnce for StreamCard {
 		let name = channel.name().clone();
 		let on_surface = Hsla::from(scheme.on_surface);
 		let on_surface_variant = Hsla::from(scheme.on_surface_variant);
+		let ripple = on_surface.alpha(0.1);
 		let on_open_category = self
 			.on_open_category
 			.filter(|_| !channel.category_id.is_empty());
@@ -121,11 +122,6 @@ impl RenderOnce for StreamCard {
 		} else {
 			on_surface_variant
 		};
-		let avatar_size = if self.show_uptime {
-			RINGED_AVATAR
-		} else {
-			AVATAR
-		};
 		let uptime = (channel.uptime(SystemTime::now())).filter(|_| self.show_uptime);
 
 		let identity = div()
@@ -133,14 +129,13 @@ impl RenderOnce for StreamCard {
 			.flex()
 			.items_center()
 			.max_w_full()
+			.rounded(radius::XS)
 			.child(
 				div()
 					.flex_none()
 					.accessibility(Accessibility::hidden)
 					.child(
-						AvatarRing::new(name.clone(), avatar_size)
-							.image_url(channel.avatar_url.clone())
-							.live(self.show_uptime),
+						AvatarRing::new(name.clone(), AVATAR).image_url(channel.avatar_url.clone()),
 					),
 			)
 			.child(
@@ -160,50 +155,77 @@ impl RenderOnce for StreamCard {
 						.text_color(scheme.primary),
 				)
 			});
-		let title = div()
-			.type_style(typography::CARD_TITLE)
-			.text_color(on_surface_variant)
-			.child(or(&channel.title, "Live now"));
-		let title = if self.show_category {
-			title.truncate()
-		} else {
-			title
-				.min_h(typography::CARD_TITLE.line_height * 2.)
-				.line_clamp(2)
-				.text_ellipsis()
-		};
+		let title = title(&channel, self.show_category, on_surface_variant, window, cx);
 		let category = div()
 			.id("category")
 			.max_w_full()
+			.rounded(radius::XS)
 			.type_style(typography::CARD_DETAIL)
 			.text_color(category_color)
 			.truncate()
 			.child(or(&channel.category, "Live"));
-		let category =
-			opens(category, "Open category", &channel, on_open_category).touch_target(px(48.));
+		let category = opens(
+			category,
+			"Open category",
+			&channel,
+			on_open_category,
+			ripple,
+		)
+		.touch_target(px(48.));
 		let category = match uptime {
 			None => category.into_any_element(),
 			Some(uptime) => beside_uptime(category, uptime, on_surface_variant).into_any_element(),
 		};
 
-		shell(channel.id.clone(), window, cx)
-			.when(self.on_open_stream.is_some(), |card| {
-				card.ripple(on_surface.alpha(0.1))
-			})
-			.map(|card| opens(card, "Open stream", &channel, self.on_open_stream))
-			.child(thumbnail(&channel))
-			.child(
-				details()
-					.child(opens(
-						identity,
-						"Open channel",
-						&channel,
-						self.on_open_channel,
-					))
-					.child(title)
-					.when(self.show_category, |details| details.child(category)),
-			)
+		let stream = opens(
+			thumbnail(&channel),
+			"Open stream",
+			&channel,
+			self.on_open_stream,
+			ripple,
+		);
+		shell(channel.id.clone(), window, cx).child(stream).child(
+			details()
+				.child(opens(
+					identity,
+					"Open channel",
+					&channel,
+					self.on_open_channel,
+					ripple,
+				))
+				.child(title)
+				.when(self.show_category, |details| details.child(category)),
+		)
 	}
+}
+
+/// The title of `channel`'s stream in `color`, on a line above its category if the card
+/// `shows_category`, or on two lines in its place, which a long press shows whole in a tooltip.
+fn title(
+	channel: &StreamChannel, shows_category: bool, color: Hsla, window: &mut Window, cx: &mut App,
+) -> TooltipBox {
+	let title = or(&channel.title, "Live now");
+	let shown = div()
+		.type_style(typography::CARD_TITLE)
+		.text_color(color)
+		.child(title.clone());
+	let shown = if shows_category {
+		shown.truncate()
+	} else {
+		shown
+			.min_h(typography::CARD_TITLE.line_height * 2.)
+			.line_clamp(2)
+			.text_ellipsis()
+	};
+	// A key alone would share the state with the other cards that the view shows.
+	let tooltip = window.with_id(channel.id.clone(), |window| {
+		window.use_keyed_state("title", cx, |_, _| {
+			TooltipState::new(/* persistent= */ true)
+		})
+	});
+	TooltipBox::new(&tooltip, RichTooltip::new().child(title))
+		.max_w_full()
+		.child(shown)
 }
 
 /// `category` with `uptime`, how long the stream has been live, at the end of its line.
@@ -312,7 +334,7 @@ fn viewers_place() -> Div {
 	div().absolute().left(px(6.)).bottom(px(6.))
 }
 
-fn thumbnail(channel: &StreamChannel) -> Div {
+fn thumbnail(channel: &StreamChannel) -> Stateful<Div> {
 	let url = channel.thumbnail_url.as_deref();
 	let seed = channel.login.clone();
 	let picture = remote_image(
@@ -342,6 +364,8 @@ fn thumbnail(channel: &StreamChannel) -> Div {
 				.child(compact_count(channel.viewer_count)),
 		);
 	thumbnail_frame()
+		.id("stream")
+		.rounded(radius::SM)
 		.child(
 			div()
 				.size_full()
@@ -352,15 +376,16 @@ fn thumbnail(channel: &StreamChannel) -> Div {
 		.child(viewers)
 }
 
-/// `element` with a click, which `label` describes, that gives `channel` to `handler`, and not to
-/// what the element is in.
+/// `element` with a click, which `label` describes and `ripple` shows, that gives `channel` to
+/// `handler`, and not to what the element is in.
 fn opens(
 	element: Stateful<Div>, label: &'static str, channel: &Rc<StreamChannel>,
-	handler: Option<ChannelHandler>,
+	handler: Option<ChannelHandler>, ripple: Hsla,
 ) -> Stateful<Div> {
 	element.when_some(handler, |element, handler| {
 		let channel = Rc::clone(channel);
 		element
+			.ripple(ripple)
 			.accessibility(|element| element.role(Role::Button).click_label(label))
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();

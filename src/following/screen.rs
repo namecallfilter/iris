@@ -52,6 +52,7 @@ pub struct FollowingScreen {
 	on_open_login_offer: Handler,
 	on_open_live_player: LiveHandler,
 	on_open_channel: ChannelHandler,
+	on_open_category: LiveHandler,
 	_subscriptions: [Subscription; 2],
 }
 
@@ -198,6 +199,7 @@ impl FollowingScreen {
 			on_open_login_offer: Rc::new(|_, _| {}),
 			on_open_live_player: Rc::new(|_, _, _| {}),
 			on_open_channel: Rc::new(|_, _, _| {}),
+			on_open_category: Rc::new(|_, _, _| {}),
 		};
 		this.update_rows(cx);
 		this
@@ -228,12 +230,21 @@ impl FollowingScreen {
 		self
 	}
 
-	/// Called with its login to open the page of a channel that is not live, or of the user's own.
+	/// Called with its login to open the page of a channel, or of the user's own.
 	#[must_use]
 	pub fn on_open_channel(
 		mut self, handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
 	) -> Self {
 		self.on_open_channel = Rc::new(handler);
+		self
+	}
+
+	/// Called to open the category that a channel that is live streams in.
+	#[must_use]
+	pub fn on_open_category(
+		mut self, handler: impl Fn(&StreamChannel, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.on_open_category = Rc::new(handler);
 		self
 	}
 
@@ -352,13 +363,21 @@ impl FollowingScreen {
 				))
 				.into_any_element(),
 			Row::Live(channel) => {
-				let on_open = Rc::clone(&self.on_open_live_player);
 				let card = match (channels, feed) {
 					(Some(channels), _) => StreamCard::new(channels.items.get(channel)?.clone()),
 					(None, feed) => StreamCard::new(feed?.live.get(channel)?.clone()).with_uptime(),
 				};
-				let card =
-					card.on_open_stream(move |channel, window, cx| on_open(channel, window, cx));
+				let on_open_stream = Rc::clone(&self.on_open_live_player);
+				let on_open_channel = Rc::clone(&self.on_open_channel);
+				let on_open_category = Rc::clone(&self.on_open_category);
+				let card = card
+					.on_open_stream(move |channel, window, cx| on_open_stream(channel, window, cx))
+					.on_open_channel(move |channel, window, cx| {
+						on_open_channel(&channel.login, window, cx);
+					})
+					.on_open_category(move |channel, window, cx| {
+						on_open_category(channel, window, cx);
+					});
 				div().pb(spacing::SM).child(card).into_any_element()
 			}
 			Row::Rest => {

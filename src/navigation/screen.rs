@@ -119,12 +119,20 @@ impl Screens {
 			},
 			cx,
 		);
+		let on_open_category = opens(
+			|channel: &StreamChannel| Route::CategoryStreams {
+				id: channel.category_id.clone(),
+				name: channel.category.clone(),
+			},
+			cx,
+		);
 		cx.new(|cx| {
 			FollowingScreen::new(&self.following, cx)
 				.on_open_login(on_open_login)
 				.on_open_login_offer(on_open_login_offer)
 				.on_open_live_player(on_open_live_player)
 				.on_open_channel(on_open_channel)
+				.on_open_category(on_open_category)
 		})
 	}
 
