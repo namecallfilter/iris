@@ -363,6 +363,7 @@ fn the_live_channels_load_again_in_the_order_chosen() {
 fn the_live_channels_load_in_the_order_last_chosen_once_the_app_starts_again() {
 	let server = serve_all([top(["Ann"], false), top(["Bob"], false)], [], []);
 	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Ann plays");
 	tab.screen.tap("Recommended For You");
 	tab.screen.tap("Recently Started");
 	tab.wait_for_text("Bob plays");
