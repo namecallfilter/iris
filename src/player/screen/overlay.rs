@@ -63,9 +63,9 @@ pub(super) struct Overlay {
 	/// Whether the whole title is shown over the line that cuts it short.
 	title_tooltip: Entity<TooltipState>,
 	controls_timer: Task<()>,
-	/// What renders the overlay again as each second of the stream's uptime passes, while it is
-	/// shown.
-	uptime_ticks: Option<Task<()>>,
+	/// What renders the overlay again once the next second of the stream's uptime passes, which
+	/// each render that shows the uptime asks for again.
+	uptime_tick: Option<Task<()>>,
 	skip_timer: Task<()>,
 	sheet_closing: Task<()>,
 	_subscriptions: Vec<Subscription>,
@@ -116,7 +116,7 @@ impl Overlay {
 			quality_sheet: None,
 			title_tooltip,
 			controls_timer: Task::ready(()),
-			uptime_ticks: None,
+			uptime_tick: None,
 			skip_timer: Task::ready(()),
 			sheet_closing: Task::ready(()),
 			_subscriptions: subscriptions,
@@ -562,33 +562,28 @@ impl Overlay {
 			.live_for(SystemTime::now())
 	}
 
-	/// Renders the overlay again as each second of the stream's uptime passes, while the controls
-	/// that show it are shown.
+	/// Renders the overlay again once the next second of the stream's uptime passes, if the controls
+	/// that show it are shown. An overlay that is no longer rendered asks for no more.
 	fn tick_uptime(&mut self, are_controls_shown: bool, cx: &mut Context<Self>) {
 		const SECOND: Duration = Duration::from_secs(1);
-		match self.live_for(cx).filter(|_| are_controls_shown) {
-			None => self.uptime_ticks = None,
-			Some(_) if self.uptime_ticks.is_some() => {}
-			Some(mut live_for) => {
-				self.uptime_ticks = Some(cx.spawn(async move |this, cx| {
-					loop {
-						let into_second = Duration::from_nanos(live_for.subsec_nanos().into());
-						cx.background_executor()
-							.timer(SECOND.saturating_sub(into_second))
-							.await;
-						let ticked = this.update(cx, |this, cx| {
-							cx.notify();
-							this.live_for(cx)
-						});
-						// The ticks end with the overlay, or once the stream's start is not known.
-						let Ok(Some(now)) = ticked else {
-							return;
-						};
-						live_for = now;
-					}
-				}));
-			}
+		let Some(live_for) = self.live_for(cx).filter(|_| are_controls_shown) else {
+			self.uptime_tick = None;
+			return;
+		};
+		if self.uptime_tick.is_some() {
+			return;
 		}
+		let into_second = Duration::from_nanos(live_for.subsec_nanos().into());
+		self.uptime_tick = Some(cx.spawn(async move |this, cx| {
+			cx.background_executor()
+				.timer(SECOND.saturating_sub(into_second))
+				.await;
+			// The tick ends with the overlay.
+			let _ = this.update(cx, |this, cx| {
+				this.uptime_tick = None;
+				cx.notify();
+			});
+		}));
 	}
 
 	fn is_audio_only(&self, cx: &App) -> bool {
