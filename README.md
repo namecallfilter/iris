@@ -31,4 +31,4 @@ bash .github/scripts/e2e.sh
 - **Local agentic E2E (Codex subscription):** `bash .github/scripts/e2e.sh --agent`
 - **Windows:** build APKs with `.\gradlew.bat :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -Pabis=x86_64` and run APKSim + `e2e` in WSL, or run instrumentation on a connected emulator/device with `.\gradlew.bat :app:connectedDebugAndroidTest -Pabis=x86_64`.
 
-See [AGENTS.md](AGENTS.md) for architecture boundaries, PR conventions, and the merge queue workflow.
+See [AGENTS.md](AGENTS.md) for architecture boundaries, PR conventions, and merging.

@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [master]
+  # With no push runs on master, this is the run that saves master's Rust and Gradle caches for pull requests to read.
+  schedule:
+    - cron: "0 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,6 +25,8 @@ jobs:
           persist-credentials: false
       - id: changes
         run: python3 .github/scripts/changed_checks.py --event "${{ github.event_name }}"
+      - if: steps.changes.outputs.run_script_tests == 'true'
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
       - if: steps.changes.outputs.run_rust == 'true'
         uses: ./.github/actions/check-rust
 
@@ -39,16 +42,3 @@ jobs:
         run: python3 .github/scripts/changed_checks.py --event "${{ github.event_name }}"
       - if: steps.changes.outputs.run_android == 'true'
         uses: ./.github/actions/check-android
-
-  queue-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: changes
-        run: python3 .github/scripts/changed_checks.py --event "${{ github.event_name }}"
-      - if: steps.changes.outputs.run_queue_tests == 'true'
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v

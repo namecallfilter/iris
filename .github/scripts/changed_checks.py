@@ -29,9 +29,7 @@ RUST_SKIP_RE = re.compile(
     r"|\.github/scripts/android-checks\.sh"
     r"|\.github/scripts/e2e\.sh"
     r"|\.github/scripts/new-issue\.sh"
-    r"|\.github/scripts/merge_queue\.py"
-    r"|\.github/scripts/test_merge_queue\.py"
-    r"|\.github/workflows/merge-queue\.yml"
+    r"|\.github/scripts/test_changed_checks\.py"
     r"|\.github/workflows/release\.yml"
     r")$"
 )
@@ -47,31 +45,15 @@ ANDROID_SKIP_RE = re.compile(
     r"|\.github/actions/check-rust/.*"
     r"|\.github/scripts/rust-checks\.sh"
     r"|\.github/scripts/new-issue\.sh"
-    r"|\.github/scripts/merge_queue\.py"
-    r"|\.github/scripts/test_merge_queue\.py"
-    r"|\.github/workflows/merge-queue\.yml"
+    r"|\.github/scripts/test_changed_checks\.py"
     r"|\.github/workflows/release\.yml"
     r")$"
 )
 
-QUEUE_TEST_RE = re.compile(
+SCRIPT_TEST_RE = re.compile(
     r"^(?:"
-    r"\.github/scripts/changed_checks\.py"
-    r"|\.github/scripts/merge_queue\.py"
-    r"|\.github/scripts/test_merge_queue\.py"
-    r"|\.github/workflows/merge-queue\.yml"
+    r"\.github/scripts/(?:test_)?changed_checks\.py"
     r"|\.github/workflows/ci\.yml"
-    r")$"
-)
-
-CI_SENSITIVE_RE = re.compile(
-    r"^(?:"
-    r"\.github/workflows/ci\.yml"
-    r"|\.github/actions/.*"
-    r"|\.github/scripts/rust-checks\.sh"
-    r"|\.github/scripts/android-checks\.sh"
-    r"|\.github/scripts/e2e\.sh"
-    r"|\.github/scripts/changed_checks\.py"
     r")$"
 )
 
@@ -80,8 +62,7 @@ CI_SENSITIVE_RE = re.compile(
 class CheckPlan:
     run_rust: bool
     run_android: bool
-    run_queue_tests: bool
-    affects_ci: bool
+    run_script_tests: bool
 
 
 def classify_paths(paths: Iterable[str]) -> CheckPlan:
@@ -90,21 +71,18 @@ def classify_paths(paths: Iterable[str]) -> CheckPlan:
         return CheckPlan(
             run_rust=False,
             run_android=False,
-            run_queue_tests=False,
-            affects_ci=False,
+            run_script_tests=False,
         )
     return CheckPlan(
         run_rust=any(not RUST_SKIP_RE.match(p) for p in cleaned),
         run_android=any(not ANDROID_SKIP_RE.match(p) for p in cleaned),
-        run_queue_tests=any(QUEUE_TEST_RE.match(p) for p in cleaned),
-        affects_ci=any(CI_SENSITIVE_RE.match(p) for p in cleaned),
+        run_script_tests=any(SCRIPT_TEST_RE.match(p) for p in cleaned),
     )
 
 
-def git_changed_paths(base_ref: str, head_ref: str, cwd: str | None = None) -> list[str]:
+def git_changed_paths(base_ref: str, head_ref: str) -> list[str]:
     result = subprocess.run(
         ["git", "diff", "--name-only", base_ref, head_ref],
-        cwd=cwd,
         check=True,
         capture_output=True,
         text=True,
@@ -112,14 +90,9 @@ def git_changed_paths(base_ref: str, head_ref: str, cwd: str | None = None) -> l
     return [line for line in result.stdout.splitlines() if line.strip()]
 
 
-def classify_git_diff(base_ref: str, head_ref: str, cwd: str | None = None) -> CheckPlan:
-    return classify_paths(git_changed_paths(base_ref, head_ref, cwd=cwd))
-
-
-def _has_second_parent(cwd: str | None = None) -> bool:
+def _has_second_parent() -> bool:
     result = subprocess.run(
         ["git", "rev-parse", "--verify", "-q", "HEAD^2"],
-        cwd=cwd,
         capture_output=True,
         text=True,
     )
@@ -146,8 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         plan = CheckPlan(
             run_rust=True,
             run_android=True,
-            run_queue_tests=True,
-            affects_ci=False,
+            run_script_tests=True,
         )
     else:
         paths = git_changed_paths(args.base, args.head)
@@ -156,8 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = [
         f"run_rust={_format_bool(plan.run_rust)}",
         f"run_android={_format_bool(plan.run_android)}",
-        f"run_queue_tests={_format_bool(plan.run_queue_tests)}",
-        f"affects_ci={_format_bool(plan.affects_ci)}",
+        f"run_script_tests={_format_bool(plan.run_script_tests)}",
     ]
 
     if args.github_output:

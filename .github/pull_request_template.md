@@ -1,7 +1,7 @@
 ## Intent / Linked Issue
 
 - Closes #<!-- issue number, or briefly state why this change exists -->
-<!-- If stacked on another PR, add on its own line: Depends-On: #<pr-number> -->
+<!-- If stacked on another PR, add on its own line: Stacked on #<pr-number> -->
 
 ## Risk Tier
 
