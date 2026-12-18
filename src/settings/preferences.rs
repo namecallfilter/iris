@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::settings::{ProxyUrl, SearchHistory};
+use crate::settings::{AcceptedChatRules, ProxyUrl, SearchHistory};
 use crate::ui::{StreamSort, ThemeMode};
 
 /// Everything the user can set. Each section falls back to its defaults on its own, so one that
@@ -28,6 +28,8 @@ pub struct Preferences {
 	pub following_sort: StreamSort,
 	#[serde(deserialize_with = "section")]
 	pub recent_searches: SearchHistory,
+	#[serde(deserialize_with = "section")]
+	pub accepted_chat_rules: AcceptedChatRules,
 }
 
 fn section<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(

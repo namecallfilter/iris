@@ -22,10 +22,12 @@ use super::super::vod::{VodChat, VodChatState};
 use super::banners::{pin_banner, raid_banner};
 use super::composer::{Composer, FIELD_HEIGHT, MessageSent, Room};
 use super::delay::{ChatVideo, Delay, Hold};
+use super::gate::{ChatGate, Gate};
 use super::handlers::{Handler, Handlers};
 use super::message_row::MessageLook;
 use super::notice_text::counted;
 use super::room_modes::{delay_chip, room_mode_chips};
+use super::thread_sheet::{ReplyHandler, Thread, thread_sheet};
 use super::timeline::{Timeline, shown_messages};
 use crate::api::TwitchClient;
 use crate::moderation::BlockedUsersSet;
@@ -62,6 +64,11 @@ enum Source {
 struct Live {
 	state: watch::Receiver<LiveChatState>,
 	composer: Entity<Composer>,
+	gate: Entity<ChatGate>,
+	/// Asks Twitch for the threads of replies.
+	client: TwitchClient,
+	/// The thread that the user opened from the quote of a reply.
+	thread: Option<Entity<Thread>>,
 	pin: Option<PinnedMessage>,
 	is_pin_expanded: bool,
 	/// The ID of the last pin that the user closed.
@@ -99,9 +106,16 @@ impl ChatPanel {
 			cx.new(|cx| ChatAssets::new(assets.clone(), channel.clone(), preferences.clone(), cx));
 		let state = chat.state();
 		let room = Room::from(&*state.borrow());
+		let gate = {
+			let (client, channel) = (client.clone(), channel.clone());
+			let viewer_id = viewer.as_ref().map(|viewer| viewer.id.clone());
+			let preferences = preferences.clone();
+			cx.new(|cx| ChatGate::new(client, channel, room, viewer_id, preferences, cx))
+		};
 		let composer = {
+			let (gate, client) = (gate.clone(), client.clone());
 			let (channel, assets) = (channel.clone(), assets.clone());
-			cx.new(|cx| Composer::new(chat, room, client, channel, assets, cx))
+			cx.new(|cx| Composer::new(chat, room, gate, client, channel, assets, cx))
 		};
 		let updates = follow(state.clone(), cx);
 		let live = Live {
@@ -110,6 +124,9 @@ impl ChatPanel {
 				panel.timeline.jump_to_latest();
 			}),
 			composer,
+			gate,
+			client,
+			thread: None,
 			pin: None,
 			is_pin_expanded: false,
 			closed_pin: None,
@@ -119,7 +136,7 @@ impl ChatPanel {
 			hold: Hold::default(),
 			release: Task::ready(()),
 		};
-		Self::new(
+		let mut panel = Self::new(
 			Source::Live(Box::new(live)),
 			updates,
 			channel,
@@ -127,7 +144,10 @@ impl ChatPanel {
 			assets,
 			preferences,
 			cx,
-		)
+		);
+		let open_thread = cx.listener(|panel, id: &str, _, cx| panel.open_thread(id, cx));
+		panel.handlers.open_thread = Some(Rc::new(open_thread));
+		panel
 	}
 
 	/// Shows the chat that was recorded along with a video of `channel`.
@@ -249,6 +269,21 @@ impl ChatPanel {
 		cx.notify();
 	}
 
+	/// The rules of a live chat, as far as Twitch has said.
+	pub fn rules<'a>(&self, cx: &'a App) -> &'a [String] {
+		match &self.source {
+			Source::Live(live) => live.gate.read(cx).rules(),
+			Source::Replay(_) => &[],
+		}
+	}
+
+	/// Shows the rules of a live chat, which the user may have accepted already.
+	pub fn show_rules(&mut self, cx: &mut Context<Self>) {
+		if let Source::Live(live) = &self.source {
+			live.gate.update(cx, |gate, cx| gate.open(Gate::Rules, cx));
+		}
+	}
+
 	/// Called when a user who isn't signed in wants to chat.
 	#[must_use]
 	pub fn on_open_login(
@@ -350,6 +385,7 @@ impl ChatPanel {
 			viewer: self.viewer.as_ref(),
 			blocked: self.blocked.as_ref().map(|blocked| blocked.read(cx)),
 			handlers: &self.handlers,
+			quotes_parents: true,
 			scheme: color_scheme(window, cx),
 			is_dark: is_dark(window, cx),
 			font_scale: window.font_scale(),
@@ -375,6 +411,58 @@ impl ChatPanel {
 				panel.reply_to(Arc::clone(&message), window, cx);
 			}))
 			.into_any_element()
+	}
+
+	/// Opens the thread of the reply `id`, which the chat shows or has pinned.
+	fn open_thread(&mut self, id: &str, cx: &mut Context<Self>) {
+		let Source::Live(live) = &mut self.source else {
+			return;
+		};
+		let mut messages = self.timeline.messages().iter().rev();
+		let shown = messages.find(|message| message.id == id).map(Arc::clone);
+		let pinned = live.pin.as_ref().map(|pin| &pin.message);
+		let pinned = pinned.filter(|message| message.id == id);
+		let Some(opened) = shown.or_else(|| pinned.map(|message| Arc::new(message.clone()))) else {
+			return;
+		};
+		let client = live.client.clone();
+		let thread = cx.new(|cx| Thread::new(opened, client, cx));
+		cx.observe(&thread, |_, _, cx| cx.notify()).detach();
+		live.thread = Some(thread);
+		cx.notify();
+	}
+
+	/// The sheet of the thread that the user opened, which they can answer if they are signed in.
+	fn thread_sheet(&self, live: &Live, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+		let thread = live.thread.as_ref()?;
+		let look = MessageLook {
+			quotes_parents: false,
+			..self.look(window, cx)
+		};
+		let can_reply = live.state.borrow().account == AccountStatus::SignedIn;
+		let on_reply = can_reply.then(|| {
+			let reply = cx.listener(|panel, message: &Arc<ChatMessage>, window, cx| {
+				panel.with_live(cx, |live| live.thread = None);
+				panel.reply_to(Arc::clone(message), window, cx);
+			});
+			let reply: ReplyHandler = Rc::new(reply);
+			reply
+		});
+		let close = cx.listener(|panel, (): &(), _, cx| {
+			panel.with_live(cx, |live| live.thread = None);
+		});
+		let close: Handler = Rc::new(move |window, cx| close(&(), window, cx));
+		let messages = self.timeline.messages();
+		let sheet = thread_sheet(
+			thread,
+			&look,
+			messages,
+			on_reply.as_ref(),
+			close,
+			window,
+			cx,
+		);
+		Some(sheet.into_any_element())
 	}
 
 	fn reply_to(&mut self, message: Arc<ChatMessage>, window: &mut Window, cx: &mut Context<Self>) {
@@ -579,13 +667,14 @@ fn follow<S: 'static>(mut state: watch::Receiver<S>, cx: &Context<ChatPanel>) ->
 impl Render for ChatPanel {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let (banners, status, bottom) = match &self.source {
+		let (banners, status, bottom, thread) = match &self.source {
 			Source::Live(live) => (
 				self.banners(live, window, cx),
 				self.room_status(live, window, cx),
 				live.composer.clone().into_any_element(),
+				self.thread_sheet(live, window, cx),
 			),
-			Source::Replay(_) => (Vec::new(), None, self.replay_bar(window, cx)),
+			Source::Replay(_) => (Vec::new(), None, self.replay_bar(window, cx), None),
 		};
 		div()
 			.flex()
@@ -605,5 +694,6 @@ impl Render for ChatPanel {
 			)
 			.children(status)
 			.child(bottom)
+			.children(thread)
 	}
 }

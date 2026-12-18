@@ -1,12 +1,14 @@
 //! The user's preferences, the store that keeps them across restarts, and the screen that changes
 //! them.
 
+mod accepted_chat_rules;
 mod preferences;
 mod proxy_url;
 mod screen;
 mod search_history;
 mod store;
 
+pub use accepted_chat_rules::AcceptedChatRules;
 pub use preferences::{
 	AdProxyPreferences, BrowsePreferences, ChatPreferences, PlaybackPreferences, Preferences,
 	TimestampFormat,

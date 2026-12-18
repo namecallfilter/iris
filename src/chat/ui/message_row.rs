@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::android::{Accessibility, AccessibleElement, Role};
+use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::components::{ColorScheme, TypeStyleExt};
 use gpui::material_symbols::{AUTO_AWESOME, FORMAT_QUOTE, LOCK, STAR};
 use gpui::prelude::*;
@@ -40,6 +40,8 @@ pub struct MessageLook<'a> {
 	/// Whose messages are not quoted.
 	pub blocked: Option<&'a BlockedUsersSet>,
 	pub handlers: &'a Handlers,
+	/// Whether a reply quotes the message that it answers.
+	pub quotes_parents: bool,
 	pub scheme: Rc<ColorScheme>,
 	pub is_dark: bool,
 	/// The system's, which pictures don't follow on their own.
@@ -161,7 +163,9 @@ impl MessageLook<'_> {
 		if message.is_highlighted {
 			content.push(self.marked(STAR.svg(), self.label("Highlighted message")));
 		}
-		if let Some(reply) = &message.reply {
+		if self.quotes_parents
+			&& let Some(reply) = &message.reply
+		{
 			let parent = reply.parent_sender.as_ref().map(display_name);
 			let prefix = parent.map_or_else(
 				|| "Replying to: ".to_owned(),
@@ -176,8 +180,8 @@ impl MessageLook<'_> {
 			} else {
 				self.preview("parent", &prefix, None, &reply.parent_body)
 			};
-			let quote = FORMAT_QUOTE.filled();
-			content.push(self.marked(quote, parent));
+			let quote = self.marked(FORMAT_QUOTE.filled(), parent);
+			content.push(self.thread_link(&message.id, quote));
 		}
 		let text = self.message_text(message, tokens, background);
 		content.push(text.into_element("text", self.handlers).into_any_element());
@@ -332,6 +336,26 @@ impl MessageLook<'_> {
 			},
 			style.text,
 		);
+	}
+
+	/// `quote`, which leads to the thread of the reply `id` once it is tapped, if anything shows
+	/// threads.
+	fn thread_link(&self, id: &str, quote: AnyElement) -> AnyElement {
+		let Some(open_thread) = self.handlers.open_thread.clone() else {
+			return quote;
+		};
+		let id = id.to_owned();
+		div()
+			.id("thread")
+			.rounded(radius::XS)
+			.accessibility(|link| link.role(Role::Button).click_label("Show the replies"))
+			.ripple(self.scheme.on_surface.alpha(0.1))
+			.on_click(move |_, window, cx| {
+				cx.stop_propagation();
+				open_thread(&id, window, cx);
+			})
+			.child(quote)
+			.into_any_element()
 	}
 
 	fn private_text(&self, notice: &PrivateNotice) -> AnyElement {
@@ -489,6 +513,12 @@ impl MessageLook<'_> {
 	/// The length of a picture that is `factor` times as tall as the text.
 	fn scaled(&self, factor: f32) -> Pixels {
 		px(self.font_size() * self.font_scale * factor)
+	}
+
+	/// How far the middle of the first line of a row is from its top.
+	pub fn first_line_middle(&self) -> Pixels {
+		let line = self.font_size() * self.font_scale * LINE_HEIGHT;
+		px(self.preferences.message_spacing / 2. + line / 2.)
 	}
 
 	fn font_size(&self) -> f32 {

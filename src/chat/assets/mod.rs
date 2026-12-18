@@ -9,7 +9,7 @@ mod store;
 mod worn_badges;
 
 pub use channel::{BadgeImage, ChannelAssets, EmoteSet, emote_url};
-pub use chat_assets::{ChatAssets, EmoteCategory};
+pub use chat_assets::{ChatAssets, EmoteCategory, EmoteList};
 pub use emote::{ChatEmote, Provider};
 pub use providers::Providers;
 pub use store::ChatAssetStore;

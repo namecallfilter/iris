@@ -291,7 +291,7 @@ impl ChatSide {
 		cx.notify();
 	}
 
-	fn options(&self) -> ChatOptions {
+	fn options(&self, cx: &App) -> ChatOptions {
 		let live = match &self.chat {
 			Chat::Live { chat, .. } => {
 				let state = chat.state();
@@ -299,6 +299,7 @@ impl ChatSide {
 				Some(LiveOptions {
 					chips: room_mode_chips(&state.modes),
 					can_reconnect: state.status != ChatStatus::Unavailable,
+					has_rules: !self.panel.read(cx).rules(cx).is_empty(),
 				})
 			}
 			Chat::Replay(_) => None,
@@ -322,6 +323,12 @@ impl ChatSide {
 				}
 			}
 			ChatOption::Chatters => return self.open_chatters(cx),
+			ChatOption::Rules => {
+				// The rules take the place of the options, as the chatters do.
+				self.sheet = None;
+				self.panel.update(cx, ChatPanel::show_rules);
+				return cx.notify();
+			}
 			ChatOption::Settings => cx.emit(ChatSideEvent::Settings),
 		}
 		self.hide_options(cx);
@@ -402,7 +409,7 @@ impl Render for ChatSide {
 			Sheet::Chatters(sheet) => sheet.clone().into_any_element(),
 			Sheet::Options(state) => {
 				let pick = cx.listener(|this, option: &ChatOption, _, cx| this.pick(*option, cx));
-				let options = self.options();
+				let options = self.options(cx);
 				let on_pick =
 					move |option, window: &mut Window, cx: &mut App| pick(&option, window, cx);
 				chat_options_sheet(state, &options, on_pick, Self::closes_sheet(cx), window, cx)

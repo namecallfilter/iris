@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::phone::{Phone, stream, video};
 use super::told;
 use crate::api::test_server::{Reply, Request};
 use crate::chat::mock_twitch::MockSocket;
-use crate::chat::test_room::{operation, wait};
+use crate::chat::test_room::{chat_access, operation, wait};
 use crate::engagement::tests::poll;
 use crate::player::PlayerScreenEvent;
 
@@ -215,9 +215,27 @@ fn the_options_of_a_live_chat_tell_its_room_modes_and_connect_it_anew() {
 	] {
 		assert!(phone.says(option), "{option}");
 	}
+	assert!(!phone.says("Chat rules"));
 	phone.tap("Reconnect");
 	let _irc = wait(phone.chat.join());
 	assert!(phone.tagged("chat-options").is_none());
+}
+
+#[test]
+fn the_rules_of_a_live_chat_are_among_its_options() {
+	let mut phone = Phone::chatting(|request| chat_access(request, &["Be kind."], &Value::Null));
+	phone.watch(stream());
+	phone.plays();
+	let _irc = phone.join_chat();
+	phone.tap("Chat options");
+	phone.until_says("Chat rules");
+	phone.tap("Chat rules");
+	assert!(phone.tagged("chat-options").is_none());
+	assert!(phone.says("1.") && phone.says("Be kind."));
+	phone.tap("Okay, Got It!");
+	assert!(!phone.says("Be kind."));
+	let accepted = phone.preferences_now().accepted_chat_rules;
+	assert!(accepted.contains("id-viewer", "1"));
 }
 
 #[test]

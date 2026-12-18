@@ -1,5 +1,5 @@
-//! Whether the signed-in user may write in a room that only followers or subscribers can, and the
-//! sheets that tell them why not and what to do about it.
+//! Whether the signed-in user may write in a room that only followers or subscribers can, or whose
+//! rules they have yet to accept, and the sheets that tell them why not and what to do about it.
 
 use std::time::Duration;
 
@@ -7,7 +7,7 @@ use gpui::android::{AccessibleElement, LiveRegion, Role};
 use gpui::components::{Button, ModalBottomSheet, SheetState, Theme, TypeStyleExt};
 use gpui::material_symbols::{FAVORITE, STAR};
 use gpui::prelude::*;
-use gpui::{AnyElement, Entity, ReadGlobal, SharedString, Task, Window, div};
+use gpui::{AnyElement, App, Entity, ReadGlobal, SharedString, Subscription, Task, Window, div};
 use jiff::Timestamp;
 
 use super::super::ChatStatus;
@@ -16,14 +16,17 @@ use super::super::live::AccountStatus;
 use super::composer::Room;
 use super::handlers::TextHandler;
 use super::notice_text::duration_text;
+use super::rules_sheet::rules_sheet;
 use crate::api::{ApiError, ChatAccess, ChatRoom, FollowUser, TwitchClient};
+use crate::settings::PreferencesStore;
 use crate::ui::{color_scheme, spacing};
 
-/// A room mode that keeps the user from writing.
+/// What keeps the user from writing: a room mode, or the rules of the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
 	Followers,
 	Subscribers,
+	Rules,
 }
 
 /// Whether the signed-in user follows the channel, as far as Twitch has said.
@@ -42,9 +45,16 @@ pub struct ChatGate {
 	client: TwitchClient,
 	channel: Channel,
 	room: Room,
+	/// The signed-in user, by whose ID their acceptance of the rules is kept.
+	viewer_id: Option<String>,
+	/// Keeps the rules that the user accepted.
+	preferences: Entity<PreferencesStore>,
+	_preferences: Subscription,
 	/// What Twitch calls the channel, once it has said.
 	channel_name: Option<String>,
 	following: Following,
+	/// The rules of the chat, once Twitch has said.
+	rules: Vec<String>,
 	is_following: bool,
 	error: Option<SharedString>,
 	sheet: Option<(Gate, Entity<SheetState>)>,
@@ -55,13 +65,22 @@ pub struct ChatGate {
 }
 
 impl ChatGate {
-	pub fn new(client: TwitchClient, channel: Channel, room: Room, cx: &mut Context<Self>) -> Self {
+	/// The gate of the chat of `channel`, as `viewer_id` writes there, which keeps whose rules they
+	/// accepted in `preferences`.
+	pub fn new(
+		client: TwitchClient, channel: Channel, room: Room, viewer_id: Option<String>,
+		preferences: Entity<PreferencesStore>, cx: &mut Context<Self>,
+	) -> Self {
 		let mut gate = Self {
 			client,
 			channel,
 			room,
+			viewer_id,
+			_preferences: cx.observe(&preferences, |_, _, cx| cx.notify()),
+			preferences,
 			channel_name: None,
 			following: Following::Unknown,
+			rules: Vec::new(),
 			is_following: false,
 			error: None,
 			sheet: None,
@@ -88,33 +107,33 @@ impl ChatGate {
 	}
 
 	fn take_in(&mut self, cx: &mut Context<Self>) {
-		let modes = self.room.modes;
-		let is_gated = modes.followers_only.is_some() || modes.is_subscribers_only;
-		if is_gated && self.following == Following::Unknown && self.applies() {
+		if self.is_writing() && self.following == Following::Unknown {
 			self.load(cx);
 		}
 		self.tick(cx);
 	}
 
-	/// The room mode that keeps the user from writing at `now`, if one does. A user whose standing
-	/// is not known yet may try.
-	pub fn blocks(&self, now: Timestamp) -> Option<Gate> {
-		if !self.applies() {
+	/// What keeps the user from writing at `now`, if anything does. A user whose standing or the
+	/// rules are not known yet may try.
+	pub fn blocks(&self, now: Timestamp, cx: &App) -> Option<Gate> {
+		if !self.is_writing() {
 			return None;
 		}
-		let modes = self.room.modes;
-		if modes.is_subscribers_only && !self.room.standing.is_subscriber {
-			return Some(Gate::Subscribers);
-		}
-		let follow_age = modes.followers_only?;
-		match self.following {
-			Following::Unknown | Following::Loading => None,
-			Following::No => Some(Gate::Followers),
-			Following::Yes(since) => {
-				let wait = since.and_then(|since| left(since, follow_age, now));
-				wait.map(|_| Gate::Followers)
+		let Room {
+			modes, standing, ..
+		} = self.room;
+		if !standing.is_exempt {
+			if modes.is_subscribers_only && !standing.is_subscriber {
+				return Some(Gate::Subscribers);
+			}
+			if let Some(follow_age) = modes.followers_only
+				&& self.waits_to_follow(follow_age, now)
+			{
+				return Some(Gate::Followers);
 			}
 		}
+		let has_rules = !self.rules.is_empty() && !self.has_accepted_rules(cx);
+		has_rules.then_some(Gate::Rules)
 	}
 
 	/// Shows why `gate` keeps the user from writing.
@@ -126,15 +145,26 @@ impl ChatGate {
 		cx.notify();
 	}
 
-	/// Whether the room modes hold back the user as they are in the chat.
-	fn applies(&self) -> bool {
-		let Room {
-			status,
-			account,
-			standing,
-			..
-		} = self.room;
-		status == ChatStatus::Connected && account == AccountStatus::SignedIn && !standing.is_exempt
+	/// The rules of the chat, as far as Twitch has said.
+	pub fn rules(&self) -> &[String] {
+		&self.rules
+	}
+
+	/// Whether the user is in the chat to write.
+	fn is_writing(&self) -> bool {
+		self.room.status == ChatStatus::Connected && self.room.account == AccountStatus::SignedIn
+	}
+
+	/// Whether the user has yet to follow the channel for `follow_age` at `now`, as far as Twitch
+	/// has said.
+	fn waits_to_follow(&self, follow_age: Duration, now: Timestamp) -> bool {
+		match self.following {
+			Following::Unknown | Following::Loading => false,
+			Following::No => true,
+			Following::Yes(since) => {
+				since.is_some_and(|since| left(since, follow_age, now).is_some())
+			}
+		}
 	}
 
 	fn load(&mut self, cx: &mut Context<Self>) {
@@ -151,19 +181,47 @@ impl ChatGate {
 		self.following = match loaded {
 			Ok(ChatRoom {
 				channel_name,
-				own: Some(own),
+				rules,
+				own,
 				..
 			}) => {
 				self.channel_name = Some(channel_name);
-				own.follower
-					.map_or(Following::No, |follow| Following::Yes(follow.followed_at))
+				self.rules = rules;
+				own.map_or(Following::Unknown, |own| {
+					own.follower
+						.map_or(Following::No, |follow| Following::Yes(follow.followed_at))
+				})
 			}
-			Ok(ChatRoom { own: None, .. }) => Following::Unknown,
 			Err(error) => {
-				log::warn!("loading whether the user follows the channel failed: {error}");
+				log::warn!("loading what the user is in the chat failed: {error}");
 				Following::Unknown
 			}
 		};
+		self.tick(cx);
+		cx.notify();
+	}
+
+	fn has_accepted_rules(&self, cx: &App) -> bool {
+		let accepted = &self.preferences.read(cx).preferences().accepted_chat_rules;
+		let viewer_id = self.viewer_id.as_deref();
+		viewer_id.is_some_and(|viewer_id| accepted.contains(viewer_id, &self.channel.id))
+	}
+
+	fn accept_rules(&mut self, cx: &mut Context<Self>) {
+		self.sheet = None;
+		if let Some(viewer_id) = &self.viewer_id {
+			let channel_id = &self.channel.id;
+			self.preferences.update(cx, |store, cx| {
+				store.update(
+					|preferences| {
+						preferences
+							.accepted_chat_rules
+							.insert(viewer_id, channel_id);
+					},
+					cx,
+				);
+			});
+		}
 		self.tick(cx);
 		cx.notify();
 	}
@@ -198,11 +256,13 @@ impl ChatGate {
 	}
 
 	/// Has the gate tell when the user has followed long enough, every second while the sheet shows
-	/// the wait, and closes the sheet once nothing holds them back.
+	/// the wait, and closes the sheet of a room mode once that no longer holds them back. The rules
+	/// stay until the user is done reading them.
 	fn tick(&mut self, cx: &mut Context<Self>) {
 		let now = Timestamp::now();
-		let gate = self.blocks(now);
-		if gate.is_none() {
+		let gate = self.blocks(now, cx);
+		let shown = self.sheet.as_ref().map(|(shown, _)| *shown);
+		if shown.is_some_and(|shown| shown != Gate::Rules && gate != Some(shown)) {
 			self.sheet = None;
 		}
 		let remaining = match (self.following, self.room.modes.followers_only) {
@@ -234,64 +294,76 @@ impl ChatGate {
 		self.channel_name.as_deref().unwrap_or(&self.channel.login)
 	}
 
-	/// What the sheet of `gate` says, and the button that does something about it.
-	fn content(&self, gate: Gate, cx: &Context<Self>) -> (&'static str, String, Option<Button>) {
+	/// What the sheet of a room for subscribers says, and the button that subscribes.
+	fn subscribers_content(&self) -> (&'static str, String, Option<Button>) {
 		let channel = self.channel_name();
-		match gate {
-			Gate::Subscribers => {
-				let open_url = self.on_open_url.clone();
-				let url = format!("https://www.twitch.tv/subs/{}", self.channel.login);
-				let subscribe = open_url.map(|open_url| {
-					Button::filled("subscribe", "Subscribe")
-						.icon(STAR.svg())
-						.on_click(move |_, window, cx| open_url(&url, window, cx))
-				});
-				let text = format!(
-					"Only {channel}'s subscribers can chat right now. Subscribe to join in."
-				);
-				("Subscribers-Only Chat", text, subscribe)
+		let open_url = self.on_open_url.clone();
+		let url = format!("https://www.twitch.tv/subs/{}", self.channel.login);
+		let subscribe = open_url.map(|open_url| {
+			Button::filled("subscribe", "Subscribe")
+				.icon(STAR.svg())
+				.on_click(move |_, window, cx| open_url(&url, window, cx))
+		});
+		let text =
+			format!("Only {channel}'s subscribers can chat right now. Subscribe to join in.");
+		("Subscribers-Only Chat", text, subscribe)
+	}
+
+	/// What the sheet of a room for followers says, and the button that follows.
+	fn followers_content(&self, cx: &Context<Self>) -> (&'static str, String, Option<Button>) {
+		let channel = self.channel_name();
+		let follow_age = self.room.modes.followers_only.unwrap_or_default();
+		let wait = match self.following {
+			Following::Yes(Some(since)) => left(since, follow_age, Timestamp::now()),
+			_ => None,
+		};
+		let text = match wait {
+			Some(wait) => format!(
+				"You need to be a follower for {} to chat, and you have {} left.",
+				duration_text(follow_age),
+				clock(wait)
+			),
+			None if follow_age.is_zero() => {
+				format!("You need to be a follower of {channel} to chat.")
 			}
-			Gate::Followers => {
-				let follow_age = self.room.modes.followers_only.unwrap_or_default();
-				let wait = match self.following {
-					Following::Yes(Some(since)) => left(since, follow_age, Timestamp::now()),
-					_ => None,
-				};
-				let text = match wait {
-					Some(wait) => format!(
-						"You need to be a follower for {} to chat, and you have {} left.",
-						duration_text(follow_age),
-						clock(wait)
-					),
-					None if follow_age.is_zero() => {
-						format!("You need to be a follower of {channel} to chat.")
-					}
-					None => format!(
-						"You need to be a follower of {channel} for {} to chat.",
-						duration_text(follow_age)
-					),
-				};
-				let label = if self.is_following {
-					"Following…"
-				} else {
-					"Follow"
-				};
-				let follow = (self.following == Following::No).then(|| {
-					Button::filled("follow", label)
-						.icon(FAVORITE.svg())
-						.disabled(self.is_following)
-						.on_click(cx.listener(|this, _, _, cx| this.follow(cx)))
-				});
-				("Followers-Only Chat", text, follow)
-			}
-		}
+			None => format!(
+				"You need to be a follower of {channel} for {} to chat.",
+				duration_text(follow_age)
+			),
+		};
+		let label = if self.is_following {
+			"Following…"
+		} else {
+			"Follow"
+		};
+		let follow = (self.following == Following::No).then(|| {
+			Button::filled("follow", label)
+				.icon(FAVORITE.svg())
+				.disabled(self.is_following)
+				.on_click(cx.listener(|this, _, _, cx| this.follow(cx)))
+		});
+		("Followers-Only Chat", text, follow)
 	}
 
 	fn sheet(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
 		let (gate, state) = self.sheet.as_ref()?;
+		let close = cx.listener(|this: &mut Self, (): &(), _, cx| {
+			this.sheet = None;
+			cx.notify();
+		});
+		let close = move |window: &mut Window, cx: &mut App| close(&(), window, cx);
+		let (title, text, action) = match gate {
+			Gate::Rules => {
+				let accept = cx.listener(|this: &mut Self, (): &(), _, cx| this.accept_rules(cx));
+				let accept = move |window: &mut Window, cx: &mut App| accept(&(), window, cx);
+				let sheet = rules_sheet(state, &self.rules, accept, close, window, cx);
+				return Some(sheet.into_any_element());
+			}
+			Gate::Subscribers => self.subscribers_content(),
+			Gate::Followers => self.followers_content(cx),
+		};
 		let scheme = color_scheme(window, cx);
 		let typography = &Theme::global(cx).typography;
-		let (title, text, action) = self.content(*gate, cx);
 		let error = self.error.clone().map(|error| {
 			div()
 				.accessibility(|error| error.live_region(LiveRegion::Polite))
@@ -299,35 +371,33 @@ impl ChatGate {
 				.text_color(scheme.error)
 				.child(error)
 		});
-		let close = cx.listener(|this: &mut Self, _: &_, _, cx| {
-			this.sheet = None;
-			cx.notify();
-		});
-		let sheet = ModalBottomSheet::new(state, close).pane_title(title).child(
-			div()
-				.test_tag("chat-gate")
-				.flex()
-				.flex_col()
-				.gap(spacing::MD)
-				.px(spacing::XXL)
-				.pb(spacing::XXL)
-				.child(
-					div()
-						.type_style(typography.title_large)
-						.text_color(scheme.on_surface)
-						.accessibility(|title| title.role(Role::Heading))
-						.child(title),
-				)
-				.child(
-					div()
-						.accessibility(|text| text.live_region(LiveRegion::Polite))
-						.type_style(typography.body_large)
-						.text_color(scheme.on_surface_variant)
-						.child(text),
-				)
-				.children(error)
-				.children(action.map(|action| div().pt(spacing::SM).child(action))),
-		);
+		let sheet = ModalBottomSheet::new(state, move |_, window, cx| close(window, cx))
+			.pane_title(title)
+			.child(
+				div()
+					.test_tag("chat-gate")
+					.flex()
+					.flex_col()
+					.gap(spacing::MD)
+					.px(spacing::XXL)
+					.pb(spacing::XXL)
+					.child(
+						div()
+							.type_style(typography.title_large)
+							.text_color(scheme.on_surface)
+							.accessibility(|title| title.role(Role::Heading))
+							.child(title),
+					)
+					.child(
+						div()
+							.accessibility(|text| text.live_region(LiveRegion::Polite))
+							.type_style(typography.body_large)
+							.text_color(scheme.on_surface_variant)
+							.child(text),
+					)
+					.children(error)
+					.children(action.map(|action| div().pt(spacing::SM).child(action))),
+			);
 		Some(sheet.into_any_element())
 	}
 }
