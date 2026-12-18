@@ -1,12 +1,16 @@
 //! The chat beside the player, and what the user does there.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
 
 use super::phone::{Phone, stream, video};
+use super::told;
 use crate::api::test_server::{Reply, Request};
+use crate::chat::mock_twitch::MockSocket;
 use crate::chat::test_room::{operation, wait};
 use crate::engagement::tests::poll;
 use crate::player::PlayerScreenEvent;
@@ -51,7 +55,8 @@ fn twitch_with_bob(request: &Request) -> Option<Reply> {
 
 /// Opens the card of Bob from the chatters of the channel.
 fn open_bob(phone: &mut Phone) {
-	phone.tap("Who is in the chat");
+	phone.tap("Chat options");
+	phone.tap("Chatters");
 	phone.until_says("bob");
 	phone.tap("bob");
 	phone.until_says("Account created · March 5, 2019");
@@ -156,7 +161,9 @@ fn the_polls_of_a_live_channel_show_over_its_chat() {
 	phone.plays();
 	assert!(!phone.says("Next game?"));
 	assert!(phone.says("Chat replay"));
-	assert!(!phone.has("Who is in the chat"));
+	phone.tap("Chat options");
+	assert!(phone.says("Refresh emotes and badges"));
+	assert!(!phone.says("Chatters") && !phone.says("Reconnect"));
 }
 
 #[test]
@@ -178,4 +185,154 @@ fn another_account_watches_the_video_again_from_where_it_was() {
 	assert!(phone.tagged("vod-title").is_some());
 	assert!(phone.says("--:--"), "the video is loaded again");
 	assert!(phone.says("1:00"), "from where it was");
+}
+
+/// Has Bob write `text` in the chat.
+fn bob_says(irc: &mut MockSocket, id: &str, text: &str) {
+	let line = format!(
+		"@id={id};user-id=5;display-name=Bob;tmi-sent-ts=1000 :bob!b@b PRIVMSG #channel :{text}\r\n"
+	);
+	wait(irc.send(&line));
+}
+
+#[test]
+fn the_options_of_a_live_chat_tell_its_room_modes_and_connect_it_anew() {
+	let mut phone = Phone::watching_stream();
+	let mut irc = phone.join_chat();
+	wait(irc.send("@room-id=1;slow=30;emote-only=1 :tmi.twitch.tv ROOMSTATE #channel\r\n"));
+	phone.until_says("Slow mode · 30s");
+
+	phone.tap("Chat options");
+	assert!(phone.tagged("chat-options-modes").is_some());
+	let emotes_only = phone.host.app.all(|view| view.text == "Emotes only");
+	assert_eq!(emotes_only.len(), 2, "under the chat and over its options");
+	for option in [
+		"Chat only",
+		"Refresh emotes and badges",
+		"Reconnect",
+		"Chatters",
+		"Settings",
+	] {
+		assert!(phone.says(option), "{option}");
+	}
+	phone.tap("Reconnect");
+	let _irc = wait(phone.chat.join());
+	assert!(phone.tagged("chat-options").is_none());
+}
+
+#[test]
+fn the_emotes_and_badges_of_the_chat_can_be_loaded_again() {
+	let loads = Arc::new(AtomicUsize::new(0));
+	let counted = Arc::clone(&loads);
+	let mut phone = Phone::with_twitch(move |request| {
+		if operation(request) == "ChatAssets" {
+			counted.fetch_add(1, Ordering::SeqCst);
+		}
+		None
+	});
+	phone.watch(stream());
+	phone.plays();
+	let _irc = phone.join_chat();
+	phone.until("the emotes' loading", |_| loads.load(Ordering::SeqCst) > 0);
+	let loaded = loads.load(Ordering::SeqCst);
+	phone.host.take_calls();
+	phone.tap("Chat options");
+	phone.tap("Refresh emotes and badges");
+	phone.until("the emotes' loading again", |_| {
+		loads.load(Ordering::SeqCst) > loaded
+	});
+	let toasts = phone.host.calls("show_toast");
+	assert_eq!(toasts[0]["text"], "Reloading emotes and badges");
+}
+
+#[test]
+fn the_settings_are_a_tap_away_from_the_chat() {
+	let mut phone = Phone::watching_stream();
+	let _irc = phone.join_chat();
+	phone.tap("Chat options");
+	phone.tap("Settings");
+	assert_eq!(phone.take_events(), [PlayerScreenEvent::OpenSettings]);
+	assert!(phone.tagged("mini-player").is_some());
+}
+
+#[test]
+fn the_chat_can_have_the_screen_while_the_video_waits() {
+	let mut phone = Phone::watching_stream();
+	let _irc = phone.join_chat();
+	phone.prefer(|preferences| {
+		preferences.chat.auto_sync = false;
+		preferences.chat.manual_delay_seconds = 5.;
+	});
+	assert!(phone.says("Delay · 5.0s"));
+	let video = phone.video();
+	phone.host.take_calls();
+
+	phone.tap("Chat options");
+	phone.tap("Chat only");
+	assert!(phone.tagged("chat-only-header").is_some());
+	assert_eq!(phone.video(), video, "the video keeps its view");
+	assert_eq!(
+		told(&mut phone, "set_playing").last().unwrap()["playing"],
+		false
+	);
+	assert!(!phone.says("Delay · 5.0s"), "no video waits");
+	phone.turn(true);
+	assert_eq!(told(&mut phone, "set_fullscreen"), [json!(null); 0]);
+	assert!(phone.tagged("chat-only-header").is_some());
+
+	phone.tap("Chat options");
+	phone.tap("Show video");
+	assert!(phone.tagged("chat-only-header").is_none());
+	assert_eq!(phone.video(), video);
+	assert_eq!(phone.host.calls("set_fullscreen"), [
+		&json!({"fullscreen": true})
+	]);
+	assert_eq!(
+		told(&mut phone, "set_playing").last().unwrap()["playing"],
+		true
+	);
+	phone.turn(false);
+	assert!(phone.says("Delay · 5.0s"));
+}
+
+#[test]
+fn a_stream_that_ended_leaves_the_chat_the_screen() {
+	let mut phone = Phone::watching_stream();
+	let _irc = phone.join_chat();
+	phone.tap("Chat options");
+	phone.tap("Chat only");
+	phone.player_tells(&json!({"state": "ended"}));
+	phone.tap("Chat options");
+	assert!(phone.says("Show video"));
+	assert!(
+		phone.screen().taps("Show video").is_none(),
+		"there is no video"
+	);
+}
+
+#[test]
+fn the_chat_follows_the_latest_message_where_the_phone_shows_it_anew() {
+	let mut phone = Phone::watching_stream();
+	let mut irc = phone.join_chat();
+	bob_says(&mut irc, "1", "one");
+	phone.until_says("Bob: one");
+	// What the host tells of the list as it lays out the screen for its new size.
+	phone.screen().scroll(0..1);
+	bob_says(&mut irc, "2", "two");
+	phone.until("the jump to the latest message", |phone| {
+		phone.tagged("jump-to-latest").is_some()
+	});
+
+	phone.turn(true);
+	phone.tap("Show chat");
+	assert!(phone.tagged("jump-to-latest").is_none());
+	bob_says(&mut irc, "3", "three");
+	phone.until_says("Bob: three");
+	assert!(phone.tagged("jump-to-latest").is_none());
+
+	phone.screen().scroll(0..1);
+	phone.turn(false);
+	bob_says(&mut irc, "4", "four");
+	phone.until_says("Bob: four");
+	assert!(phone.tagged("jump-to-latest").is_none());
 }

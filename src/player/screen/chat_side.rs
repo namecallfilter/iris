@@ -1,35 +1,49 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::android::{AccessibleElement, AppExt, Role};
-use gpui::components::{IconButton, TypeStyleExt};
-use gpui::material_symbols::GROUP;
+use gpui::android::{AccessibleElement, AppExt, ToastDuration};
+use gpui::components::SheetState;
 use gpui::prelude::*;
 use gpui::{
-	App, Div, Entity, EventEmitter, Result, SharedString, Stateful, Task, Window, div, px, relative,
+	App, Div, Entity, EventEmitter, Result, SharedString, Stateful, Task, Window, div, relative,
 };
 use tokio::sync::watch;
 
+use super::chat_options::{ChatOption, ChatOptions, LiveOptions, VideoOption, chat_options_sheet};
 use super::chats::Chats;
 use super::watching::Show;
 use crate::api::{ChatUser, TwitchClient};
-use crate::chat::{Channel, ChatAccount, ChatHistory, ChatPanel, LiveChat, VodChat};
+use crate::chat::{
+	Channel, ChatAccount, ChatAssetStore, ChatHistory, ChatPanel, ChatStatus, ChatVideo, LiveChat,
+	VodChat, room_mode_chips,
+};
 use crate::engagement::{
 	ChannelPointsBonusButton, EngagementChannel, MilestoneShareBanner, PollCard, PredictionCard,
 };
 use crate::moderation::{BlockedUsersSet, ChatUserCard, ChattersSheet};
-use crate::ui::{StreamChannel, color_scheme, spacing, typography};
+use crate::ui::{StreamChannel, color_scheme, spacing};
 
 /// The chat of what the user watches, with what they can do in the channel, and who a chatter is or
 /// who is there over it.
 pub(super) struct ChatSide {
 	client: TwitchClient,
 	blocked: Entity<BlockedUsersSet>,
+	assets: ChatAssetStore,
 	channel_id: SharedString,
 	channel_login: SharedString,
 	chat: Chat,
 	panel: Entity<ChatPanel>,
+	playback: Playback,
 	sheet: Option<Sheet>,
+	/// Takes away the options once they are hidden.
+	options_closing: Task<()>,
+}
+
+/// What the player shows along with the chat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Playback {
+	pub video: ChatVideo,
+	pub video_option: VideoOption,
 }
 
 enum Chat {
@@ -56,6 +70,7 @@ enum Sheet {
 		_messages: Task<()>,
 	},
 	Chatters(Entity<ChattersSheet>),
+	Options(Entity<SheetState>),
 }
 
 /// The screen that the user wants to go to from the chat.
@@ -64,6 +79,8 @@ pub(super) enum ChatSideEvent {
 	Channel(SharedString),
 	Report(SharedString),
 	Login,
+	ToggleChatOnly,
+	Settings,
 }
 
 impl EventEmitter<ChatSideEvent> for ChatSide {}
@@ -153,11 +170,14 @@ impl ChatSide {
 		Self {
 			client: chats.client.clone(),
 			blocked: chats.blocked.clone(),
+			assets: chats.assets.clone(),
 			channel_id: shown.id.clone(),
 			channel_login: shown.login.clone(),
 			chat,
 			panel,
+			playback: Playback::default(),
 			sheet: None,
+			options_closing: Task::ready(()),
 		}
 	}
 
@@ -168,6 +188,7 @@ impl ChatSide {
 	) -> Entity<ChatPanel> {
 		let open_user = cx.listener(|this, login: &str, _, cx| this.open_user(login, cx));
 		let open_login = Self::emits(|| ChatSideEvent::Login, cx);
+		let open_options = cx.listener(|this, (): &(), _, cx| this.open_options(cx));
 		let blocked = chats.blocked.clone();
 		cx.new(|cx| {
 			make(cx)
@@ -175,6 +196,7 @@ impl ChatSide {
 				.on_tap_username(open_user)
 				.on_open_url(|url, _, cx| cx.open_custom_tab(url), cx)
 				.on_open_login(open_login, cx)
+				.on_open_options(move |window, cx| open_options(&(), window, cx), cx)
 		})
 	}
 
@@ -190,6 +212,24 @@ impl ChatSide {
 		if let Chat::Replay(chat) = &self.chat {
 			chat.set_position(position);
 		}
+	}
+
+	/// Has the chat go along with what the player shows.
+	pub fn set_playback(&mut self, playback: Playback, cx: &mut Context<Self>) {
+		if self.playback == playback {
+			return;
+		}
+		self.playback = playback;
+		self.panel
+			.update(cx, |panel, cx| panel.set_video(playback.video, cx));
+		if matches!(self.sheet, Some(Sheet::Options(_))) {
+			cx.notify();
+		}
+	}
+
+	/// Has the chat start at its latest message, where the player shows it anew.
+	pub fn show_anew(&mut self, cx: &mut Context<Self>) {
+		self.panel.update(cx, ChatPanel::show_anew);
 	}
 
 	/// Whether the card of the user whose login is `login` is open.
@@ -244,41 +284,71 @@ impl ChatSide {
 		cx.notify();
 	}
 
+	fn open_options(&mut self, cx: &mut Context<Self>) {
+		let sheet = cx.new(|cx| SheetState::new(cx).skip_partially_expanded());
+		self.sheet = Some(Sheet::Options(sheet));
+		cx.notify();
+	}
+
+	fn options(&self) -> ChatOptions {
+		let live = match &self.chat {
+			Chat::Live { chat, .. } => {
+				let state = chat.state();
+				let state = state.borrow();
+				Some(LiveOptions {
+					chips: room_mode_chips(&state.modes),
+					can_reconnect: state.status != ChatStatus::Unavailable,
+				})
+			}
+			Chat::Replay(_) => None,
+		};
+		ChatOptions {
+			video: self.playback.video_option,
+			live,
+		}
+	}
+
+	fn pick(&mut self, option: ChatOption, cx: &mut Context<Self>) {
+		match option {
+			ChatOption::ToggleChatOnly => cx.emit(ChatSideEvent::ToggleChatOnly),
+			ChatOption::RefreshAssets => {
+				self.assets.refresh();
+				cx.show_toast("Reloading emotes and badges", ToastDuration::Short);
+			}
+			ChatOption::Reconnect => {
+				if let Chat::Live { chat, .. } = &self.chat {
+					chat.reconnect();
+				}
+			}
+			ChatOption::Chatters => return self.open_chatters(cx),
+			ChatOption::Settings => cx.emit(ChatSideEvent::Settings),
+		}
+		self.hide_options(cx);
+	}
+
+	fn hide_options(&mut self, cx: &mut Context<Self>) {
+		let Some(Sheet::Options(sheet)) = &self.sheet else {
+			return;
+		};
+		let hidden = sheet.update(cx, SheetState::hide);
+		self.options_closing = cx.spawn(async move |this, cx| {
+			hidden.await;
+			// The sheet is gone along with the chat.
+			let _ = this.update(cx, |this, cx| {
+				if matches!(this.sheet, Some(Sheet::Options(_))) {
+					this.sheet = None;
+					cx.notify();
+				}
+			});
+		});
+	}
+
 	fn closes_sheet(cx: &Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
 		let close = cx.listener(|this, (): &(), _, cx| {
 			this.sheet = None;
 			cx.notify();
 		});
 		move |window, cx| close(&(), window, cx)
-	}
-
-	fn toolbar(&self, cx: &Context<Self>) -> Div {
-		let toolbar = div()
-			.flex()
-			.flex_none()
-			.items_center()
-			.gap(spacing::SM)
-			.min_h(px(48.))
-			.pl(spacing::LG)
-			.pr(spacing::XS);
-		let title = |title: &'static str| {
-			div()
-				.flex_1()
-				.min_w_0()
-				.type_style(typography::STATUS)
-				.accessibility(|title| title.role(Role::Heading))
-				.child(title)
-		};
-		match &self.chat {
-			Chat::Live { engagement, .. } => toolbar
-				.child(title("Chat"))
-				.child(engagement.bonus.clone())
-				.child(
-					IconButton::standard("chatters", "Who is in the chat", GROUP.svg())
-						.on_click(cx.listener(|this, _, _, cx| this.open_chatters(cx))),
-				),
-			Chat::Replay(_) => toolbar.child(title("Chat replay")),
-		}
 	}
 
 	/// What the viewers of a live channel can take part in, which scrolls rather than leaving no
@@ -296,6 +366,7 @@ impl ChatSide {
 			.max_h(relative(0.5))
 			.px(spacing::SM)
 			.overflow_y_scroll()
+			.child(engagement.bonus.clone())
 			.child(engagement.poll.clone())
 			.child(engagement.prediction.clone())
 			.child(engagement.milestone.clone());
@@ -328,6 +399,14 @@ impl Render for ChatSide {
 		let sheet = self.sheet.as_ref().map(|sheet| match sheet {
 			Sheet::User { card, .. } => card.clone().into_any_element(),
 			Sheet::Chatters(sheet) => sheet.clone().into_any_element(),
+			Sheet::Options(state) => {
+				let pick = cx.listener(|this, option: &ChatOption, _, cx| this.pick(*option, cx));
+				let options = self.options();
+				let on_pick =
+					move |option, window: &mut Window, cx: &mut App| pick(&option, window, cx);
+				chat_options_sheet(state, &options, on_pick, Self::closes_sheet(cx), window, cx)
+					.into_any_element()
+			}
 		});
 		div()
 			.test_tag("chat")
@@ -336,7 +415,6 @@ impl Render for ChatSide {
 			.size_full()
 			.bg(scheme.background)
 			.text_color(scheme.on_background)
-			.child(self.toolbar(cx))
 			.children(self.cards())
 			.child(div().flex_1().min_h_0().child(self.panel.clone()))
 			.children(sheet)

@@ -3,33 +3,34 @@ use std::time::Duration;
 
 use gpui::android::{
 	AccessibleElement, AppExt, BackHandlingElement, Bound, Drag, DragEnded, DrivenElement,
-	DrivenValue, KeyboardAvoidingElement, MeasuredElement, SafeAreaElement, ScreenOrientation,
-	Sides, WindowExt,
+	DrivenValue, KeyboardAvoidingElement, MeasuredElement, Role, SafeAreaElement,
+	ScreenOrientation, Sides, WindowExt,
 };
-use gpui::components::Theme;
+use gpui::components::{IconButton, Theme, TypeStyleExt};
 use gpui::prelude::*;
 use gpui::{
-	App, Axis, Bounds, ClickEvent, Div, Entity, EventEmitter, Pixels, ReadGlobal, SharedString,
-	Stateful, Subscription, Window, black, div, px,
+	App, Axis, Bounds, ClickEvent, Div, Entity, EventEmitter, FontWeight, Pixels, ReadGlobal,
+	SharedString, Stateful, Subscription, Window, black, div, px,
 };
 use gpui_android_video::Player;
 
 use super::chat_drawer::ChatDrawer;
-use super::chat_side::{ChatSide, ChatSideEvent};
+use super::chat_options::VideoOption;
+use super::chat_side::{ChatSide, ChatSideEvent, Playback};
 use super::chats::{Chats, tell_block_failed};
 use super::is_landscape;
 use super::mini_player::{PADDING, bar_height, mini_player};
-use super::overlay::{Overlay, OverlayEvent, headphones};
+use super::overlay::{Overlay, OverlayEvent, headphones, leave};
 use super::seek_bar::SeekBar;
 use super::watching::{Show, Watching};
 use crate::api::{TwitchClient, User};
 use crate::auth::AuthStore;
-use crate::chat::ChatConnector;
+use crate::chat::{ChatConnector, ChatVideo};
 use crate::moderation::BlockFailed;
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::{color_scheme, radius, show_system_bar_icons, spacing};
+use crate::ui::{AvatarRing, color_scheme, radius, show_system_bar_icons, spacing, typography};
 
 /// How far the user pulls the upright player down to leave it, if the finger is not flung.
 const PULL_AWAY: Pixels = px(80.);
@@ -49,8 +50,8 @@ pub struct PlayerScreen {
 	watched: Option<Watched>,
 	is_expanded: bool,
 	is_covered: bool,
-	/// Whether the chat is beside a landscape video. Below an upright one it always is.
-	is_chat_open: bool,
+	chat_view: ChatView,
+	chat_place: ChatPlace,
 	shown: Shown,
 	/// How far down the user has pulled the upright player that fills the window, as a part of the
 	/// window's height.
@@ -79,6 +80,28 @@ struct Shown {
 	is_in_picture_in_picture: bool,
 }
 
+/// How the chat shares the screen with the video.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum ChatView {
+	/// Below an upright video, and not beside a landscape one.
+	#[default]
+	Closed,
+	/// Also beside a landscape video.
+	Open,
+	/// In place of the video, which waits.
+	Alone,
+}
+
+/// Where the screen shows the chat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum ChatPlace {
+	#[default]
+	Hidden,
+	Below,
+	Beside,
+	Alone,
+}
+
 /// Where the user wants to go from the player.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerScreenEvent {
@@ -89,6 +112,7 @@ pub enum PlayerScreenEvent {
 	},
 	OpenLogin,
 	OpenReport(SharedString),
+	OpenSettings,
 }
 
 impl EventEmitter<PlayerScreenEvent> for PlayerScreen {}
@@ -154,7 +178,8 @@ impl PlayerScreen {
 			watched: None,
 			is_expanded: false,
 			is_covered: false,
-			is_chat_open: false,
+			chat_view: ChatView::default(),
+			chat_place: ChatPlace::default(),
 			shown: Shown::default(),
 			pull,
 			back,
@@ -197,6 +222,9 @@ impl PlayerScreen {
 		&mut self, show: Show, position: Duration, window: &mut Window, cx: &mut Context<Self>,
 	) {
 		self.chats.close(cx);
+		if self.chat_view == ChatView::Alone {
+			self.chat_view = ChatView::Open;
+		}
 		let program = show.program(position);
 		self.player
 			.update(cx, |player, cx| player.open(program, cx));
@@ -213,7 +241,7 @@ impl PlayerScreen {
 			let (player, preferences) = (self.player.clone(), self.chats.preferences.clone());
 			let mut overlay =
 				Overlay::new(player, watching.clone(), seek_bar, preferences, window, cx);
-			overlay.set_chat_open(self.is_chat_open, cx);
+			overlay.set_chat_open(self.chat_view == ChatView::Open, cx);
 			overlay
 		});
 		self.watched = Some(Watched {
@@ -248,12 +276,63 @@ impl PlayerScreen {
 					ChatSideEvent::Channel(login) => PlayerScreenEvent::OpenChannel(login.clone()),
 					ChatSideEvent::Report(login) => PlayerScreenEvent::OpenReport(login.clone()),
 					ChatSideEvent::Login => PlayerScreenEvent::OpenLogin,
+					ChatSideEvent::Settings => PlayerScreenEvent::OpenSettings,
+					ChatSideEvent::ToggleChatOnly => {
+						let view = if this.chat_view == ChatView::Alone {
+							ChatView::Open
+						} else {
+							ChatView::Alone
+						};
+						return this.set_chat_view(view, window, cx);
+					}
 				};
 				this.go(to, window, cx);
 			});
 			(self.drawer).update(cx, |drawer, cx| drawer.set_chat(Some(chat.clone()), cx));
 			watched.chat = Some((chat, asked));
+			self.tell_chat(cx);
 		}
+	}
+
+	/// Tells the chat what the player shows along with it.
+	fn tell_chat(&self, cx: &mut App) {
+		let Some((chat, _)) = (self.watched.as_ref()).and_then(|watched| watched.chat.as_ref())
+		else {
+			return;
+		};
+		let has_ended = self.shown.state == Some(PlayerState::Ended);
+		let playback = match self.chat_view {
+			ChatView::Alone => Playback {
+				video: ChatVideo::None,
+				video_option: if has_ended {
+					VideoOption::NoVideo
+				} else {
+					VideoOption::ShowVideo
+				},
+			},
+			ChatView::Closed | ChatView::Open => Playback {
+				video: ChatVideo::playing(self.player.read(cx).latency(cx)),
+				video_option: VideoOption::ChatOnly,
+			},
+		};
+		chat.update(cx, |chat, cx| chat.set_playback(playback, cx));
+	}
+
+	/// Shows the chat as `view` has it. A video waits while the chat is alone, and plays on once it
+	/// is not, a live stream from the live edge.
+	fn set_chat_view(&mut self, view: ChatView, window: &mut Window, cx: &mut Context<Self>) {
+		window.blur(cx);
+		let is_alone = view == ChatView::Alone;
+		if (self.chat_view == ChatView::Alone) != is_alone {
+			(self.player).update(cx, |player, cx| player.set_playing(!is_alone, cx));
+		}
+		self.chat_view = view;
+		if let Some(watched) = &self.watched {
+			let is_open = view == ChatView::Open;
+			(watched.overlay).update(cx, |overlay, cx| overlay.set_chat_open(is_open, cx));
+		}
+		self.tell_chat(cx);
+		cx.notify();
 	}
 
 	fn player_changed(&mut self, cx: &mut Context<Self>) {
@@ -280,6 +359,7 @@ impl PlayerScreen {
 			self.shown = shown;
 			cx.notify();
 		}
+		self.tell_chat(cx);
 	}
 
 	/// Opens what the user watches again as the user who is signed in now, as Twitch let only the
@@ -328,8 +408,12 @@ impl PlayerScreen {
 				cx.set_screen_orientation(Some(orientation));
 			}
 			OverlayEvent::ToggleChat => {
-				window.blur(cx);
-				self.set_chat_open(!self.is_chat_open, cx);
+				let view = if self.chat_view == ChatView::Open {
+					ChatView::Closed
+				} else {
+					ChatView::Open
+				};
+				self.set_chat_view(view, window, cx);
 			}
 		}
 	}
@@ -337,7 +421,9 @@ impl PlayerScreen {
 	/// Makes way for the screen that the user wants to go to.
 	fn go(&mut self, to: PlayerScreenEvent, window: &mut Window, cx: &mut Context<Self>) {
 		match to {
-			PlayerScreenEvent::OpenChannel(_) | PlayerScreenEvent::OpenCategory { .. } => {
+			PlayerScreenEvent::OpenChannel(_)
+			| PlayerScreenEvent::OpenCategory { .. }
+			| PlayerScreenEvent::OpenSettings => {
 				self.minimize(window, cx);
 			}
 			PlayerScreenEvent::OpenLogin | PlayerScreenEvent::OpenReport(_) => {
@@ -346,14 +432,6 @@ impl PlayerScreen {
 			}
 		}
 		cx.emit(to);
-	}
-
-	fn set_chat_open(&mut self, is_open: bool, cx: &mut Context<Self>) {
-		self.is_chat_open = is_open;
-		if let Some(watched) = &self.watched {
-			(watched.overlay).update(cx, |overlay, cx| overlay.set_chat_open(is_open, cx));
-		}
-		cx.notify();
 	}
 
 	fn expand(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -398,13 +476,30 @@ impl PlayerScreen {
 			.back_value(&self.back)
 			.bind(&self.back, Bound::scale_x(scale))
 			.bind(&self.back, Bound::scale_y(scale));
+		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
+		if self.chat_view == ChatView::Alone {
+			return root
+				.flex_col()
+				.safe_area_padding_at(Sides::TOP | Sides::LEFT | Sides::RIGHT)
+				.child(video.hidden())
+				.child(self.chat_only_header(watched, cx))
+				.child(
+					div()
+						.flex_1()
+						.min_h_0()
+						.safe_area_padding_at(Sides::BOTTOM)
+						.avoid_keyboard()
+						.children(chat),
+				);
+		}
 		if is_landscape(window) {
 			return root
 				.child(video.flex_1().min_w_0().h_full())
-				.when(self.is_chat_open, |root| root.child(self.drawer.clone()));
+				.when(self.chat_view == ChatView::Open, |root| {
+					root.child(self.drawer.clone())
+				});
 		}
 		let height = window.viewport_size().height;
-		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
 		root.flex_col()
 			.bind(&self.pull, Bound::translate_y([(0., px(0.)), (1., height)]))
 			.safe_area_padding_at(Sides::TOP)
@@ -420,6 +515,86 @@ impl PlayerScreen {
 					.avoid_keyboard()
 					.children(chat),
 			)
+	}
+
+	/// What is over a chat that has the screen to itself: the button that leaves the player, and
+	/// the channel and what it streams, which opens the channel.
+	fn chat_only_header(&self, watched: &Watched, cx: &Context<Self>) -> Div {
+		let (label, icon) = leave(self.chats.preferences.read(cx));
+		let minimize = IconButton::standard("minimize", label, icon.svg())
+			.on_click(cx.listener(|this, _, window, cx| this.minimize(window, cx)));
+		let show = watched.watching.read(cx).show();
+		let title = div()
+			.type_style(typography::STATUS)
+			.truncate()
+			.child(show.title());
+		let channel = show.channel().map(|channel| {
+			let open = cx.listener(|this, _: &ClickEvent, window, cx| {
+				let login = (this.watched.as_ref())
+					.and_then(|watched| watched.watching.read(cx).show().channel())
+					.map(|channel| channel.login.clone());
+				if let Some(login) = login {
+					this.go(PlayerScreenEvent::OpenChannel(login), window, cx);
+				}
+			});
+			let name = channel.name().clone();
+			div()
+				.id("chat-only-channel")
+				.flex()
+				.flex_1()
+				.min_w_0()
+				.items_center()
+				.gap(spacing::MD)
+				.min_h(px(48.))
+				.rounded(radius::MD)
+				.accessibility(|channel| channel.role(Role::Button).click_label("Open the channel"))
+				.on_click(open)
+				.child(AvatarRing::new(name.clone(), px(36.)).image_url(channel.avatar_url.clone()))
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.child(
+							div()
+								.type_style(typography::CARD_NAME)
+								.font_weight(FontWeight::EXTRA_BOLD)
+								.truncate()
+								.child(name),
+						)
+						.child(title),
+				)
+		});
+		div()
+			.test_tag("chat-only-header")
+			.flex()
+			.flex_none()
+			.items_center()
+			.gap(spacing::XS)
+			.min_h(px(64.))
+			.pl(spacing::XS)
+			.pr(spacing::LG)
+			.child(minimize)
+			.children(channel)
+	}
+
+	/// Shows the chat from its latest message each time it moves to another place, or comes back,
+	/// as where the user was in it is not where they would be there.
+	fn place_chat(&mut self, window: &Window, cx: &mut App) {
+		let place = match self.chat_view {
+			_ if !self.is_expanded || self.shown.is_in_picture_in_picture => ChatPlace::Hidden,
+			ChatView::Alone => ChatPlace::Alone,
+			_ if !is_landscape(window) => ChatPlace::Below,
+			ChatView::Open => ChatPlace::Beside,
+			ChatView::Closed => ChatPlace::Hidden,
+		};
+		if self.chat_place == place {
+			return;
+		}
+		self.chat_place = place;
+		let chat = (self.watched.as_ref()).and_then(|watched| watched.chat.as_ref());
+		if let Some((chat, _)) = chat.filter(|_| place != ChatPlace::Hidden) {
+			chat.update(cx, ChatSide::show_anew);
+		}
 	}
 
 	/// The drag that pulls the upright player down a window `height` tall as far as the finger
@@ -449,6 +624,7 @@ impl PlayerScreen {
 	fn fill_screen(&self, window: &mut Window, cx: &App) {
 		let fills_screen = self.is_expanded
 			&& is_landscape(window)
+			&& self.chat_view != ChatView::Alone
 			&& !self.is_covered
 			&& !self.shown.is_in_picture_in_picture;
 		if window.is_fullscreen() != fills_screen {
@@ -464,7 +640,7 @@ impl PlayerScreen {
 			.update(cx, |drawer, cx| drawer.set_chat(None, cx));
 		self.watched = None;
 		self.is_expanded = false;
-		self.is_chat_open = false;
+		self.chat_view = ChatView::default();
 		self.rest(cx);
 		cx.set_screen_orientation(None);
 		cx.notify();
@@ -474,6 +650,7 @@ impl PlayerScreen {
 impl Render for PlayerScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		self.fill_screen(window, cx);
+		self.place_chat(window, cx);
 		let is_alone = self.shown.is_in_picture_in_picture;
 		let root = div().id("player").flex();
 		let Some(watched) = &self.watched else {

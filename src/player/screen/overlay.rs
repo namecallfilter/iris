@@ -11,7 +11,7 @@ use gpui::components::{
 use gpui::material_symbols::{
 	ARROW_BACK, CATEGORY, CHAT, FAST_FORWARD, FULLSCREEN, FULLSCREEN_EXIT, HEADPHONES,
 	KEYBOARD_ARROW_DOWN, PAUSE, PICTURE_IN_PICTURE_ALT, PLAY_ARROW, REFRESH, SETTINGS, SPEED,
-	VISIBILITY,
+	Symbol, VISIBILITY,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -252,11 +252,7 @@ impl Overlay {
 
 	fn header(&self, cx: &Context<Self>) -> Div {
 		let show = self.watching.read(cx).show();
-		let (label, icon) = if self.preferences.read(cx).preferences().playback.mini_player {
-			("Minimize player", KEYBOARD_ARROW_DOWN)
-		} else {
-			("Back", ARROW_BACK)
-		};
+		let (label, icon) = leave(self.preferences.read(cx));
 		let shows_video = self.player.read(cx).quality(cx) != QualitySelection::AudioOnly;
 		let picture_in_picture = shows_video.then(|| {
 			let icon = PICTURE_IN_PICTURE_ALT.svg();
@@ -694,6 +690,16 @@ fn scrim(edge: Edge) -> Div {
 		linear_color_stop(black().opacity(0.6), 0.),
 		linear_color_stop(black().opacity(0.), 1.),
 	))
+}
+
+/// What the button that leaves the player says and shows: that it minimizes the player if the
+/// user wants it in a bar, and that it goes back otherwise.
+pub(super) fn leave(preferences: &PreferencesStore) -> (&'static str, Symbol) {
+	if preferences.preferences().playback.mini_player {
+		("Minimize player", KEYBOARD_ARROW_DOWN)
+	} else {
+		("Back", ARROW_BACK)
+	}
 }
 
 /// A button over the video, whose icon is white in every theme.
