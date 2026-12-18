@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 pub use irc_client::SendError;
 use irc_client::{IrcClient, Outgoing};
-pub use state::{AccountStatus, LiveChatState, Raid, RaidPhase, RoomModes};
-use tokio::sync::{mpsc, oneshot, watch};
+pub use state::{AccountStatus, LiveChatState, Raid, RaidPhase, RoomModes, Standing};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::{join, select};
 
 use super::account::{Channel, ChatAccount};
@@ -35,6 +35,7 @@ const OUTBOX_CAPACITY: usize = 8;
 pub struct LiveChat {
 	state: watch::Receiver<LiveChatState>,
 	outbox: mpsc::Sender<Outgoing>,
+	reconnect: Arc<Notify>,
 	_worker: StopOnDrop,
 }
 
@@ -63,6 +64,8 @@ impl LiveChat {
 		};
 		let (state_sender, state) = watch::channel(LiveChatState::new(status));
 		let (outbox, outgoing) = mpsc::channel(OUTBOX_CAPACITY);
+		let reconnect = Arc::new(Notify::new());
+		let asked = Arc::clone(&reconnect);
 		let (worker, work) = worker::stoppable(async move {
 			let state = &state_sender;
 			let client = IrcClient {
@@ -72,6 +75,7 @@ impl LiveChat {
 				source: &*source,
 				state,
 				outbox: outgoing,
+				reconnect: &asked,
 			};
 			let private_notices = async {
 				if let Some(account) = &account {
@@ -93,6 +97,7 @@ impl LiveChat {
 		let chat = Self {
 			state,
 			outbox,
+			reconnect,
 			_worker: worker,
 		};
 		(chat, work)
@@ -105,6 +110,14 @@ impl LiveChat {
 	#[must_use]
 	pub fn state(&self) -> watch::Receiver<LiveChatState> {
 		self.state.clone()
+	}
+
+	/// Connects to the chat anew at once, also if it waits to try again after a failure. A chat
+	/// that is [`ChatStatus::Unavailable`] stays so.
+	///
+	/// [`ChatStatus::Unavailable`]: super::ChatStatus::Unavailable
+	pub fn reconnect(&self) {
+		self.reconnect.notify_one();
 	}
 
 	/// Sends a message, and waits until Twitch confirms it. It is in the history then.

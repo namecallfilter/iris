@@ -9,7 +9,7 @@ use futures_util::future::{BoxFuture, OptionFuture};
 use jiff::Timestamp;
 use thiserror::Error;
 use tokio::select;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use uuid::Uuid;
 
@@ -23,7 +23,7 @@ use super::super::socket::{ConnectionLost, Dial, Endpoint, Socket};
 use super::super::source::LiveChatSource;
 use super::irc_event::{IrcEvent, UserState};
 use super::irc_line::IrcLine;
-use super::state::{AccountStatus, LiveChatState};
+use super::state::{AccountStatus, LiveChatState, Standing};
 
 const JOIN_LIMIT: Duration = Duration::from_secs(15);
 const CONFIRM_LIMIT: Duration = Duration::from_secs(10);
@@ -71,6 +71,8 @@ pub struct IrcClient<'a> {
 	pub source: &'a dyn LiveChatSource,
 	pub state: &'a watch::Sender<LiveChatState>,
 	pub outbox: mpsc::Receiver<Outgoing>,
+	/// Has the client connect anew at once.
+	pub reconnect: &'a Notify,
 }
 
 /// Why the client is no longer connected.
@@ -78,6 +80,8 @@ enum Ending {
 	Lost,
 	LoginRefused,
 	Suspended,
+	/// The user asked to connect anew.
+	Asked,
 }
 
 impl From<ConnectionLost> for Ending {
@@ -109,8 +113,16 @@ impl IrcClient<'_> {
 				}
 				Ending::LoginRefused | Ending::Lost => {
 					set_status(self.state, ChatStatus::Reconnecting);
-					refusing(&mut self.outbox, sleep(backoff.next_delay())).await;
+					let (delay, asked) = (sleep(backoff.next_delay()), self.reconnect.notified());
+					let waiting = async {
+						select! {
+							() = delay => {}
+							() = asked => {}
+						}
+					};
+					refusing(&mut self.outbox, waiting).await;
 				}
+				Ending::Asked => set_status(self.state, ChatStatus::Reconnecting),
 				Ending::Suspended => {
 					self.state.send_modify(|state| {
 						state.status = ChatStatus::Unavailable;
@@ -150,6 +162,7 @@ struct Connection<'a> {
 	source: &'a dyn LiveChatSource,
 	state: &'a watch::Sender<LiveChatState>,
 	outbox: &'a mut mpsc::Receiver<Outgoing>,
+	reconnect: &'a Notify,
 	backoff: &'a mut Backoff,
 	is_joined: bool,
 	user: UserState,
@@ -173,6 +186,7 @@ impl<'a> Connection<'a> {
 			source: client.source,
 			state: client.state,
 			outbox: &mut client.outbox,
+			reconnect: client.reconnect,
 			backoff,
 			is_joined: false,
 			user: UserState::default(),
@@ -221,6 +235,7 @@ impl<'a> Connection<'a> {
 					self.send_line("PING :iris".to_owned()).await?;
 				}
 				() = sleep_until(join_deadline), if !self.is_joined => return Err(Ending::Lost),
+				() = self.reconnect.notified() => return Err(Ending::Asked),
 				() = sleep_until(self.confirm_deadline), if self.unconfirmed.is_some() => {
 					return Err(Ending::Lost);
 				}
@@ -259,6 +274,12 @@ impl<'a> Connection<'a> {
 				self.joined();
 			}
 			IrcEvent::UserState(user) => {
+				let standing = Standing::of(&user.badges);
+				self.state.send_if_modified(|state| {
+					let is_new = state.standing != standing;
+					state.standing = standing;
+					is_new
+				});
 				self.user = user;
 				self.confirm();
 			}
