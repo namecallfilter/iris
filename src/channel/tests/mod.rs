@@ -296,7 +296,7 @@ fn a_live_channel_opens_its_stream_and_its_videos() {
 	assert!(age.iter().any(|text| text.ends_with("years ago")));
 	assert!(page.screen.says("Baking"), "each video says its category");
 
-	page.screen.tap("Grilling now");
+	page.screen.tap("7K");
 	page.screen.tap("Video v2");
 	page.screen.tap("Back");
 	assert_eq!(*page.opened.borrow(), ["live ann", "v2 of ann", "back"]);

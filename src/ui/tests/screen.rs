@@ -112,6 +112,9 @@ impl View {
 			PropChange::Set(Prop::Clickable(clickable)) => {
 				self.turn(PropId::Clickable, clickable);
 			}
+			PropChange::Set(Prop::LongPressable(pressable)) => {
+				self.turn(PropId::LongPressable, pressable);
+			}
 			PropChange::Set(Prop::AccessibilityHidden(hidden)) => {
 				self.turn(PropId::AccessibilityHidden, hidden);
 			}
@@ -522,6 +525,16 @@ impl Screen {
 	pub fn tap(&mut self, text: &str) {
 		let takes_taps = self.taps(text);
 		self.app.click(takes_taps.expect("the view takes taps"));
+		self.sync();
+	}
+
+	/// Presses the view that says `text` or is labelled so for as long as a long press takes. The
+	/// view that takes a long press takes taps too.
+	pub fn long_press(&mut self, text: &str) {
+		let pressed = self.taps(text);
+		let pressed = pressed.filter(|node| self.views[node].is(PropId::LongPressable));
+		self.app
+			.long_press(pressed.expect("the view takes long presses"), 0., 0.);
 		self.sync();
 	}
 
