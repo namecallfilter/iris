@@ -774,7 +774,7 @@ fn each_screen_has_room_for_large_text() {
 	launched.until_says("Ann plays");
 	check(&mut launched, "category");
 	launched.open("Ann, 1 viewers");
-	launched.until_says("Chat");
+	launched.until_says("Sign in to chat.");
 	check(&mut launched, "player");
 	launched.back();
 	check(&mut launched, "mini-player");
@@ -790,4 +790,17 @@ fn each_screen_has_room_for_large_text() {
 	launched.select(Tab::Settings);
 	check(&mut launched, "settings");
 	assert_eq!(misfits, Vec::<String>::new());
+}
+
+#[test]
+fn the_settings_open_from_the_chat_under_the_player() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	launched.open("Ann, 1 viewers");
+	launched.until_says("Sign in to chat.");
+	launched.tap("Chat options");
+	launched.tap("Settings");
+	assert_eq!(launched.route(), Route::Tab(Tab::Settings));
+	assert!(launched.shows("mini-player"));
 }

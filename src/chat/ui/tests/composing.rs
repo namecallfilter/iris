@@ -13,13 +13,13 @@ fn confirm(room: &mut Room, id: &str) -> String {
 fn a_message_is_sent_once_and_the_composer_is_empty_again() {
 	let mut room = Room::signed_in();
 	assert_eq!(room.screen.composer().hint, "Send a message");
-	assert!(room.screen.is_disabled("Send"));
+	assert!(!room.screen.says("Send message"));
 	room.screen.write("   ");
-	assert!(room.screen.is_disabled("Send"));
+	assert!(!room.screen.says("Send message"));
 
 	room.screen.write("hello Kappa");
-	room.screen.tap("Send");
-	assert!(room.screen.is_disabled("Send"), "it is on its way");
+	room.screen.tap("Send message");
+	assert!(room.screen.is_disabled("Send message"), "it is on its way");
 	room.screen.submit();
 	assert_eq!(
 		confirm(&mut room, "mine"),
@@ -28,7 +28,7 @@ fn a_message_is_sent_once_and_the_composer_is_empty_again() {
 	room.screen
 		.until(|screen| screen.composer().text.is_empty());
 	assert!(room.screen.says("Viewer: hello Kappa"));
-	assert!(room.screen.is_disabled("Send"));
+	assert!(!room.screen.says("Send message"));
 
 	room.screen.write("again");
 	room.screen.submit();
@@ -68,7 +68,8 @@ fn what_the_user_writes_meanwhile_is_kept() {
 	room.screen.submit();
 	room.screen.write("second");
 	confirm(&mut room, "mine");
-	room.screen.until(|screen| !screen.is_disabled("Send"));
+	room.screen
+		.until(|screen| !screen.is_disabled("Send message"));
 	assert!(room.screen.says("Viewer: first"));
 	assert_eq!(room.screen.composer().text, "second");
 }
@@ -157,12 +158,24 @@ fn a_message_that_twitch_refuses_stays_with_the_reason() {
 }
 
 #[test]
-fn the_rules_of_the_chat_are_told() {
+fn the_button_beside_the_field_opens_the_options_until_there_is_something_to_send() {
 	let mut room = Room::signed_in();
-	let modes = "@room-id=1;subs-only=1;slow=30 :tmi.twitch.tv ROOMSTATE #channel\r\n";
-	wait(room.irc.send(modes));
-	let hint = "Send a message · Subs only · One every 30 seconds";
-	room.screen.until(|screen| screen.composer().hint == hint);
+	let height =
+		|screen: &Screen, label: &str| screen.view(screen.only(|view| view.label == label)).height;
+	let field = room
+		.screen
+		.view(room.screen.app.find_tag("composer-field").unwrap())
+		.height;
+	assert!(field.is_some());
+	assert_eq!(height(&room.screen, "Chat options"), field);
+
+	room.screen.write("hi");
+	assert!(!room.screen.says("Chat options"));
+	assert_eq!(height(&room.screen, "Send message"), field);
+
+	room.screen.write("");
+	room.screen.tap("Chat options");
+	assert_eq!(*room.taps.borrow(), ["options"]);
 }
 
 fn asks_to_sign_in(screen: &mut Screen, message: &str, action: &str) {
@@ -177,12 +190,13 @@ fn a_user_who_is_signed_out_can_read_and_is_asked_to_sign_in() {
 	room.receive("1", "hello");
 	assert!(room.screen.ignores_long_press("Bob: hello"));
 	asks_to_sign_in(&mut room.screen, "Sign in to chat.", "Sign in");
-	assert_eq!(*room.taps.borrow(), ["sign in"]);
+	room.screen.tap("Chat options");
+	assert_eq!(*room.taps.borrow(), ["sign in", "options"]);
 }
 
 #[test]
 fn a_user_whose_session_ended_is_asked_to_sign_in_again() {
-	let (mut screen, mut twitch, taps, _preferences, _server) =
+	let (mut screen, mut twitch, taps, _shown, _server) =
 		enter(/* is_signed_in= */ true, |_| None);
 	let mut irc = wait(twitch.join());
 	wait(irc.send(":tmi.twitch.tv NOTICE * :Login authentication failed\r\n"));

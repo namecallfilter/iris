@@ -41,9 +41,9 @@ pub use source::{
 	FetchError, LiveChatSource, PinnedMessage, VodChatSource, VodComment, VodCommentPage,
 	VodPageStart,
 };
-pub use ui::ChatPanel;
 #[cfg(test)]
 pub(crate) use ui::tests::room as test_room;
+pub use ui::{ChatPanel, ChatVideo, StatusChip, room_mode_chips};
 pub use vod::{VodChat, VodChatState};
 
 /// How a chat gets on with Twitch.

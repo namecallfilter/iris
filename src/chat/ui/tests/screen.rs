@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use std::{iter, thread};
 
 use gpui::android::{NodeId, Role, TestApp};
-use gpui_android_wire::{Batch, NodeKind, Op, Prop, PropChange, PropId};
+use gpui_android_wire::{Batch, Length, NodeKind, Op, Prop, PropChange, PropId};
 
 /// How long the panel has to show something.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -23,6 +23,8 @@ pub struct View {
 	pub hint: String,
 	pub role: Option<Role>,
 	pub image: String,
+	/// The height that it is set to have at least, in dp.
+	pub height: Option<f32>,
 	/// The parts of the text that are drawn as an image, with its address and its width and height
 	/// in dp.
 	images: Vec<(Range<u32>, String, [f32; 2])>,
@@ -78,6 +80,11 @@ impl View {
 				self.turn(PropId::Selected, selected == Some(true));
 			}
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
+			PropChange::Set(
+				Prop::Height(Length::Dp(height)) | Prop::MinHeight(Length::Dp(height)),
+			) => {
+				self.height = Some(height);
+			}
 			PropChange::Set(Prop::TextRuns(runs)) => {
 				let images = runs.iter().filter_map(|run| {
 					let image = run.image?;

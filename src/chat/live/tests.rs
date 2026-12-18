@@ -123,7 +123,7 @@ async fn joins_anonymously_to_read() {
 		"@emote-only=0;followers-only=10;r9k=0;room-id=1;slow=5;subs-only=0 :t ROOMSTATE #channel\r\n",
 	)
 	.await;
-	irc.send("@room-id=1;subs-only=1 :t ROOMSTATE #channel\r\n")
+	irc.send("@room-id=1;subs-only=1;r9k=1 :t ROOMSTATE #channel\r\n")
 		.await;
 	irc.send(&(line("a", 1) + &line("b", 2))).await;
 	until(&chat, |state| state.history.len() == 2).await;
@@ -137,6 +137,7 @@ async fn joins_anonymously_to_read() {
 		is_subscribers_only: true,
 		followers_only: Some(Duration::from_mins(10)),
 		slow: Some(Duration::from_secs(5)),
+		is_unique: true,
 	};
 	assert_eq!(state.modes, modes);
 }
@@ -208,6 +209,34 @@ async fn reconnecting_brings_missed_messages_without_repetitions() {
 	until(&chat, |state| state.history.len() == 6).await;
 	assert_eq!(ids(&chat), ["before", "a", "b", "missed", "c", "d"]);
 	assert_eq!(chat.state().borrow().status, ChatStatus::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_user_can_have_the_chat_connect_anew_at_once() {
+	let source = FakeSource::with_recent(vec![vec![], vec![message("missed", 2)]]);
+	let (chat, mut twitch) = start(None, Arc::new(source));
+	let mut irc = twitch.join().await;
+	irc.send(&line("a", 1)).await;
+	until(&chat, |state| state.history.len() == 1).await;
+
+	let asked_at = Instant::now();
+	chat.reconnect();
+	assert_eq!(irc.receive().await, None);
+	let irc = twitch.join().await;
+	assert_eq!(asked_at.elapsed(), Duration::ZERO, "it does not back off");
+	until(&chat, |state| state.history.len() == 2).await;
+	assert_eq!(ids(&chat), ["a", "missed"]);
+
+	drop(irc);
+	let lost_at = Instant::now();
+	until(&chat, |state| state.status == ChatStatus::Reconnecting).await;
+	chat.reconnect();
+	twitch.join().await;
+	assert_eq!(
+		lost_at.elapsed(),
+		Duration::ZERO,
+		"nor waits after a failure"
+	);
 }
 
 #[tokio::test(start_paused = true)]
@@ -325,6 +354,33 @@ async fn sent_messages_appear_once_twitch_confirms_them() {
 	assert_eq!(sender.color, Some(0xff_0000));
 	assert_eq!(sender.badges.len(), 1);
 	assert_eq!(sent.reply, parent.as_deref().map(Reply::to));
+	assert_eq!(state.standing, Standing {
+		is_exempt: true,
+		is_subscriber: false,
+	});
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_badges_of_the_user_tell_whom_the_room_modes_hold_back() {
+	let (chat, mut twitch) = start(Some(account()), Arc::default());
+	let mut irc = twitch.join().await;
+	for (badges, is_exempt, is_subscriber) in [
+		("subscriber/12,premium/1", false, true),
+		("founder/0", false, true),
+		("broadcaster/1", true, false),
+		("moderator/1,subscriber/3", true, true),
+		("", false, false),
+	] {
+		irc.send(&format!(
+			"@badges={badges} :tmi.twitch.tv USERSTATE #channel\r\n"
+		))
+		.await;
+		let standing = Standing {
+			is_exempt,
+			is_subscriber,
+		};
+		until(&chat, |state| state.standing == standing).await;
+	}
 }
 
 #[tokio::test(start_paused = true)]

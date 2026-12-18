@@ -62,8 +62,12 @@ impl Shell {
 				shell.follow(link, window, cx);
 			}),
 			cx.observe(&player, |_, _, cx| cx.notify()),
-			cx.subscribe(&player, |shell, _, event, cx| {
-				shell.open(route_of(event), cx);
+			cx.subscribe(&player, |shell, _, event, cx| match route_of(event) {
+				// A tab's own screen is where the tab starts, not over the one that the user is on.
+				route @ Route::Tab(_) => {
+					shell.tabs.update(cx, |tabs, cx| tabs.open(route, cx));
+				}
+				route => shell.open(route, cx),
 			}),
 		];
 		let screens = Screens::new(
@@ -146,6 +150,7 @@ fn route_of(event: &PlayerScreenEvent) -> Route {
 		PlayerScreenEvent::OpenReport(login) => Route::Report {
 			login: login.clone(),
 		},
+		PlayerScreenEvent::OpenSettings => Route::Tab(Tab::Settings),
 	}
 }
 

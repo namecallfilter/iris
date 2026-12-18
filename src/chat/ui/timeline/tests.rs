@@ -185,3 +185,17 @@ fn each_kind_of_notice_can_be_turned_off() {
 		assert_eq!(off(hidden), rest);
 	}
 }
+
+#[test]
+fn a_list_in_another_place_starts_at_the_latest_message() {
+	let mut timeline = scrolled_to("a b c d", 1);
+	timeline.show(messages("a b c d e"));
+	assert_eq!((timeline.is_away(), timeline.unread()), (true, 1));
+
+	timeline.start_at_latest();
+	assert_eq!((timeline.is_away(), timeline.unread()), (false, 0));
+	assert_eq!(timeline.list().logical_scroll_top().item_ix, 5);
+	timeline.show(messages("a b c d e f"));
+	assert_eq!(timeline.unread(), 0, "it follows what comes");
+	assert_eq!(timeline.list().logical_scroll_top().item_ix, 6);
+}

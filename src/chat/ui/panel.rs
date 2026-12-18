@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gpui::android::{
 	AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role, WindowExt,
 };
-use gpui::components::{LoadingIndicator, TypeStyleExt};
-use gpui::material_symbols::ARROW_DOWNWARD;
+use gpui::components::{ButtonSize, IconButton, LoadingIndicator, TypeStyleExt};
+use gpui::material_symbols::{ARROW_DOWNWARD, MORE_VERT};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px};
 use tokio::sync::watch;
@@ -20,11 +20,14 @@ use super::super::message::{ChatMessage, Chatter};
 use super::super::source::PinnedMessage;
 use super::super::vod::{VodChat, VodChatState};
 use super::banners::{pin_banner, raid_banner};
-use super::composer::{Composer, MessageSent, Room};
-use super::handlers::Handlers;
+use super::composer::{Composer, FIELD_HEIGHT, MessageSent, Room};
+use super::delay::{ChatVideo, Delay, Hold};
+use super::handlers::{Handler, Handlers};
 use super::message_row::MessageLook;
 use super::notice_text::counted;
+use super::room_modes::{delay_chip, room_mode_chips};
 use super::timeline::{Timeline, shown_messages};
+use crate::api::TwitchClient;
 use crate::moderation::BlockedUsersSet;
 use crate::settings::PreferencesStore;
 use crate::ui::{EmptyMessage, color_scheme, is_dark, radius, spacing, typography};
@@ -42,6 +45,7 @@ pub struct ChatPanel {
 	/// Whose messages are left out.
 	blocked: Option<Entity<BlockedUsersSet>>,
 	handlers: Handlers,
+	open_options: Option<Handler>,
 	status: ChatStatus,
 	timeline: Timeline,
 	_updates: Task<()>,
@@ -65,6 +69,10 @@ struct Live {
 	raid: Option<Raid>,
 	/// The ID of the last raid that the user closed.
 	closed_raid: Option<String>,
+	video: ChatVideo,
+	hold: Hold,
+	/// Shows what the hold lets go of next.
+	release: Task<()>,
 	_composer: Subscription,
 }
 
@@ -76,9 +84,10 @@ impl Debug for ChatPanel {
 
 impl ChatPanel {
 	/// Shows the chat of `channel`, which the user joined with `account`, or to read if there is
-	/// none.
+	/// none. What the user is to the channel, such as whether they follow it, is asked with
+	/// `client`.
 	pub fn live(
-		chat: Rc<LiveChat>, channel: Channel, account: Option<&ChatAccount>,
+		chat: Rc<LiveChat>, channel: Channel, account: Option<&ChatAccount>, client: TwitchClient,
 		assets: &ChatAssetStore, preferences: Entity<PreferencesStore>, cx: &mut Context<Self>,
 	) -> Self {
 		let viewer = account.map(|account| Chatter {
@@ -90,7 +99,10 @@ impl ChatPanel {
 			cx.new(|cx| ChatAssets::new(assets.clone(), channel.clone(), preferences.clone(), cx));
 		let state = chat.state();
 		let room = Room::from(&*state.borrow());
-		let composer = cx.new(|cx| Composer::new(chat, room, assets.clone(), cx));
+		let composer = {
+			let (channel, assets) = (channel.clone(), assets.clone());
+			cx.new(|cx| Composer::new(chat, room, client, channel, assets, cx))
+		};
 		let updates = follow(state.clone(), cx);
 		let live = Live {
 			state,
@@ -103,6 +115,9 @@ impl ChatPanel {
 			closed_pin: None,
 			raid: None,
 			closed_raid: None,
+			video: ChatVideo::None,
+			hold: Hold::default(),
+			release: Task::ready(()),
 		};
 		Self::new(
 			Source::Live(Box::new(live)),
@@ -156,6 +171,7 @@ impl ChatPanel {
 			preferences,
 			blocked: None,
 			handlers: Handlers::default(),
+			open_options: None,
 			status: ChatStatus::default(),
 			timeline,
 			_updates: updates,
@@ -187,9 +203,50 @@ impl ChatPanel {
 
 	/// Called with the HTTP or HTTPS address of a link that is tapped.
 	#[must_use]
-	pub fn on_open_url(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-		self.handlers.open_url = Some(Rc::new(handler));
+	pub fn on_open_url(
+		mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static, cx: &mut Context<Self>,
+	) -> Self {
+		let handler = Rc::new(handler);
+		if let Source::Live(live) = &self.source {
+			let handler = Rc::clone(&handler);
+			live.composer
+				.update(cx, |composer, cx| composer.set_on_open_url(handler, cx));
+		}
+		self.handlers.open_url = Some(handler);
 		self
+	}
+
+	/// Called when the user wants the options of the chat. Its button is beside where the user
+	/// writes, or reads that the chat is recorded.
+	#[must_use]
+	pub fn on_open_options(
+		mut self, handler: impl Fn(&mut Window, &mut App) + 'static, cx: &mut Context<Self>,
+	) -> Self {
+		let handler: Handler = Rc::new(handler);
+		if let Source::Live(live) = &self.source {
+			let handler = Rc::clone(&handler);
+			live.composer
+				.update(cx, |composer, cx| composer.set_on_open_options(handler, cx));
+		}
+		self.open_options = Some(handler);
+		self
+	}
+
+	/// Has a live chat hold its messages back for as long as the user wants along `video`.
+	pub fn set_video(&mut self, video: ChatVideo, cx: &mut Context<Self>) {
+		if let Source::Live(live) = &mut self.source
+			&& live.video != video
+		{
+			live.video = video;
+			self.refresh(cx);
+		}
+	}
+
+	/// Starts the messages at the latest one where the panel is shown next. Its owner calls this
+	/// when it shows the panel again, or in another place.
+	pub fn show_anew(&mut self, cx: &mut Context<Self>) {
+		self.timeline.start_at_latest();
+		cx.notify();
 	}
 
 	/// Called when a user who isn't signed in wants to chat.
@@ -228,6 +285,7 @@ impl ChatPanel {
 				(state.status, self.shown(&state.history, cx))
 			}
 		};
+		let messages = self.release(messages, status, cx);
 		let senders = messages
 			.iter()
 			.filter_map(|message| message.sender.as_ref());
@@ -237,6 +295,37 @@ impl ChatPanel {
 		self.timeline.show(messages);
 		self.status = status;
 		cx.notify();
+	}
+
+	/// Those of `messages` that a live chat lets the user see now, as it holds them back for the
+	/// video. It shows the rest once their time comes.
+	fn release(
+		&mut self, messages: Vec<Arc<ChatMessage>>, status: ChatStatus, cx: &mut Context<Self>,
+	) -> Vec<Arc<ChatMessage>> {
+		let delay = self.delay(cx);
+		let Source::Live(live) = &mut self.source else {
+			return messages;
+		};
+		let viewer = self.viewer.as_ref();
+		let is_connected = status == ChatStatus::Connected;
+		let released = (live.hold).release(messages, viewer, delay, is_connected, live.video.now());
+		live.release = match released.next_change {
+			Some(wait) => cx.spawn(async move |panel, cx| {
+				cx.background_executor().timer(wait).await;
+				// The task goes with the panel.
+				let _ = panel.update(cx, Self::refresh);
+			}),
+			None => Task::ready(()),
+		};
+		released.messages
+	}
+
+	/// How long a live chat holds its messages back, if it does.
+	fn delay(&self, cx: &App) -> Option<Delay> {
+		let Source::Live(live) = &self.source else {
+			return None;
+		};
+		Delay::of(live.video, &self.preferences.read(cx).preferences().chat)
 	}
 
 	/// Those of `history` that the user wants to see.
@@ -412,6 +501,62 @@ impl ChatPanel {
 		banners
 	}
 
+	/// What holds a live chat back, over where the user writes: its room modes, and how far behind
+	/// the broadcast it waits for the video.
+	fn room_status(&self, live: &Live, window: &Window, cx: &App) -> Option<AnyElement> {
+		let modes = live.state.borrow().modes;
+		let mut chips = room_mode_chips(&modes);
+		chips.extend(self.delay(cx).map(delay_chip));
+		if chips.is_empty() {
+			return None;
+		}
+		let row = div()
+			.id("room-status")
+			.test_tag("room-status")
+			.flex()
+			.flex_none()
+			.gap(spacing::SM)
+			.px(spacing::MD)
+			.pt(spacing::SM)
+			.overflow_x_scroll()
+			.children(chips.iter().map(|chip| chip.render(window, cx)));
+		Some(row.into_any_element())
+	}
+
+	/// The bar under a recorded chat, which says so and has its options.
+	fn replay_bar(&self, window: &Window, cx: &App) -> AnyElement {
+		let scheme = color_scheme(window, cx);
+		let options = self.open_options.clone().map(|open_options| {
+			IconButton::standard("chat-options", "Chat options", MORE_VERT.svg())
+				.button_size(ButtonSize::Medium)
+				.on_click(move |_, window, cx| open_options(window, cx))
+		});
+		div()
+			.flex()
+			.flex_none()
+			.items_center()
+			.gap(spacing::XS)
+			.py(spacing::SM)
+			.pl(spacing::MD)
+			.pr(spacing::XS)
+			.child(
+				div()
+					.flex()
+					.flex_1()
+					.min_w(px(0.))
+					.items_center()
+					.min_h(FIELD_HEIGHT)
+					.px(spacing::XL)
+					.rounded(radius::PILL)
+					.bg(scheme.surface_container_high)
+					.type_style(typography::STATUS)
+					.text_color(scheme.on_surface_variant)
+					.child("Chat replay"),
+			)
+			.children(options)
+			.into_any_element()
+	}
+
 	fn with_live(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Live)) {
 		if let Source::Live(live) = &mut self.source {
 			change(live);
@@ -434,9 +579,13 @@ fn follow<S: 'static>(mut state: watch::Receiver<S>, cx: &Context<ChatPanel>) ->
 impl Render for ChatPanel {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let (banners, composer) = match &self.source {
-			Source::Live(live) => (self.banners(live, window, cx), Some(live.composer.clone())),
-			Source::Replay(_) => (Vec::new(), None),
+		let (banners, status, bottom) = match &self.source {
+			Source::Live(live) => (
+				self.banners(live, window, cx),
+				self.room_status(live, window, cx),
+				live.composer.clone().into_any_element(),
+			),
+			Source::Replay(_) => (Vec::new(), None, self.replay_bar(window, cx)),
 		};
 		div()
 			.flex()
@@ -454,6 +603,7 @@ impl Render for ChatPanel {
 					.child(self.messages(cx))
 					.children(self.jump_pill(window, cx)),
 			)
-			.children(composer)
+			.children(status)
+			.child(bottom)
 	}
 }

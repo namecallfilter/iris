@@ -5,6 +5,7 @@
 //! its tree in each of its layouts, as Android would otherwise make a new view for it.
 
 mod chat_drawer;
+mod chat_options;
 mod chat_side;
 mod chats;
 mod format;
