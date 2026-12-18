@@ -8,7 +8,7 @@ mod tests;
 use std::fmt;
 
 use gpui::android::{AccessibleElement, SafeAreaElement, Sides};
-use gpui::components::{Button, ConnectedButtonGroup, Slider, ToggleButton};
+use gpui::components::{Button, ConnectedButtonGroup, Slider, ToggleButton, ToggleRole};
 use gpui::material_symbols::{
 	ACCOUNT_CIRCLE, ARROW_UPWARD, CHAT, DARK_MODE, GROUP, INFO, LOGIN, LOGOUT, OPEN_IN_NEW,
 	PLAY_ARROW, SYNC, Symbol,
@@ -185,7 +185,12 @@ impl SettingsScreen {
 			Row::new("Theme")
 				.subtitle("Choose how Iris looks.")
 				.leading(TintedIcon::primary(DARK_MODE.svg()))
-				.below(ConnectedButtonGroup::new().buttons(buttons).pt(spacing::MD)),
+				.below(
+					ConnectedButtonGroup::new()
+						.role(ToggleRole::RadioButton)
+						.buttons(buttons)
+						.pt(spacing::MD),
+				),
 		)
 	}
 

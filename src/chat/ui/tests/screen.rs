@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use std::{iter, thread};
 
-use gpui::android::{NodeId, TestApp};
+use gpui::android::{NodeId, Role, TestApp};
 use gpui_android_wire::{Batch, NodeKind, Op, Prop, PropChange, PropId};
 
 /// How long the panel has to show something.
@@ -21,6 +21,7 @@ pub struct View {
 	pub text: String,
 	pub label: String,
 	pub hint: String,
+	pub role: Option<Role>,
 	pub image: String,
 	/// The parts of the text that are drawn as an image, with its address.
 	images: Vec<(Range<u32>, String)>,
@@ -66,6 +67,10 @@ impl View {
 			PropChange::Set(Prop::Text(text)) => text.clone_into(&mut self.text),
 			PropChange::Set(Prop::AccessibilityLabel(label)) => label.clone_into(&mut self.label),
 			PropChange::Set(Prop::Hint(hint)) => hint.clone_into(&mut self.hint),
+			PropChange::Set(Prop::AccessibilityRole(role)) => self.role = role,
+			PropChange::Set(Prop::Selected(selected)) => {
+				self.turn(PropId::Selected, selected == Some(true));
+			}
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
 			PropChange::Set(Prop::TextRuns(runs)) => {
 				let images = runs.iter().filter_map(|run| {
@@ -288,9 +293,14 @@ impl Screen {
 			.is(PropId::Disabled)
 	}
 
+	/// The view that takes a tap on the one that says `text` or is labelled so.
+	pub fn taps(&self, text: &str) -> NodeId {
+		self.target(text, PropId::Clickable)
+	}
+
 	/// Taps the view that says `text` or is labelled so.
 	pub fn tap(&mut self, text: &str) {
-		self.app.click(self.target(text, PropId::Clickable));
+		self.app.click(self.taps(text));
 		self.sync();
 	}
 

@@ -1,5 +1,6 @@
-use gpui::android::Environment;
+use gpui::android::{Environment, Role};
 use gpui::px;
+use gpui_android_wire::PropId;
 
 use super::room::{Room, operation};
 use crate::api::test_server::Reply;
@@ -19,6 +20,20 @@ fn a_picked_emote_goes_where_the_cursor_is() {
 	room.screen.tap("chanHi");
 	assert_eq!(room.screen.composer().text, "hello chanHi chanHi ");
 	assert!(!room.screen.is_disabled("Send"));
+}
+
+#[test]
+fn a_screen_reader_is_told_that_the_categories_of_emotes_are_tabs() {
+	let mut room = Room::signed_in();
+	open_picker(&mut room);
+	let is_selected = |room: &Room, name: &str| {
+		let view = room.screen.view(room.screen.taps(name));
+		assert_eq!(view.role, Some(Role::Tab), "{name:?} is a tab");
+		view.is(PropId::Selected)
+	};
+	assert!(is_selected(&room, "Channel") && !is_selected(&room, "Global"));
+	room.screen.tap("Global");
+	assert!(!is_selected(&room, "Channel") && is_selected(&room, "Global"));
 }
 
 #[test]

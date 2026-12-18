@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use gpui::android::{DragEnded, Environment, HostEvent, HostRequest, NodeId, TestApp, ValueId};
+use gpui::android::{
+	DragEnded, Environment, HostEvent, HostRequest, NodeId, Role, TestApp, ValueId,
+};
 use gpui::{TaskExt, WindowAppearance};
 use gpui_android_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
@@ -108,6 +110,19 @@ impl Phone {
 	pub fn is_on(&self, text: &str) -> bool {
 		let node = self.screen.taps(text).expect("the setting takes taps");
 		self.screen.view(node).is(PropId::Checked)
+	}
+
+	/// Whether the option that says `text` is the one chosen of its group, which a screen reader
+	/// is told is a group of radio buttons.
+	pub fn is_chosen(&self, text: &str) -> bool {
+		let node = self.screen.taps(text).expect("the option takes taps");
+		let view = self.screen.view(node);
+		assert_eq!(
+			view.role,
+			Some(Role::RadioButton),
+			"{text:?} is a radio button"
+		);
+		view.is(PropId::Selected)
 	}
 
 	/// The value that a finger on the slider of the setting `title` moves, if one can.

@@ -116,9 +116,17 @@ impl Launched {
 		self.settle();
 	}
 
-	/// The items of the navigation bar.
+	/// The items of the navigation bar: the tabs beside the last tab shown, which is the bar's, as
+	/// the bar comes after Browse's lists, whose buttons are tabs too.
 	fn bar(&self) -> Vec<NodeId> {
-		self.screen.all(|view| view.role == Some(Role::Tab))
+		let tabs = self.screen.all(|view| view.role == Some(Role::Tab));
+		let Some(&last) = tabs.last() else {
+			return tabs;
+		};
+		let bar = self.screen.parent(last);
+		tabs.into_iter()
+			.filter(|&tab| self.screen.parent(tab) == bar)
+			.collect()
 	}
 
 	fn select(&mut self, tab: Tab) {
