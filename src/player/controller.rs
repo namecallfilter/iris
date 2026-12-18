@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use gpui::native::{
+use gpui::android::{
 	AppExt, ContextExt, MediaAction, MediaSession, PlaybackState as SessionState, WindowExt,
 };
 use gpui::prelude::*;
 use gpui::{App, Bounds, Entity, EventEmitter, ImageSource, Pixels, Subscription, Task, Window};
-use gpui_native_video::{Playback, PlaybackState, Player};
+use gpui_android_video::{Playback, PlaybackState, Player};
 
 use super::engine::{Engine, Mode};
 use super::error::PlayerError;

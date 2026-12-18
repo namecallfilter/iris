@@ -2,8 +2,8 @@
 
 use std::fmt;
 
+use gpui::android::{Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role};
 use gpui::components::TypeStyleExt;
-use gpui::native::{Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Hsla, SharedString, Window, div, px, relative, white};
 

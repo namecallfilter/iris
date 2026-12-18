@@ -2,12 +2,12 @@
 
 use std::fmt;
 
-use gpui::components::{Theme, TypeStyleExt};
-use gpui::material_symbols::ARROW_UPWARD;
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, Animated, Bound, DrivenElement, MeasuredElement, RippleElement, Role,
 	SafeAreaElement, Sides, StyledExt, TransitionElement,
 };
+use gpui::components::{Theme, TypeStyleExt};
+use gpui::material_symbols::ARROW_UPWARD;
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Div, Entity, FontWeight, Hsla, ReadGlobal, Window, div, linear_color_stop,

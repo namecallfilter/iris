@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use gpui::components::TypeStyleExt;
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, Bound, CubicBezier, Drag, DragEnded, DrivenElement, DrivenValue,
 	MeasuredElement, RangeAction, Role, Timing,
 };
+use gpui::components::TypeStyleExt;
 use gpui::prelude::*;
 use gpui::{
 	Axis, Bounds, Div, Entity, Hsla, Pixels, Size, Subscription, Task, Window, black, div, px,

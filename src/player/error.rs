@@ -1,7 +1,7 @@
 use std::io;
 
-use gpui::native::HostError;
-use gpui_native_video::PlaybackError;
+use gpui::android::HostError;
+use gpui_android_video::PlaybackError;
 use thiserror::Error;
 
 use crate::api::ApiError;

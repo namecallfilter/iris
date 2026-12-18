@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
+use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::components::TypeStyleExt;
-use gpui::native::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, Hsla, SharedString, Window, div, px};
 

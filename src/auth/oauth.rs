@@ -1,7 +1,7 @@
 //! Twitch's OAuth implicit grant: the page that asks the user to let Iris in, and what Twitch
 //! answers it with.
 
-use gpui_native_webview::UrlRule;
+use gpui_android_webview::UrlRule;
 use reqwest::Url;
 use thiserror::Error;
 use uuid::Uuid;

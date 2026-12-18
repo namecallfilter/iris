@@ -1,8 +1,8 @@
 //! Who a channel is, at the top of its page.
 
+use gpui::android::{Accessibility, AccessibleElement};
 use gpui::components::{Theme, TypeStyleExt};
 use gpui::material_symbols::STAR;
-use gpui::native::{Accessibility, AccessibleElement};
 use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, Pixels, ReadGlobal, SharedString, Window, div, px};
 

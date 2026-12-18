@@ -1,6 +1,6 @@
+use gpui::android::{AccessibleElement, Role, WindowExt};
 use gpui::components::{IconButton, TypeStyleExt};
 use gpui::material_symbols::{CLOSE, PAUSE, PLAY_ARROW};
-use gpui::native::{AccessibleElement, Role, WindowExt};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Entity, Pixels, Window, div, px};
 

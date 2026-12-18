@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use gpui::components::{Theme, TypeStyleExt};
-use gpui::material_symbols::EXPAND_MORE;
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, Animated, CubicBezier, RippleElement, Role, StyledExt, Timing,
 	TransitionElement,
 };
+use gpui::components::{Theme, TypeStyleExt};
+use gpui::material_symbols::EXPAND_MORE;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Hsla, ReadGlobal, SharedString, Window, div, px};
 

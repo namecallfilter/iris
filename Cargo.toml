@@ -8,9 +8,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-gpui = { package = "gpui-native", version = "0.4.1", features = ["components", "material-symbols"] }
-gpui-native-video = "0.4.1"
-gpui-native-webview = "0.4.1"
+gpui = { package = "gpui-android", version = "0.5.0", features = ["components", "material-symbols"] }
+gpui-android-video = "0.5.0"
+gpui-android-webview = "0.5.0"
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = { version = "0.4", features = ["std"] }
@@ -35,9 +35,9 @@ uuid = { version = "1", features = ["v4"] }
 webpki-roots = "1"
 
 [dev-dependencies]
-gpui = { package = "gpui-native", version = "0.4.1", features = ["components", "material-symbols", "test-support"] }
-gpui-native-layout = "0.4.1"
-gpui-native-wire = "0.4.1"
+gpui = { package = "gpui-android", version = "0.5.0", features = ["components", "material-symbols", "test-support"] }
+gpui-android-layout = "0.5.0"
+gpui-android-wire = "0.5.0"
 tokio = { version = "1", features = ["test-util"] }
 
 [lints.clippy]

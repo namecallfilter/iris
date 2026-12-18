@@ -1,6 +1,6 @@
 # Iris
 
-A Twitch client for Android written in Rust with [gpui-native](https://github.com/namecallfilter/gpui-native).
+A Twitch client for Android written in Rust with [gpui-android](https://github.com/namecallfilter/gpui-android).
 
 ## Prerequisites
 

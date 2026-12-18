@@ -2,9 +2,9 @@
 
 use std::fmt::Debug;
 
-use gpui::native::NodeId;
-use gpui_native_layout::{Constraint, Frame, Size};
-use gpui_native_wire::{Prop, PropId};
+use gpui::android::NodeId;
+use gpui_android_layout::{Constraint, Frame, Size};
+use gpui_android_wire::{Prop, PropId};
 
 /// How wide a character of a text is on average, as a share of the text's size, a little over what
 /// it is in a sans-serif font so that a text that fits here fits on a phone.

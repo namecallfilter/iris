@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::native::TestApp;
+use gpui::android::TestApp;
 use gpui::prelude::*;
 use gpui::{Context, Entity};
 use jiff::Timestamp;

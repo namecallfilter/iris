@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
+use gpui::android::{AccessibleElement, LiveRegion};
 use gpui::components::{ColorScheme, IconButton};
-use gpui::material_symbols::{CLOSE, EXPAND_LESS, EXPAND_MORE};
-use gpui::native::{AccessibleElement, LiveRegion};
+use gpui::material_symbols::{CLOSE, EXPAND_LESS, EXPAND_MORE, PUSH_PIN};
 use gpui::prelude::*;
 use gpui::{
-	App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful, Window, div, px, svg,
+	App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful, Window, div, px,
 };
 
 use super::super::live::{Raid, RaidPhase};
@@ -49,10 +49,7 @@ pub fn pin_banner(
 				.flex_1()
 				.min_w(px(0.))
 				.py(spacing::SM)
-				.child(look.marked(
-					svg().data(include_bytes!("icons/push_pin.svg")),
-					look.label(&title),
-				))
+				.child(look.marked(PUSH_PIN.filled(), look.label(&title)))
 				.child(content),
 		)
 		.child(IconButton::standard("toggle-pin", label, icon.svg()).on_click(on_toggle))

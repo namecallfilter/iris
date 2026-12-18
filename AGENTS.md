@@ -5,18 +5,18 @@
 - `src/` — Rust application code (screens, state, Twitch GraphQL/HTTP client, chat, HLS logic, theme, navigation, storage), grouped by feature
 - `app/` — Android packaging (`AndroidManifest.xml`, `build.gradle.kts`), instrumentation tests (`app/src/androidTest/`), and only unavoidable thin OS plugin glue (such as Media3 audio/PiP host bindings)
 - `e2e/` — Agentic & deterministic end-to-end tests powered by [`e2e`](https://e2e.com/) (`@e2e-dev/mobile` with `agent-device` overridden to `0.22.5` for APKSim/DroidSim, and `@e2e-dev/acp` using Codex Astra 6.3 `high`)
-- `gpui-native` — consumed as published crates from crates.io (`gpui-native`, `gpui-native-video`, `gpui-native-webview`) and matching Maven Central artifacts (`io.github.namecallfilter.gpui:*`); keep crate and Maven versions matched so wire versions stay aligned
+- `gpui-android` — consumed as published crates from crates.io (`gpui-android`, `gpui-android-video`, `gpui-android-webview`) and matching Maven Central artifacts (`io.github.namecallfilter.gpui:*`); keep crate and Maven versions matched so wire versions stay aligned
 - `.github/REVIEW.md` — code review policy (always read from `master`)
 
-## Upstream `gpui-native` Policy (No Workarounds)
+## Upstream `gpui-android` Policy (No Workarounds)
 
-- Never monkey-patch or work around a `gpui-native` bug in Iris, and never build ad-hoc hacks around missing broad Android UI framework capabilities.
-- If a worker hits a `gpui-native` bug or needs a broad framework feature (not Iris-specific), stop that blocked task and report the exact reproduction, expected behavior, and why it belongs upstream to the Iris orchestrator.
-- The Iris orchestrator forwards upstream bugs and broad framework feature requests to the `gpui-native` orchestrator thread (`mcp:launch:5722e091011d1fd876bf9f071b712558fa80b6580451d380d25742735e0da044`) and waits for the upstream fix/release before resuming the blocked Iris work (while continuing unrelated Iris issues in parallel).
+- Never monkey-patch or work around a `gpui-android` bug in Iris, and never build ad-hoc hacks around missing broad Android UI framework capabilities.
+- If a worker hits a `gpui-android` bug or needs a broad framework feature (not Iris-specific), stop that blocked task and report the exact reproduction, expected behavior, and why it belongs upstream to the Iris orchestrator.
+- The Iris orchestrator forwards upstream bugs and broad framework feature requests to the `gpui-android` orchestrator thread (`mcp:launch:5722e091011d1fd876bf9f071b712558fa80b6580451d380d25742735e0da044`) and waits for the upstream fix/release before resuming the blocked Iris work (while continuing unrelated Iris issues in parallel).
 
 ## App Boundaries & Security
 
-- Keep all UI, state, networking, GraphQL, chat, caching, and HLS parsing/proxying in Rust under `src/`. Use the public `gpui` API (`gpui-native` with `components` and `material-symbols`), `gpui-native-video`, and `gpui-native-webview` (used for Twitch sign-in).
+- Keep all UI, state, networking, GraphQL, chat, caching, and HLS parsing/proxying in Rust under `src/`. Use the public `gpui` API (`gpui-android` with `components` and `material-symbols`), `gpui-android-video`, and `gpui-android-webview` (used for Twitch sign-in).
 - Reuse the app's existing visual tokens and Material 3 patterns. Verify visible UI changes with a screenshot and cover loading, empty, and error states.
 - Never commit or write credentials, OAuth tokens, integrity tokens, session cookies, private messages, or account data into source, logs, screenshots, or test fixtures. All automated Rust and DroidSim tests must run offline without a Twitch account.
 - Keep each change strictly within its issue's acceptance criteria. Report unrelated findings separately via `new-issue.sh`. Never pass off stub or mock behavior as a completed feature.

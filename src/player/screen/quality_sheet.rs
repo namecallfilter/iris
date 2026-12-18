@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
+use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::components::{ModalBottomSheet, SheetState, Theme, TypeStyleExt};
 use gpui::material_symbols::CHECK;
-use gpui::native::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, Entity, FontWeight, Hsla, ReadGlobal, SharedString, Window, div, px};
 

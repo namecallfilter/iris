@@ -2,14 +2,14 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::android::{
+	Accessibility, AccessibleElement, ImageCachePolicy, ImageElement, RippleElement, Role,
+};
 use gpui::components::{
 	AlertDialog, Button, IconButton, ModalBottomSheet, SheetState, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::{
 	CALENDAR_TODAY, FAVORITE, FLAG, LOGIN, PERSON, REFRESH, STAR, VISIBILITY_OFF,
-};
-use gpui::native::{
-	Accessibility, AccessibleElement, ImageCachePolicy, ImageElement, RippleElement, Role,
 };
 use gpui::prelude::*;
 use gpui::{

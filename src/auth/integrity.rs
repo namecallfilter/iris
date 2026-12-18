@@ -6,10 +6,10 @@ use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::native::{Accessibility, AccessibleElement, HostItems};
+use gpui::android::{Accessibility, AccessibleElement, HostItems};
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Div, Entity, EventEmitter, Task, WeakEntity, Window, div};
-use gpui_native_webview::{PageEvent, UrlRule, WebPage, WebPageOptions};
+use gpui_android_webview::{PageEvent, UrlRule, WebPage, WebPageOptions};
 use tokio::select;
 use tokio::sync::{mpsc, oneshot};
 

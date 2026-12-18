@@ -3,12 +3,12 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::components::{Button, IconButton, SearchBar, Theme, TypeStyleExt};
-use gpui::material_symbols::{ARROW_BACK, CLOSE, HISTORY, SEARCH};
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, KeyboardAvoidingElement, RippleElement, Role, SafeAreaElement, Sides,
 	StyledExt, TextInputEvent, TextInputState,
 };
+use gpui::components::{Button, IconButton, SearchBar, Theme, TypeStyleExt};
+use gpui::material_symbols::{ARROW_BACK, CLOSE, HISTORY, SEARCH};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Div, Entity, Pixels, ReadGlobal, SharedString, Subscription, Task, Window,

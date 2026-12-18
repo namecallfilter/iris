@@ -1,5 +1,5 @@
+use gpui::android::{AccessibleElement, InputType, Role, TextInputState};
 use gpui::components::{Button, TextField, Theme, TypeStyleExt};
-use gpui::native::{AccessibleElement, InputType, Role, TextInputState};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Empty, Entity, ReadGlobal, Rgba, SharedString, Window, div, rgb};
 use jiff::Timestamp;

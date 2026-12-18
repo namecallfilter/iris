@@ -1,9 +1,9 @@
 use std::rc::Rc;
 use std::{fmt, iter};
 
+use gpui::android::{AccessibleElement, AppExt, HapticFeedback, RippleElement, Role};
 use gpui::components::{ConnectedButtonGroup, Theme, ToggleButton, TypeStyleExt};
 use gpui::material_symbols::SEARCH;
-use gpui::native::{AccessibleElement, AppExt, HapticFeedback, RippleElement, Role};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Pixels, ReadGlobal, WeakEntity, Window, div, px};
 

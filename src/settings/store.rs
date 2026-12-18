@@ -1,6 +1,6 @@
 use std::mem;
 
-use gpui::native::{
+use gpui::android::{
 	AppExt, HostCall, HostError, ReadPreference, ReadSecret, WritePreference, WriteSecret,
 };
 use gpui::prelude::*;
@@ -96,7 +96,7 @@ fn keep(write: HostCall<()>, cx: &App) {
 #[cfg(test)]
 mod tests {
 	use gpui::Entity;
-	use gpui::native::{HostError, HostEvent, HostRequest, RequestId, TestApp};
+	use gpui::android::{HostError, HostEvent, HostRequest, RequestId, TestApp};
 	use serde_json::{Value, json};
 
 	use super::*;

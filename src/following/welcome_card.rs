@@ -1,6 +1,6 @@
+use gpui::android::{AccessibleElement, Role};
 use gpui::components::{Button, Theme, TypeStyleExt};
 use gpui::material_symbols::{FAVORITE, LOGIN};
-use gpui::native::{AccessibleElement, Role};
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, FontWeight, ReadGlobal, Window, div};
 

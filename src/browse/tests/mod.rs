@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{App, Entity, WindowAppearance};
-use gpui_native_wire::{Batch, NodeKind, Op};
+use gpui_android_wire::{Batch, NodeKind, Op};
 use serde_json::{Value, json};
 
 use self::twitch::{Request, Twitch};

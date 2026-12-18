@@ -1,4 +1,4 @@
-use gpui::native::{AppExt, ToastDuration};
+use gpui::android::{AppExt, ToastDuration};
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
 

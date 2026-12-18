@@ -1,8 +1,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::material_symbols::MaterialSymbols;
-use gpui::native::{HostError, HostEvent, HostRequest, NodeId, RequestId, TestApp};
+use gpui::android::{HostError, HostEvent, HostRequest, NodeId, RequestId, TestApp};
 use reqwest::Url;
 use serde_json::{Value, json};
 
@@ -132,7 +131,7 @@ impl Phone {
 	fn launch(mut device: Device, reply: impl FnMut(&Request) -> Reply + Send + 'static) -> Self {
 		let server = Server::start(reply);
 		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
-		let mut app = TestApp::with_assets(MaterialSymbols);
+		let mut app = TestApp::new();
 		let opened = app.update(|cx| open(twitch.clone(), cx));
 		device.serve(&mut app);
 		app.block_on(opened).expect("the app has no window yet");
@@ -359,7 +358,7 @@ fn the_user_signs_in_on_twitchs_page_and_stays_so_once_the_app_starts_again() {
 fn a_session_that_the_app_keeps_never_shows_the_login_offer() {
 	let mut device = device_of("ann");
 	let twitch = TwitchClient::with_endpoint("http://127.0.0.1:0").unwrap();
-	let mut app = TestApp::with_assets(MaterialSymbols);
+	let mut app = TestApp::new();
 	let opened = app.update(|cx| open(twitch, cx));
 	let mut frames = app.take_batches();
 	device.serve(&mut app);

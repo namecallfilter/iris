@@ -1,12 +1,12 @@
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::components::{Button, IconButton};
-use gpui::material_symbols::PERSON;
-use gpui::native::{
+use gpui::android::{
 	Accessibility, AccessibleElement, RippleElement, Role, SafeAreaElement, Sides,
 	TouchTargetElement,
 };
+use gpui::components::{Button, IconButton};
+use gpui::material_symbols::PERSON;
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ClickEvent, Div, Entity, Hsla, ListAlignment, ListScrollEvent, ListState,

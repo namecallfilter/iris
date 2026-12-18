@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_native_video::Buffering;
+use gpui_android_video::Buffering;
 
 /// Keeps little loaded, for a latency below two seconds. Media3 stops loading at `max` and goes on
 /// only below `min`. With both the same, only the connection keeps it from having that loaded.

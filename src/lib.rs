@@ -1,4 +1,4 @@
-//! Iris — a Twitch client for Android built in Rust with `gpui-native`.
+//! Iris — a Twitch client for Android built in Rust with `gpui-android`.
 
 pub mod api;
 pub mod auth;
@@ -15,7 +15,6 @@ pub mod ui;
 
 use std::io;
 
-use gpui::material_symbols::MaterialSymbols;
 use gpui::prelude::*;
 use gpui::{
 	App, Application, Entity, Result, Subscription, Task, TaskExt, Window, WindowHandle,
@@ -28,9 +27,9 @@ use crate::chat::ChatConnector;
 use crate::navigation::Shell;
 use crate::settings::PreferencesStore;
 
-#[gpui::native::main]
+#[gpui::android::main]
 fn main() {
-	Application::new().with_assets(MaterialSymbols).run(|cx| {
+	Application::new().run(|cx| {
 		let twitch = twitch_client().expect("the system can start a thread for the client");
 		open(twitch, cx).detach_and_log_err(cx);
 	});
@@ -128,15 +127,15 @@ pub fn open(twitch: TwitchClient, cx: &App) -> Task<Result<WindowHandle<IrisApp>
 #[cfg(test)]
 mod tests {
 	use gpui::WindowAppearance;
-	use gpui::native::{Environment, HostEvent, HostRequest, SystemBarIcons, TestApp};
-	use gpui_native_wire::{Batch, Op, Prop, PropChange};
+	use gpui::android::{Environment, HostEvent, HostRequest, SystemBarIcons, TestApp};
+	use gpui_android_wire::{Batch, Op, Prop, PropChange};
 	use serde_json::json;
 
 	use super::*;
 
 	/// Launches the app on a phone in `appearance` that keeps `preferences`.
 	fn launch(appearance: WindowAppearance, preferences: Option<&str>) -> TestApp {
-		let mut app = TestApp::with_assets(MaterialSymbols);
+		let mut app = TestApp::new();
 		app.environment_changed(Environment {
 			appearance,
 			..Environment::default()

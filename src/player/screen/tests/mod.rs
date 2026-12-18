@@ -5,9 +5,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{any, thread};
 
-use gpui::native::{AppExt, DragEnded, RangeAction, SystemBarIcons};
+use gpui::android::{AppExt, DragEnded, RangeAction, SystemBarIcons};
 use gpui::{Bounds, Pixels, point, px, size};
-use gpui_native_wire::{NodeKind, PropId};
+use gpui_android_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, video};

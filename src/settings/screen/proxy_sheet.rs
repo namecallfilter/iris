@@ -1,6 +1,8 @@
+use gpui::android::{
+	AccessibleElement, ImeAction, InputType, Role, TextInputEvent, TextInputState,
+};
 use gpui::components::{Button, ModalBottomSheet, SheetState, TextField, Theme, TypeStyleExt};
 use gpui::material_symbols::LINK;
-use gpui::native::{AccessibleElement, ImeAction, InputType, Role, TextInputEvent, TextInputState};
 use gpui::prelude::*;
 use gpui::{App, Entity, EventEmitter, ReadGlobal, Subscription, Window, div};
 

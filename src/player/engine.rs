@@ -3,10 +3,10 @@
 use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
-use gpui::native::HostError;
+use gpui::android::HostError;
 use gpui::prelude::*;
 use gpui::{Task, TaskExt};
-use gpui_native_video::{Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack};
+use gpui_android_video::{Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack};
 use jiff::Timestamp;
 use tokio::sync::watch;
 

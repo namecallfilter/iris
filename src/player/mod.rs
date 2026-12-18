@@ -1,7 +1,7 @@
 //! Playback of Twitch's live streams and videos.
 //!
 //! A [`PlayerController`] plays a [`Program`]: an [`HlsSession`](hls::HlsSession) serves its
-//! playlists to Media3, which `gpui-native-video` runs in the app's Android host.
+//! playlists to Media3, which `gpui-android-video` runs in the app's Android host.
 //!
 //! A [`PlayerScreen`] shows it along with the chat of the channel.
 

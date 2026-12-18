@@ -1,19 +1,19 @@
 use std::fmt::{self, Debug, Formatter};
 
+use gpui::android::{
+	AccessibleElement, BackHandlingElement, HostError, HostItems, KeyboardAvoidingElement,
+	LiveRegion, SafeAreaElement,
+};
 use gpui::components::{
 	Button, ButtonSize, LinearWavyProgressIndicator, LoadingIndicator, Theme, TypeStyleExt,
 };
 use gpui::material_symbols::REFRESH;
-use gpui::native::{
-	AccessibleElement, BackHandlingElement, HostError, HostItems, KeyboardAvoidingElement,
-	LiveRegion, SafeAreaElement,
-};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, AsyncApp, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Task, WeakEntity,
 	Window, div, px,
 };
-use gpui_native_webview::{PageEvent, WebPage, WebPageOptions, cookies};
+use gpui_android_webview::{PageEvent, WebPage, WebPageOptions, cookies};
 use thiserror::Error;
 
 use super::oauth::{ANSWERS, Authorization, OAuthError};

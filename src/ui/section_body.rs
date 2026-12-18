@@ -1,8 +1,8 @@
 //! What a section shows while it loads, when it has nothing, and when it did not load.
 
+use gpui::android::{AccessibleElement, LiveRegion};
 use gpui::components::{LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::ERROR;
-use gpui::native::{AccessibleElement, LiveRegion};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ElementId, SharedString, Window, div, px};
 

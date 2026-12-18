@@ -1,7 +1,7 @@
 use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, AppExt, BackHandlingElement, KeyboardAvoidingElement, MeasuredElement,
 	SafeAreaElement, ScreenOrientation, Sides, WindowExt,
 };
@@ -10,7 +10,7 @@ use gpui::{
 	App, Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription,
 	Window, black, div, px,
 };
-use gpui_native_video::Player;
+use gpui_android_video::Player;
 
 use super::chat_drawer::ChatDrawer;
 use super::chat_side::{ChatSide, ChatSideEvent};

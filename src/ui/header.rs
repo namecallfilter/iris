@@ -3,12 +3,12 @@
 use std::fmt;
 use std::time::Duration;
 
-use gpui::components::{IconButton, TypeStyleExt};
-use gpui::material_symbols::{ARROW_BACK, CHEVRON_RIGHT, EXPAND_MORE};
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, Animated, CubicBezier, RippleElement, Role, StyledExt, Timing,
 	TouchTargetElement, TransitionElement, WindowExt,
 };
+use gpui::components::{IconButton, TypeStyleExt};
+use gpui::material_symbols::{ARROW_BACK, CHEVRON_RIGHT, EXPAND_MORE};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ElementId, Pixels, SharedString, Window, div, px};
 
@@ -137,7 +137,7 @@ impl RenderOnce for PageHeader {
 					.child(self.title),
 			)
 			.children(self.trailing.map(|trailing| {
-				// gpui-native cuts a touch target where its element's parent ends, so this reaches
+				// gpui-android cuts a touch target where its element's parent ends, so this reaches
 				// into the header's padding to leave a button room, and takes only the title's
 				// height in the layout.
 				div()

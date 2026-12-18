@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::native::{HostEvent, HostRequest, RequestId, TestApp};
+use gpui::android::{HostEvent, HostRequest, RequestId, TestApp};
 use serde_json::{Value, json};
 
 use crate::ui::tests::screen::Screen;

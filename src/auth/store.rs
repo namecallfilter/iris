@@ -1,8 +1,8 @@
 use std::fmt::{self, Debug, Formatter};
 
-use gpui::native::{AppExt, ToastDuration};
+use gpui::android::{AppExt, ToastDuration};
 use gpui::{Context, Entity, EventEmitter, Subscription, Task, TaskExt};
-use gpui_native_webview::clear_browsing_data;
+use gpui_android_webview::clear_browsing_data;
 
 use super::integrity::Integrity;
 use super::{IntegrityGranted, IntegrityPage, SavedSession};

@@ -1,4 +1,4 @@
-use gpui::native::Environment;
+use gpui::android::Environment;
 use gpui::px;
 
 use super::room::{Room, operation};

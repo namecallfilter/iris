@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::mem;
 use std::time::Duration;
 
-use gpui::native::{ContextExt, WindowExt};
+use gpui::android::{ContextExt, WindowExt};
 use gpui::{Context, Entity, Subscription, Task, Window};
 use jiff::Timestamp;
 

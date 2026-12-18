@@ -1,9 +1,9 @@
 use std::fmt;
 use std::rc::Rc;
 
+use gpui::android::{AccessibleElement, Role, SafeAreaElement};
 use gpui::components::{Button, ButtonSize, IconButton, Theme, TypeStyleExt};
 use gpui::material_symbols::{CLOSE, FAVORITE, LOGIN};
-use gpui::native::{AccessibleElement, Role, SafeAreaElement};
 use gpui::prelude::*;
 use gpui::{App, FontWeight, ReadGlobal, Window, div, px};
 

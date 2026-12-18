@@ -1,8 +1,8 @@
 use std::fmt::{self, Debug, Formatter};
 
-use gpui::native::{AppExt, ReadSecret, WriteSecret};
+use gpui::android::{AppExt, ReadSecret, WriteSecret};
 use gpui::{App, Task, TaskExt};
-use gpui_native_webview::Cookies;
+use gpui_android_webview::Cookies;
 use serde::{Deserialize, Serialize};
 
 use super::integrity::Integrity;

@@ -4,8 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::material_symbols::MaterialSymbols;
-use gpui::native::TestApp;
+use gpui::android::TestApp;
 use gpui::prelude::*;
 use gpui::{Entity, WindowOptions};
 use serde_json::{Value, json};
@@ -133,7 +132,7 @@ pub fn enter(
 pub fn open_window(
 	make: impl FnOnce(Entity<PreferencesStore>, &mut Context<ChatPanel>) -> ChatPanel + 'static,
 ) -> (TestApp, Entity<PreferencesStore>) {
-	let mut app = TestApp::with_assets(MaterialSymbols);
+	let mut app = TestApp::new();
 	let preferences = app.update(|cx| {
 		set_theme(ThemeMode::System, cx);
 		let preferences = cx.new(|_| PreferencesStore::default());

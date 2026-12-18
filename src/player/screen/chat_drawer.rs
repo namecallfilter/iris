@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use gpui::native::{
+use gpui::android::{
 	AccessibleElement, Bound, Drag, DragEnded, DrivenElement, DrivenValue, KeyboardAvoidingElement,
 	RangeAction, Role, SafeAreaElement, Sides,
 };

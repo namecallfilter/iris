@@ -1,6 +1,6 @@
 //! Pictures from Twitch's servers, and what is shown in the place of one.
 
-use gpui::native::{ImageCachePolicy, ImageElement};
+use gpui::android::{ImageCachePolicy, ImageElement};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Background, ObjectFit, SharedString, hsla, img, linear_color_stop, linear_gradient,

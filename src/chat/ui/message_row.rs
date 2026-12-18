@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
+use gpui::android::{Accessibility, AccessibleElement};
 use gpui::components::{ColorScheme, TypeStyleExt};
-use gpui::material_symbols::{LOCK, STAR};
-use gpui::native::{Accessibility, AccessibleElement};
+use gpui::material_symbols::{AUTO_AWESOME, FORMAT_QUOTE, LOCK, STAR};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, Size,
-	Stateful, Svg, UnderlineStyle, div, px, size, svg,
+	Stateful, Svg, UnderlineStyle, div, px, size,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -147,7 +147,7 @@ impl MessageLook<'_> {
 			content.push(self.label(&moderation_label(moderation)));
 		}
 		if message.is_first && self.preferences.highlight_first_messages {
-			let sparkle = svg().data(include_bytes!("../../ui/icons/auto_awesome.svg"));
+			let sparkle = AUTO_AWESOME.svg();
 			content.push(self.marked(sparkle, self.label("First message in this chat")));
 		}
 		if message.is_highlighted {
@@ -168,7 +168,7 @@ impl MessageLook<'_> {
 			} else {
 				self.preview("parent", &prefix, None, &reply.parent_body)
 			};
-			let quote = svg().data(include_bytes!("icons/format_quote.svg"));
+			let quote = FORMAT_QUOTE.filled();
 			content.push(self.marked(quote, parent));
 		}
 		let text = self.message_text(message, tokens, background);

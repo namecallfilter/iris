@@ -1,4 +1,4 @@
-use gpui::native::HostRequest;
+use gpui::android::HostRequest;
 
 use super::*;
 use crate::moderation::ReportScreen;

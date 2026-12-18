@@ -1,6 +1,6 @@
 //! Where a screen's list is scrolled to, which the chrome around it follows.
 
-use gpui::native::DrivenValue;
+use gpui::android::DrivenValue;
 use gpui::{AppContext, Context, Entity, EventEmitter, ListOffset, ListScrollEvent, ListState};
 
 /// How far, in dp, a list scrolls to take the header over it away or to bring it back, which is as
