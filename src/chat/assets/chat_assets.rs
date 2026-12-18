@@ -518,9 +518,9 @@ impl<T> Load<T> {
 		}
 	}
 
-	/// Whether it neither loaded nor is loading.
+	/// Whether it is not loading, and either never loaded or failed to load again.
 	const fn is_needed(&self) -> bool {
-		self.value.is_none() && self.loading.is_none()
+		self.loading.is_none() && (self.value.is_none() || self.failed)
 	}
 
 	/// Loads it with `task`, instead of with any other.

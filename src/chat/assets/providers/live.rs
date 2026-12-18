@@ -1,12 +1,17 @@
+use std::time::Duration;
+
 use reqwest::Url;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::super::super::backoff::Backoff;
 use super::super::super::socket::{Dial, Endpoint, Socket};
 use super::source::Source;
 use super::step::{Closing, Step};
 use super::{bttv, ffz, seven_tv};
+
+/// How long a connection has to last for the next one to be made as soon as after a first loss.
+const STEADY: Duration = Duration::from_mins(1);
 
 /// A server that tells of changes to the emotes of a chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,8 +84,11 @@ pub async fn follow(dial: Dial, server: LiveServer, changed: mpsc::UnboundedSend
 					}
 				}
 				was_connected = true;
-				backoff.reset();
+				let connected_at = Instant::now();
 				closing = listen(&mut socket, &server, &changed).await;
+				if connected_at.elapsed() >= STEADY {
+					backoff.reset();
+				}
 			}
 		}
 		let delay = match closing {
@@ -115,4 +123,30 @@ async fn listen(
 		}
 	}
 	Closing::Soon
+}
+
+#[cfg(test)]
+mod tests {
+	use super::super::super::super::mock_twitch::MockTwitch;
+	use super::*;
+
+	#[tokio::test(start_paused = true)]
+	async fn a_connection_that_is_lost_at_once_waits_longer_each_time() {
+		let (mut twitch, dial) = MockTwitch::new();
+		let (changed, _to_reload) = mpsc::unbounded_channel();
+		let server = LiveServer::Ffz {
+			channel_id: "1".to_owned(),
+		};
+		let _following = tokio::spawn(follow(dial, server, changed));
+		let mut accepted_at = Vec::new();
+		for _ in 0..4 {
+			drop(twitch.accept_emotes().await);
+			accepted_at.push(Instant::now());
+		}
+		let gaps: Vec<u64> = accepted_at
+			.windows(2)
+			.map(|pair| (pair[1] - pair[0]).as_secs())
+			.collect();
+		assert_eq!(gaps, [1, 2, 4]);
+	}
 }

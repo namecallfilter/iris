@@ -210,16 +210,20 @@ fn the_picker_has_a_page_for_each_provider_that_is_shown() {
 }
 
 #[test]
-fn emotes_that_change_are_loaded_again() {
+fn emotes_that_change_are_loaded_again_until_they_load() {
 	let mut loads = 0;
 	let mut room = Room::open(/* is_signed_in= */ true, move |request| {
 		(request.path == "/bttv/3/cached/users/twitch/1").then(|| {
 			loads += 1;
-			if loads == 1 {
-				return Reply::Status(404);
+			match loads {
+				1 => Reply::Status(404),
+				2 => Reply::Status(503),
+				_ => {
+					let emote = json!({"id": "n1", "code": "newEmote"});
+					let emotes = json!({"channelEmotes": [emote], "sharedEmotes": []});
+					Reply::Body(emotes.to_string())
+				}
 			}
-			let emote = json!({"id": "n1", "code": "newEmote"});
-			Reply::Body(json!({"channelEmotes": [emote], "sharedEmotes": []}).to_string())
 		})
 	});
 	room.receive("1", "newEmote");

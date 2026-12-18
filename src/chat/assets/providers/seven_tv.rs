@@ -27,14 +27,14 @@ const CLOSINGS: [(u32, Closing); 10] = [
 	(4003, Closing::ForGood),
 	(4004, Closing::ForGood),
 	(4005, Closing::ForGood),
-	// The client was rate limited.
+	// 7TV is in maintenance.
 	(4007, Closing::After(Duration::from_mins(5))),
 	(4009, Closing::ForGood),
 	(4010, Closing::ForGood),
 	(4011, Closing::ForGood),
 ];
-/// At most how much later than its delay a client that was rate limited connects again, so that
-/// those that were limited together do not come back together.
+/// At most how much later than its delay a client that 7TV turned away for maintenance connects
+/// again, so that those that were turned away together do not come back together.
 const MAX_JITTER_SECONDS: u32 = 60;
 
 /// An object of 7TV whose changes change emotes.
@@ -526,7 +526,7 @@ mod tests {
 		assert_eq!(end(4000), Step::Close(Closing::Soon));
 		assert_eq!(end(4005), Step::Close(Closing::ForGood));
 		let Step::Close(Closing::After(delay)) = end(4007) else {
-			panic!("a rate limit is waited out");
+			panic!("maintenance is waited out");
 		};
 		assert!((300..360).contains(&delay.as_secs()), "{delay:?}");
 		assert_eq!(
