@@ -39,7 +39,7 @@ pub(crate) struct View {
 	horizontal: bool,
 	/// The version of the rows.
 	pub version: u32,
-	/// The row that the app last scrolled the list to.
+	/// The first row in sight of the list, as the app or the user last scrolled it.
 	pub first_row: u32,
 	/// The row that the app last scrolled the list to a frame at a time.
 	pub animated_to: Option<u32>,
@@ -559,6 +559,7 @@ impl Screen {
 	pub fn scroll(&mut self, in_sight: Range<u32>) {
 		let list = self.list();
 		let version = self.views[&list].version;
+		self.view_mut(list).first_row = in_sight.start;
 		self.app.list_scroll(list, version, in_sight, 0.);
 		self.sync();
 	}

@@ -10,8 +10,8 @@ use std::fmt;
 use gpui::android::{AccessibleElement, SafeAreaElement, Sides};
 use gpui::components::{Button, ConnectedButtonGroup, Slider, ToggleButton, ToggleRole};
 use gpui::material_symbols::{
-	ACCOUNT_CIRCLE, ARROW_UPWARD, CHAT, DARK_MODE, GROUP, INFO, LOGIN, LOGOUT, OPEN_IN_NEW,
-	PLAY_ARROW, SYNC, Symbol,
+	ACCOUNT_CIRCLE, CHAT, DARK_MODE, GROUP, INFO, LOGIN, LOGOUT, OPEN_IN_NEW, PLAY_ARROW, SYNC,
+	Symbol,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -99,6 +99,11 @@ impl SettingsScreen {
 	pub fn set_account(&mut self, account: Option<User>, cx: &mut Context<Self>) {
 		self.account = account;
 		cx.notify();
+	}
+
+	/// Scrolls up to the top of the screen a frame at a time.
+	pub fn animate_to_top(&self, cx: &App) {
+		self.scroll.read(cx).animate_to_top();
 	}
 
 	fn section(&self, section: Section, cx: &Context<Self>) -> AnyElement {
@@ -258,16 +263,6 @@ impl SettingsScreen {
 					.below(width_slider),
 			)
 	}
-
-	/// The button at the end of the screen that goes back to its top.
-	fn back_to_top(&self) -> impl IntoElement {
-		let scroll = self.scroll.clone();
-		div().flex().justify_center().pt(spacing::LG).child(
-			Button::tonal("back-to-top", "Back to top")
-				.icon(ARROW_UPWARD.svg())
-				.on_click(move |_, _, cx| scroll.read(cx).animate_to_top()),
-		)
-	}
 }
 
 /// What Iris is, and which version of it this is.
@@ -284,12 +279,6 @@ impl Render for SettingsScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let sections = cx.processor(|this, index, _, cx| {
 			let section = this.section(SECTIONS[index], cx);
-			if index + 1 == SECTIONS.len() {
-				return div()
-					.child(section)
-					.child(this.back_to_top())
-					.into_any_element();
-			}
 			if index > 0 {
 				return section;
 			}

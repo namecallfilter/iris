@@ -2,27 +2,21 @@
 
 use std::fmt;
 
-use gpui::android::{
-	AccessibleElement, Animated, Bound, DrivenElement, FrameElement, RippleElement, Role,
-	SafeAreaElement, Sides, StyledExt, TransitionElement,
-};
-use gpui::components::{Theme, TypeStyleExt};
-use gpui::material_symbols::ARROW_UPWARD;
+use gpui::android::{Bound, DrivenElement, FrameElement, SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, FontWeight, Hsla, Pixels, ReadGlobal, Window, div,
-	linear_color_stop, linear_gradient, px, relative, rgb,
+	AnyElement, App, Div, Entity, Hsla, Pixels, Window, div, linear_color_stop, linear_gradient,
+	px, relative, rgb,
 };
 
 use super::list_scroll::HEADER_TRAVEL;
 use super::theme::is_dark;
-use super::{ListScroll, color_scheme, spacing};
+use super::{ListScroll, color_scheme};
 
 /// A screen's list with the screen's header over it.
 ///
 /// The header slides out of sight as the list scrolls down and back as it scrolls up, and leaves a
-/// veil under the status bar. Far down the list, a button under the header goes back to the top.
-/// The list's first item leaves room for the header with a [`header_room`].
+/// veil under the status bar. The list's first item leaves room for the header with a [`header_room`].
 #[derive(IntoElement)]
 #[must_use]
 pub struct ScrollChrome {
@@ -67,28 +61,12 @@ impl RenderOnce for ScrollChrome {
 		let scroll = self.scroll.read(cx);
 		let frame = scroll.header_frame();
 		let hidden = Bound::translate_y([(0., relative(0.)), (HEADER_TRAVEL, relative(-1.))]);
-		let button = scroll
-			.is_deep()
-			.then(|| top_button(self.scroll.clone(), window, cx));
 
-		let under_header = div()
-			.relative()
-			.w_full()
-			.min_h(px(22.))
-			.child(
-				div()
-					.absolute()
-					.top_0()
-					.left_0()
-					.right_0()
-					.h(px(22.))
-					.bg(linear_gradient(
-						180.,
-						linear_color_stop(veil, 0.),
-						linear_color_stop(veil.alpha(0.), 1.),
-					)),
-			)
-			.children(button);
+		let under_header = div().w_full().h(px(22.)).bg(linear_gradient(
+			180.,
+			linear_color_stop(veil, 0.),
+			linear_color_stop(veil.alpha(0.), 1.),
+		));
 		div()
 			.relative()
 			.size_full()
@@ -115,39 +93,4 @@ pub fn header_room(scroll: &ListScroll, gap: Pixels) -> Div {
 
 fn over_top() -> Div {
 	div().absolute().top_0().left_0().right_0()
-}
-
-fn top_button(scroll: Entity<ListScroll>, window: &Window, cx: &App) -> Div {
-	let theme = Theme::global(cx);
-	let scheme = color_scheme(window, cx);
-	div().flex().justify_center().py(spacing::MD).child(
-		div()
-			.id("scroll-to-top")
-			.flex()
-			.items_center()
-			.gap(spacing::XS)
-			.min_h(px(48.))
-			.px(spacing::MD)
-			.rounded_full()
-			.border_1()
-			.border_color(scheme.outline_variant.alpha(0.5))
-			.bg(scheme.surface)
-			.elevation(px(3.))
-			.ripple(scheme.on_surface.alpha(0.1))
-			.transition(Animated::Opacity, theme.motion.fast_effects)
-			.entrance(|style| style.opacity(0.))
-			.exit(|style| style.opacity(0.))
-			.type_style(theme.typography.body_medium)
-			.font_weight(FontWeight::EXTRA_BOLD)
-			.text_color(scheme.on_surface)
-			.accessibility(|button| button.role(Role::Button).label("Scroll to top"))
-			.on_click(move |_, _, cx| scroll.read(cx).animate_to_top())
-			.child(
-				ARROW_UPWARD
-					.svg()
-					.size(px(20.))
-					.text_color(scheme.on_surface),
-			)
-			.child("Top"),
-	)
 }

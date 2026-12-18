@@ -363,6 +363,7 @@ fn the_live_channels_load_again_in_the_order_chosen() {
 fn the_live_channels_load_in_the_order_last_chosen_once_the_app_starts_again() {
 	let server = serve_all([top(["Ann"], false), top(["Bob"], false)], [], []);
 	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Ann plays");
 	tab.screen.tap("Recommended For You");
 	tab.screen.tap("Recently Started");
 	tab.wait_for_text("Bob plays");
@@ -726,18 +727,18 @@ fn the_next_user_starts_at_the_top_of_the_list() {
 		let mut tab = Tab::loaded(&server);
 		tab.fold_offline();
 		tab.screen.scroll(20..30);
-		assert!(tab.screen.has_label("Scroll to top"));
+		assert_eq!(tab.screen.view(tab.screen.list()).first_row, 20);
 
 		if signs_out_first {
 			tab.sign_out();
 		}
 		tab.sign_in();
 		tab.wait_for_text("Offline");
-		assert!(
-			!tab.screen.has_label("Scroll to top"),
+		assert_eq!(
+			tab.screen.view(tab.screen.list()).first_row,
+			0,
 			"signs out first: {signs_out_first}"
 		);
-		assert_eq!(tab.screen.view(tab.screen.list()).first_row, 0);
 	}
 }
 

@@ -177,7 +177,7 @@ impl<L: Listing> Feed<L> {
 		self.next_cursor = None;
 		self.sight_end = 0;
 		self.update_rows();
-		self.scroll.update(cx, ListScroll::scroll_to_top);
+		self.scroll.read(cx).scroll_to_top();
 		cx.notify();
 	}
 

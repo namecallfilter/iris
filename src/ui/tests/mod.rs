@@ -557,25 +557,12 @@ fn font_scales() -> [Environment; 2] {
 }
 
 #[test]
-fn a_list_far_from_its_top_has_a_button_back() {
+fn a_list_tells_the_app_which_rows_are_in_sight() {
 	let (mut screen, log) = list_screen(|_| Task::ready(()));
-	let button = |screen: &Screen| screen.has(|view| view.label == "Scroll to top");
-	scroll(&mut screen, 3);
-	assert!(!button(&screen));
-	scroll(&mut screen, 20);
-	assert!(button(&screen));
-	scroll(&mut screen, 3);
-	assert!(button(&screen), "it stays until the top is near");
-	scroll(&mut screen, 0);
-	assert!(!button(&screen));
+	for first in [3, 20, 3, 0] {
+		scroll(&mut screen, first);
+	}
 	assert_eq!(*log.borrow(), ["3..11", "20..28", "3..11", "0..8"]);
-
-	scroll(&mut screen, 20);
-	screen.tap("Scroll to top");
-	assert_eq!(screen.view(screen.list()).animated_to, Some(0));
-	assert!(button(&screen), "it stays until the list is at its top");
-	scroll(&mut screen, 0);
-	assert!(!button(&screen));
 }
 
 #[test]
