@@ -5,11 +5,11 @@ use gpui::{AnyElement, Context, Empty, Entity, ReadGlobal, Rgba, SharedString, W
 use jiff::Timestamp;
 
 use super::EngagementController;
-use super::format::{grouped, percent, return_ratio};
+use super::format::{percent, return_ratio};
 use super::parts::{ErrorText, Note, OptionRow, action};
 use super::predictions::{Phase, Predictions, Wagering, can_choose, phase, time_frame};
 use crate::api::{Prediction, PredictionOutcome};
-use crate::ui::spacing;
+use crate::ui::{grouped, spacing};
 
 const TERMS_URL: &str = "https://www.twitch.tv/p/legal/predictions-terms-and-conditions/";
 

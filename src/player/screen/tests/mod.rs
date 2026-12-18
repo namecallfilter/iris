@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use std::{any, thread};
 
 use gpui::android::{AppExt, DragEnded, RangeAction, SystemBarIcons};
-use gpui::{Bounds, Pixels, point, px, size};
-use gpui_android_wire::{NodeKind, PropId};
+use gpui::{Bounds, Edges, Pixels, point, px, size};
+use gpui_android_wire::{DefiniteLength, NodeKind, PropId};
 use serde_json::{Value, json};
 
-use self::phone::{Phone, stream, video};
+use self::phone::{Phone, stream, stream_live_for, video};
 use super::overlay::CONTROLS_STAY;
 use super::seek_bar::SeekBar;
 use crate::api::test_server::Reply;
@@ -252,11 +252,91 @@ fn a_show_is_said_to_load_until_it_plays() {
 #[test]
 fn a_stream_tells_how_far_behind_it_is_and_goes_to_live() {
 	let mut phone = Phone::watching_stream();
-	assert!(phone.says("1.2K viewers"));
+	assert!(phone.says("1,234") && phone.has("1,234 viewers"));
 	let latency = phone.tagged("latency").unwrap();
 	assert_eq!(phone.host.app.view(latency).label, "Latency not known");
 	phone.tap("Go to live");
 	assert_eq!(told(&mut phone, "seek_to_live").len(), 1);
+}
+
+#[test]
+fn a_stream_tells_to_the_second_how_long_it_has_been_live() {
+	let mut phone = Phone::new();
+	phone.watch(stream_live_for(Duration::from_hours(1)));
+	phone.plays();
+	// A paused stream keeps its controls.
+	phone.player_tells(&json!({"playing": false, "is_playing": false}));
+	let uptime = |phone: &Phone| {
+		let texts = phone.host.app.texts();
+		let uptime = texts.into_iter().find(|text| text.starts_with("1:00:"));
+		uptime.map(str::to_owned)
+	};
+	let shown = uptime(&phone).expect("the uptime is in hours, minutes and seconds");
+	assert!(phone.has(&format!("Live for {shown}")));
+	phone.until("the next second", |phone| {
+		uptime(phone).is_some_and(|uptime| uptime != shown)
+	});
+}
+
+#[test]
+fn holding_the_title_shows_it_whole_and_opens_no_channel() {
+	let mut phone = Phone::watching_stream();
+	let title = phone.tagged("live-title").unwrap();
+	let held = phone.host.app.parent(title);
+	phone.screen().app.long_press(held, 0., 0.);
+	phone.sync();
+	let titles = phone.host.app.all(|view| view.text == "Chess all day");
+	assert_eq!(titles.len(), 2, "the tooltip has the whole title");
+	assert_eq!(phone.take_events(), [], "the channel is not opened");
+	thread::sleep(CONTROLS_STAY + Duration::from_millis(500));
+	phone.host.run();
+	phone.sync();
+	assert!(phone.tagged("controls").is_some(), "the title is read");
+
+	phone.back();
+	let titles = phone.host.app.all(|view| view.text == "Chess all day");
+	assert_eq!(titles.len(), 1, "back closes the tooltip");
+	assert!(phone.tagged("mini-player").is_none());
+	phone.screen().app.click(held);
+	phone.sync();
+	assert_eq!(phone.take_events(), [PlayerScreenEvent::OpenChannel(
+		"channel".into()
+	)]);
+}
+
+#[test]
+fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
+	let mut phone = Phone::watching_stream();
+	for (cutout, from_sides) in [
+		(Edges::default(), 20.),
+		(
+			Edges {
+				left: px(48.),
+				..Edges::default()
+			},
+			52.,
+		),
+		(
+			Edges {
+				right: px(48.),
+				..Edges::default()
+			},
+			52.,
+		),
+	] {
+		phone.change(|environment| environment.safe_area = cutout);
+		phone.turn(true);
+		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
+		let quality = phone.host.app.only(|view| view.label == "Video quality");
+		let from_left = phone.area(minimize).left;
+		let from_right = 800. - (phone.area(quality).left + 48.);
+		assert_eq!(
+			(from_left, from_right),
+			(from_sides, from_sides),
+			"{cutout:?}"
+		);
+		phone.turn(false);
+	}
 }
 
 #[test]
@@ -518,6 +598,75 @@ fn without_the_mini_player_leaving_the_player_closes_it() {
 	assert!(phone.tagged("mini-player").is_none());
 	assert_eq!(phone.video(), None);
 	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+/// Lets go of the upright video that the finger pulled down, which settles where it was or, at
+/// `snap` 1, pulled away.
+fn pull(phone: &mut Phone, snap: usize) {
+	let video = phone.tagged("video").unwrap();
+	let pull = phone
+		.host
+		.app
+		.view(video)
+		.drags
+		.expect("the video is pulled down");
+	let player = phone.tagged("player").unwrap();
+	assert_eq!(
+		phone.host.app.view(player).slides,
+		Some((pull, DefiniteLength::Dp(800.))),
+		"the player follows the finger down the window"
+	);
+	let number = [0., 1.][snap];
+	let settled = DragEnded::Settled {
+		snap: Some(snap),
+		number,
+	};
+	phone.screen().app.drag_ended(pull, settled);
+	phone.sync();
+}
+
+#[test]
+fn pulling_the_upright_video_down_far_enough_minimizes_the_player() {
+	let mut phone = Phone::watching_video();
+	let video = phone.video();
+	pull(&mut phone, 0);
+	assert!(
+		phone.tagged("vod-title").is_some(),
+		"a short pull is undone"
+	);
+	pull(&mut phone, 1);
+	assert!(phone.tagged("mini-player").is_some());
+	assert_eq!(phone.video(), video);
+
+	phone.tap("Chess yesterday");
+	phone.turn(true);
+	let video = phone.tagged("video").unwrap();
+	assert_eq!(
+		phone.host.app.view(video).drags,
+		None,
+		"a turned video is not pulled"
+	);
+}
+
+#[test]
+fn without_the_mini_player_pulling_the_video_down_closes_it() {
+	let mut phone = Phone::watching_stream();
+	phone.prefer(|preferences| preferences.playback.mini_player = false);
+	pull(&mut phone, 1);
+	assert!(phone.tagged("mini-player").is_none());
+	assert_eq!(phone.video(), None);
+	assert!(!phone.host.streams().contains(&"playback"));
+}
+
+#[test]
+fn the_back_gesture_minimizes_the_player_that_it_shrank() {
+	let mut phone = Phone::watching_stream();
+	let back = phone.back_value();
+	let handler = phone.back_handler().unwrap();
+	phone.screen().app.value_changed(back, 1.);
+	phone.screen().app.settled_back(handler);
+	phone.sync();
+	assert!(phone.tagged("mini-player").is_some());
 }
 
 #[test]
