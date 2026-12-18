@@ -1,5 +1,6 @@
 # Lint levels are in Cargo.toml [lints]; this file only configures lints.
 allow-unwrap-in-tests = true
+doc-valid-idents = ["BetterTTV", "FrankerFaceZ", ".."]
 max-fn-params-bools = 1 # a second bool parameter needs an enum or a parameter struct
 disallowed-methods = [
 	{ path = "std::panic::catch_unwind", reason = "only works with panic=unwind; avoid or fix the panic instead" },

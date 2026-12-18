@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use gpui::android::Role;
 
-use super::super::super::assets::ChatAssetStore;
-use super::super::super::mock_twitch::message;
+use super::super::super::assets::{ChatAssetStore, Providers};
+use super::super::super::mock_twitch::{MockTwitch, message};
 use super::super::super::source::{
 	FetchError, VodChatSource, VodComment, VodCommentPage, VodPageStart,
 };
@@ -43,6 +44,33 @@ fn a_message_has_its_badges_emotes_links_and_names() {
 		"open https://twitch.tv/a",
 		"user ann"
 	]);
+}
+
+#[test]
+fn a_gif_is_drawn_under_the_text_of_its_message() {
+	let mut room = Room::signed_in();
+	let url = "https://media.giphy.com/media/a/giphy.gif";
+	room.send_line(
+		"1",
+		&format!("display-name=Bob;gifs=5-9|g|{url}"),
+		"look [GIF]",
+	);
+	room.screen.until(|screen| screen.says("Bob: look "));
+
+	let views = room.screen.views();
+	let text = views
+		.iter()
+		.position(|view| view.text == "Bob: look ")
+		.unwrap();
+	assert_eq!(
+		views[text].images(),
+		[],
+		"the GIF is not in the line of text"
+	);
+	let gif = views.iter().position(|view| view.label == "[GIF]").unwrap();
+	assert!(text < gif, "the GIF is under the text");
+	assert_eq!(views[gif].role, Some(Role::Image));
+	assert_eq!(views[gif + 1].image, url);
 }
 
 #[test]
@@ -217,7 +245,9 @@ fn replay(video: Video) -> (Screen, Rc<VodChat>, Server) {
 	let position = Duration::from_secs(10);
 	let chat = VodChat::start("7".to_owned(), position, Arc::new(video)).unwrap();
 	let server = serve(|_| None);
-	let assets = ChatAssetStore::new(client(&server, /* is_signed_in= */ true));
+	let (_twitch, dial) = MockTwitch::new();
+	let providers = Providers::local(&server.origin, dial);
+	let assets = ChatAssetStore::new(client(&server, /* is_signed_in= */ true), providers);
 	let chat = Rc::new(chat);
 	let shown = Rc::clone(&chat);
 	let (app, _) = open_window(move |preferences, cx| {

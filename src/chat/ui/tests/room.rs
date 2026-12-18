@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
 use super::super::super::account::{Channel, ChatAccount};
-use super::super::super::assets::ChatAssetStore;
+use super::super::super::assets::{ChatAssetStore, Providers};
 use super::super::super::gql_source::TwitchChatSource;
 use super::super::super::live::LiveChat;
 use super::super::super::mock_twitch::{MockSocket, MockTwitch};
@@ -80,6 +80,17 @@ impl Room {
 		wait(self.irc.send(&line));
 	}
 
+	/// Accepts the connection of the chat to the server of emotes at `host`, and drops those to
+	/// others.
+	pub fn accept_emotes(&mut self, host: &str) -> MockSocket {
+		loop {
+			let (url, socket) = wait(self.twitch.accept_emotes());
+			if url.host_str() == Some(host) {
+				return socket;
+			}
+		}
+	}
+
 	pub fn prefer(&mut self, change: impl FnOnce(&mut ChatPreferences)) {
 		let preferences = self.preferences.clone();
 		self.screen.app.update(|cx| {
@@ -101,13 +112,14 @@ pub fn enter(
 		ChatAccount::new("77", "viewer", "Viewer", "chat-token").expect("the account is valid")
 	});
 	let (twitch, dial) = MockTwitch::new();
+	let providers = Providers::local(&server.origin, Arc::clone(&dial));
 	let source = Arc::new(TwitchChatSource::new(client.clone()));
 	let (chat, work) = LiveChat::prepare(dial, channel(), account.clone(), source);
 	worker::spawn("test-chat", work).unwrap();
 	let taps = Taps::default();
 	let told = Rc::clone(&taps);
 	let (app, preferences) = open_window(move |preferences, cx| {
-		let assets = ChatAssetStore::new(client);
+		let assets = ChatAssetStore::new(client, providers);
 		let panel = ChatPanel::live(
 			Rc::new(chat),
 			channel(),
@@ -170,6 +182,9 @@ pub fn serve(mut answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static)
 
 /// The answer of a channel with a few emotes and no messages, if `request` asks for its chat.
 pub fn quiet_channel(request: &Request) -> Option<Reply> {
+	if let Some(reply) = quiet_providers(request) {
+		return Some(reply);
+	}
 	Some(Reply::data(&match operation(request) {
 		"ChatAssets" => assets(),
 		"RecentChat" => recent(&[]),
@@ -185,8 +200,29 @@ pub fn quiet_channel(request: &Request) -> Option<Reply> {
 	}))
 }
 
+/// What 7TV, BetterTTV and FrankerFaceZ answer for a channel that none of their users has, if
+/// `request` is for one of them.
+fn quiet_providers(request: &Request) -> Option<Reply> {
+	let body = match request.path.as_str() {
+		"/7tv/v3/emote-sets/global" => json!({"id": "global", "emotes": []}),
+		"/bttv/3/cached/emotes/global" | "/bttv/3/cached/badges" => json!([]),
+		"/ffz/v1/set/global" => json!({"default_sets": [], "sets": {}}),
+		"/ffz/v1/badges" => json!({"badges": [], "users": {}}),
+		"/7tv/v4/gql" => {
+			let nobody = json!({"data": {"users": {"userByConnection": null}}});
+			Value::from(vec![nobody; request.body.as_array()?.len()])
+		}
+		"/7tv/v3/users/twitch/1" | "/bttv/3/cached/users/twitch/1" | "/ffz/v1/room/channel" => {
+			return Some(Reply::Status(404));
+		}
+		_ => return None,
+	};
+	Some(Reply::Body(body.to_string()))
+}
+
+/// The name of the GraphQL operation of `request`, which is empty for one of another API.
 pub fn operation(request: &Request) -> &str {
-	request.body["operationName"].as_str().unwrap()
+	request.body["operationName"].as_str().unwrap_or_default()
 }
 
 fn emote(token: &str) -> Value {

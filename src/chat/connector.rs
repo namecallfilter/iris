@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::account::{Channel, ChatAccount};
+use super::assets::Providers;
 use super::gql_source::TwitchChatSource;
 use super::live::LiveChat;
-use super::socket::{Dial, dial_twitch};
+use super::socket::{Dial, dial_tls};
 use super::vod::VodChat;
 use crate::api::TwitchClient;
 
@@ -15,6 +16,7 @@ use crate::api::TwitchClient;
 pub struct ChatConnector {
 	source: TwitchChatSource,
 	dial: Dial,
+	providers: Providers,
 }
 
 impl Debug for ChatConnector {
@@ -24,17 +26,31 @@ impl Debug for ChatConnector {
 }
 
 impl ChatConnector {
-	/// Connects to Twitch's chat, and loads what only its GraphQL API knows with `client`.
+	/// Connects to Twitch's chat and to the providers of other emotes, and loads what only Twitch's
+	/// GraphQL API knows with `client`.
 	#[must_use]
 	pub fn new(client: TwitchClient) -> Self {
-		Self::with_dial(client, dial_twitch())
-	}
-
-	pub(crate) const fn with_dial(client: TwitchClient, dial: Dial) -> Self {
 		Self {
 			source: TwitchChatSource::new(client),
+			dial: dial_tls(),
+			providers: Providers::online(),
+		}
+	}
+
+	/// Connects through `dial`, and to no provider of other emotes.
+	#[cfg(test)]
+	pub(crate) fn with_dial(client: TwitchClient, dial: Dial) -> Self {
+		Self {
+			source: TwitchChatSource::new(client),
+			providers: Providers::local("http://127.0.0.1:0", Arc::clone(&dial)),
 			dial,
 		}
+	}
+
+	/// Where chats load the emotes and badges of providers other than Twitch from.
+	#[must_use]
+	pub const fn providers(&self) -> &Providers {
+		&self.providers
 	}
 
 	/// Joins the chat of `channel`, only to read if there is no `account`.

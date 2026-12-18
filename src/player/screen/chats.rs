@@ -26,7 +26,7 @@ impl Chats {
 		connector: ChatConnector, window: &mut Window, cx: &mut App,
 	) -> Self {
 		Self {
-			assets: ChatAssetStore::new(client.clone()),
+			assets: ChatAssetStore::new(client.clone(), connector.providers().clone()),
 			blocked: cx.new(|_| BlockedUsersSet::new(client.clone())),
 			engagement: cx.new(|cx| {
 				EngagementController::new(client.clone(), preferences.clone(), window, cx)

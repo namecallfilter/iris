@@ -63,10 +63,15 @@ impl<K: Clone + Eq + Hash, V> BoundedCache<K, V> {
 		});
 	}
 
-	fn remove(&mut self, key: &K) {
+	pub fn remove(&mut self, key: &K) {
 		if let Some(removed) = self.entries.remove(key) {
 			self.weight -= removed.weight;
 		}
+	}
+
+	pub fn clear(&mut self) {
+		self.entries.clear();
+		self.weight = 0;
 	}
 }
 

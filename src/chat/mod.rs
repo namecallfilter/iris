@@ -27,7 +27,7 @@ mod worker;
 pub(crate) mod mock_twitch;
 
 pub use account::{AccessToken, Channel, ChatAccount, InvalidAccount, InvalidChannel};
-pub use assets::ChatAssetStore;
+pub use assets::{ChatAssetStore, Providers};
 pub use connector::ChatConnector;
 pub use gql_source::TwitchChatSource;
 pub use history::ChatHistory;

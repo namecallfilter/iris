@@ -7,12 +7,11 @@ use gpui::components::{
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, Entity, EventEmitter, ObjectFit, SharedString, SharedUri, Subscription, Window,
-	div, img, px, uniform_list,
+	AnyElement, App, Entity, EventEmitter, ObjectFit, SharedString, SharedUri, Subscription,
+	Window, div, img, px, uniform_list,
 };
 
-use super::super::assets::{ChatAssets, EmoteCategory, emote_url};
-use crate::api::Emote;
+use super::super::assets::{ChatAssets, ChatEmote, EmoteCategory};
 use crate::ui::{EmptyMessage, LoadState, color_scheme, is_dark, radius, spacing, typography};
 
 const COLUMNS: u16 = 5;
@@ -25,7 +24,7 @@ pub struct EmotePicker {
 	page: Page,
 	/// What the user picked, the latest first. What they pick again stays where it is, for they may
 	/// tap it several times in a row.
-	recent: Vec<Emote>,
+	recent: Vec<ChatEmote>,
 	_assets: Subscription,
 }
 
@@ -38,11 +37,14 @@ enum Page {
 	Category(EmoteCategory),
 }
 
-const PAGES: [(Page, &str); 4] = [
+const PAGES: [(Page, &str); 7] = [
 	(Page::Recent, "Recent"),
 	(Page::Category(EmoteCategory::Channel), "Channel"),
 	(Page::Category(EmoteCategory::Global), "Global"),
 	(Page::Category(EmoteCategory::Unlocked), "Unlocked"),
+	(Page::Category(EmoteCategory::SevenTv), "7TV"),
+	(Page::Category(EmoteCategory::Bttv), "BTTV"),
+	(Page::Category(EmoteCategory::Ffz), "FFZ"),
 ];
 
 impl EventEmitter<EmotePicked> for EmotePicker {}
@@ -65,7 +67,7 @@ impl EmotePicker {
 		});
 	}
 
-	fn pick(&mut self, emote: &Emote, cx: &mut Context<Self>) {
+	fn pick(&mut self, emote: &ChatEmote, cx: &mut Context<Self>) {
 		if !self.recent.contains(emote) {
 			self.recent.insert(0, emote.clone());
 			self.recent.truncate(MAX_RECENT);
@@ -74,17 +76,45 @@ impl EmotePicker {
 		cx.emit(EmotePicked(emote.token.clone()));
 	}
 
-	fn emotes<'a>(&'a self, cx: &'a Context<Self>) -> &'a [Emote] {
-		match self.page {
-			Page::Recent => &self.recent,
-			Page::Category(category) => self.assets.read(cx).emotes(category).emotes,
+	/// The emotes of the page that is shown.
+	fn emotes<'a>(&'a self, cx: &'a App) -> Vec<&'a ChatEmote> {
+		let assets = self.assets.read(cx);
+		match self.shown_page(cx) {
+			Page::Recent => {
+				let preferences = assets.preferences(cx);
+				let recent = self.recent.iter();
+				recent
+					.filter(|emote| emote.provider.shows_emotes(&preferences))
+					.collect()
+			}
+			Page::Category(category) => assets.emotes(category).iter().collect(),
 		}
 	}
 
-	fn cell(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
-		let emote = self.emotes(cx)[index].clone();
+	/// Whether the user wants to see the emotes of `page`.
+	fn shows(&self, page: Page, cx: &App) -> bool {
+		match page {
+			Page::Recent => true,
+			Page::Category(category) => {
+				let preferences = self.assets.read(cx).preferences(cx);
+				category.provider().shows_emotes(&preferences)
+			}
+		}
+	}
+
+	/// The page that the user chose, unless they turned its emotes off since.
+	fn shown_page(&self, cx: &App) -> Page {
+		if self.shows(self.page, cx) {
+			self.page
+		} else {
+			Page::Recent
+		}
+	}
+
+	fn cell(index: usize, emote: &ChatEmote, window: &Window, cx: &Context<Self>) -> AnyElement {
+		let emote = emote.clone();
 		let token = SharedString::from(&emote.token);
-		let image = SharedUri::from(emote_url(&emote.id, is_dark(window, cx)));
+		let image = SharedUri::from(emote.url(is_dark(window, cx)));
 		let scheme = color_scheme(window, cx);
 		div()
 			.id(("emote", index))
@@ -117,7 +147,7 @@ impl EmotePicker {
 
 	/// What is shown in the place of emotes if there are none.
 	fn empty_page(&self, cx: &Context<Self>) -> Option<AnyElement> {
-		let message = match self.page {
+		let message = match self.shown_page(cx) {
 			Page::Recent => EmptyMessage::new("Emotes you use will appear here."),
 			Page::Category(category) => match self.assets.read(cx).emotes(category).state {
 				LoadState::Loading => return None,
@@ -143,7 +173,7 @@ impl EmotePicker {
 	}
 
 	fn is_loading(&self, cx: &Context<Self>) -> bool {
-		match self.page {
+		match self.shown_page(cx) {
 			Page::Recent => false,
 			Page::Category(category) => {
 				self.assets.read(cx).emotes(category).state == LoadState::Loading
@@ -155,22 +185,30 @@ impl EmotePicker {
 impl Render for EmotePicker {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let selected = PAGES.iter().position(|(page, _)| *page == self.page);
+		let shown = self.shown_page(cx);
+		let selected = PAGES.iter().position(|(page, _)| *page == shown);
 		let selected = selected.expect("every page is in the row of tabs");
-		let pages = PAGES.map(|(page, name)| {
-			ToggleButton::tonal(name, name, page == self.page)
-				.button_size(ButtonSize::ExtraSmall)
-				.on_change(cx.listener(move |picker, _: &bool, _, cx| {
-					picker.page = page;
-					cx.notify();
-				}))
-		});
+		let pages = PAGES.into_iter().filter(|(page, _)| self.shows(*page, cx));
+		let pages: Vec<_> = pages
+			.map(|(page, name)| {
+				ToggleButton::tonal(name, name, page == shown)
+					.button_size(ButtonSize::ExtraSmall)
+					.on_change(cx.listener(move |picker, _: &bool, _, cx| {
+						picker.page = page;
+						cx.notify();
+					}))
+			})
+			.collect();
 		let count = self.emotes(cx).len();
 		let content = if count == 0 {
 			self.empty_page(cx)
 		} else {
 			let cells = cx.processor(|picker: &mut Self, range: Range<usize>, window, cx| {
-				range.map(|index| picker.cell(index, window, cx)).collect()
+				let emotes = picker.emotes(cx);
+				let cells = range.filter_map(|index| Some((index, *emotes.get(index)?)));
+				cells
+					.map(|(index, emote)| Self::cell(index, emote, window, cx))
+					.collect()
 			});
 			let grid = uniform_list(("emotes", selected), count, cells);
 			Some(grid.lanes(COLUMNS).size_full().into_any_element())

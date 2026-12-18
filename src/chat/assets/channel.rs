@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::super::message::Badge;
-use crate::api::{ChannelChatAssets, Emote};
+use super::emote::ChatEmote;
+use crate::api::ChannelChatAssets;
 
 /// How many emotes a set keeps. Twitch lets a user unlock more than anybody could look through.
 const MAX_EMOTES: usize = 20_000;
@@ -47,10 +48,12 @@ impl From<ChannelChatAssets> for ChannelAssets {
 			};
 			(badge.key.into(), image)
 		});
+		let emotes =
+			|emotes: Vec<_>| EmoteSet::new(emotes.into_iter().map(ChatEmote::twitch).collect());
 		Self {
 			badges: badges.collect(),
-			global_emotes: EmoteSet::new(assets.global_emotes),
-			channel_emotes: EmoteSet::new(assets.channel_emotes),
+			global_emotes: emotes(assets.global_emotes),
+			channel_emotes: emotes(assets.channel_emotes),
 		}
 	}
 }
@@ -58,13 +61,13 @@ impl From<ChannelChatAssets> for ChannelAssets {
 /// Emotes in alphabetical order, each with a token of its own.
 #[derive(Debug, Default)]
 pub struct EmoteSet {
-	emotes: Vec<Emote>,
+	emotes: Vec<ChatEmote>,
 	/// Where the emote of each token is in `emotes`.
 	by_token: HashMap<String, usize>,
 }
 
 impl EmoteSet {
-	pub fn new(mut emotes: Vec<Emote>) -> Self {
+	pub fn new(mut emotes: Vec<ChatEmote>) -> Self {
 		// The tokens of Twitch's smileys are regular expressions, such as `\:-?\)`, which nobody
 		// can send.
 		emotes.retain(|emote| !emote.token.contains('\\'));
@@ -84,11 +87,11 @@ impl EmoteSet {
 		Self { emotes, by_token }
 	}
 
-	pub fn find(&self, token: &str) -> Option<&Emote> {
+	pub fn find(&self, token: &str) -> Option<&ChatEmote> {
 		self.by_token.get(token).map(|&index| &self.emotes[index])
 	}
 
-	pub fn as_slice(&self) -> &[Emote] {
+	pub fn as_slice(&self) -> &[ChatEmote] {
 		&self.emotes
 	}
 }
@@ -104,12 +107,13 @@ pub fn emote_url(id: &str, is_dark: bool) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::api::Emote;
 
-	fn emote(id: &str, token: &str) -> Emote {
-		Emote {
+	fn emote(id: &str, token: &str) -> ChatEmote {
+		ChatEmote::twitch(Emote {
 			id: id.to_owned(),
 			token: token.to_owned(),
-		}
+		})
 	}
 
 	#[test]
@@ -124,7 +128,7 @@ mod tests {
 		let tokens: Vec<_> = set.as_slice().iter().map(|emote| &emote.token).collect();
 		assert_eq!(tokens, ["anele", "BibleThump", "Kappa"]);
 		for (token, id) in [("anele", "2"), ("BibleThump", "5"), ("Kappa", "1")] {
-			assert_eq!(set.find(token).unwrap().id, id);
+			assert_eq!(set.find(token), Some(&emote(id, token)));
 		}
 		assert_eq!(set.find("kappa"), None);
 	}

@@ -1,168 +1,557 @@
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::mem;
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui::{Context, Task};
+use gpui::{App, Context, Entity, Subscription, Task};
+use tokio::sync::{mpsc, watch};
+use tokio_util::task::AbortOnDropHandle;
 
 use super::super::account::Channel;
 use super::super::backoff::Backoff;
-use super::super::message::Badge;
+use super::super::message::{Badge, Chatter};
+use super::emote::{ChatEmote, Provider};
+use super::providers::{
+	BadgeList, LiveServer, ProviderError, Source, SourceEmotes, Subscription as Interest,
+	UserBadges,
+};
+use super::worn_badges::WornBadges;
 use super::{BadgeImage, ChannelAssets, ChatAssetStore, EmoteSet};
-use crate::api::{ApiError, Emote};
+use crate::api::ApiError;
+use crate::settings::{ChatPreferences, PreferencesStore};
 use crate::ui::LoadState;
+
+/// How long the 7TV badges of the users who write wait for those of others, so that 7TV is asked
+/// for those of several at once.
+const BADGE_BATCH_DELAY: Duration = Duration::from_millis(400);
+const BADGE_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 /// The badges and emotes of one chat, as they load.
 pub struct ChatAssets {
 	store: ChatAssetStore,
 	channel: Channel,
+	preferences: Entity<PreferencesStore>,
 	shared: Load<Rc<ChannelAssets>>,
 	unlocked: Load<EmoteSet>,
+	sources: HashMap<Source, Load<Rc<SourceEmotes>>>,
+	badge_lists: HashMap<BadgeList, Load<Rc<UserBadges>>>,
+	seven_tv_badges: WornBadges,
+	/// Loads the missing ones of `seven_tv_badges`, a few at a time.
+	badge_batches: Option<Task<()>>,
+	live: Live,
 	backoff: Backoff,
 	retry: Option<Task<()>>,
+	/// Load again what changed or was refreshed.
+	_reloads: [Task<()>; 2],
+	_preferences: Subscription,
 }
 
-enum Load<T> {
-	Idle,
-	Loading(#[expect(dead_code, reason = "held only to be dropped")] Task<()>),
-	Loaded(T),
-	Failed,
+/// Something that loads, which keeps what it loaded last while it loads again.
+struct Load<T> {
+	value: Option<T>,
+	loading: Option<Task<()>>,
+	/// Whether the last attempt failed, which is still shown while another is made on its own.
+	failed: bool,
+}
+
+/// The connections that tell of changes to the emotes.
+struct Live {
+	changed: mpsc::UnboundedSender<Source>,
+	/// BetterTTV's and FrankerFaceZ's.
+	_others: [AbortOnDropHandle<()>; 2],
+	/// 7TV's, which is about the emotes of 7TV that loaded.
+	seven_tv: Option<SevenTvConnection>,
+}
+
+struct SevenTvConnection {
+	interests: Vec<Interest>,
+	_connection: AbortOnDropHandle<()>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmoteCategory {
-	/// The emotes of the channel, whether or not the user can send them.
+	/// The Twitch emotes of the channel, whether or not the user can send them.
 	Channel,
 	Global,
-	/// All that the signed-in user can send.
+	/// All Twitch emotes that the signed-in user can send.
 	Unlocked,
+	/// Those of 7TV for the channel, then for every chat.
+	SevenTv,
+	Bttv,
+	Ffz,
+}
+
+impl EmoteCategory {
+	pub const fn provider(self) -> Provider {
+		match self {
+			Self::Channel | Self::Global | Self::Unlocked => Provider::Twitch,
+			Self::SevenTv => Provider::SevenTv,
+			Self::Bttv => Provider::Bttv,
+			Self::Ffz => Provider::Ffz,
+		}
+	}
 }
 
 /// The emotes of a category that are there so far.
 pub struct EmoteList<'a> {
-	pub emotes: &'a [Emote],
+	/// The emotes, in parts that follow one another.
+	parts: [&'a [ChatEmote]; 2],
 	pub state: LoadState,
 }
 
+impl<'a> EmoteList<'a> {
+	fn twitch(set: Option<&'a EmoteSet>, state: LoadState) -> Self {
+		Self {
+			parts: [set.map_or(&[], EmoteSet::as_slice), &[]],
+			state,
+		}
+	}
+
+	pub fn iter(&self) -> impl Iterator<Item = &'a ChatEmote> + use<'a> {
+		let [first, second] = self.parts;
+		first.iter().chain(second)
+	}
+}
+
 impl ChatAssets {
-	/// Starts to load what anybody can see in the chat of `channel`.
-	pub fn new(store: ChatAssetStore, channel: Channel, cx: &mut Context<Self>) -> Self {
+	/// Starts to load what anybody can see in the chat of `channel`, of which `preferences` say
+	/// what is shown.
+	pub fn new(
+		store: ChatAssetStore, channel: Channel, preferences: Entity<PreferencesStore>,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let (changed, to_reload) = mpsc::unbounded_channel();
+		let others = [
+			LiveServer::Bttv {
+				channel_id: channel.id.clone(),
+			},
+			LiveServer::Ffz {
+				channel_id: channel.id.clone(),
+			},
+		];
 		let mut assets = Self {
+			live: Live {
+				_others: others.map(|server| store.follow(server, changed.clone())),
+				changed,
+				seven_tv: None,
+			},
+			_reloads: [
+				reload_changes(to_reload, cx),
+				reload_on_refresh(store.refreshes(), cx),
+			],
+			_preferences: cx.observe(&preferences, |_, _, cx| cx.notify()),
 			store,
 			channel,
-			shared: Load::Idle,
-			unlocked: Load::Idle,
+			preferences,
+			shared: Load::new(),
+			unlocked: Load::new(),
+			sources: HashMap::new(),
+			badge_lists: HashMap::new(),
+			seven_tv_badges: WornBadges::default(),
+			badge_batches: None,
 			backoff: Backoff::default(),
 			retry: None,
 		};
-		assets.load(EmoteCategory::Channel, cx);
+		assets.load_needed(cx);
 		assets
+	}
+
+	/// What the user wants to see of chats.
+	pub fn preferences(&self, cx: &App) -> ChatPreferences {
+		self.preferences.read(cx).preferences().chat
 	}
 
 	/// Loads `category`, unless it is there or on its way.
 	pub fn load(&mut self, category: EmoteCategory, cx: &mut Context<Self>) {
-		let store = self.store.clone();
 		match category {
 			EmoteCategory::Channel | EmoteCategory::Global => {
 				if self.shared.is_needed() {
-					let login = self.channel.login.clone();
-					self.shared = Load::Loading(cx.spawn(async move |assets, cx| {
-						let loaded = store.channel(&login).await;
-						let _ = assets.update(cx, |assets, cx| {
-							if loaded.as_ref().is_err_and(ApiError::is_transient) {
-								assets.retry_later(cx);
-							}
-							assets.shared = loaded.into();
-							cx.notify();
-						});
-					}));
+					self.shared.failed = false;
+					self.load_shared(cx);
 				}
 			}
 			EmoteCategory::Unlocked => {
 				if self.unlocked.is_needed() {
-					let channel_id = self.channel.id.clone();
-					self.unlocked = Load::Loading(cx.spawn(async move |assets, cx| {
-						let loaded = store.unlocked_emotes(&channel_id).await;
-						let _ = assets.update(cx, |assets, cx| {
-							assets.unlocked = loaded.into();
-							cx.notify();
-						});
-					}));
+					self.unlocked.failed = false;
+					self.load_unlocked(cx);
+				}
+			}
+			EmoteCategory::SevenTv | EmoteCategory::Bttv | EmoteCategory::Ffz => {
+				let sources = Source::ALL.into_iter();
+				for source in sources.filter(|source| source.provider() == category.provider()) {
+					let load = self.sources.entry(source).or_insert_with(Load::new);
+					if load.is_needed() {
+						load.failed = false;
+						self.load_source(source, cx);
+					}
 				}
 			}
 		}
 		cx.notify();
 	}
 
-	/// Loads what anybody can see again after a while. Messages need their badges even if the user
-	/// never opens the emotes, where they could ask for another attempt.
-	fn retry_later(&mut self, cx: &Context<Self>) {
-		let delay = self.backoff.next_delay();
-		self.retry = Some(cx.spawn(async move |assets, cx| {
-			cx.background_executor().timer(delay).await;
-			let _ = assets.update(cx, |assets, cx| assets.load(EmoteCategory::Channel, cx));
-		}));
+	/// Loads the 7TV badges of the users `user_ids`, whose messages are shown, and forgets those of
+	/// others.
+	pub fn observe<'a>(
+		&mut self, user_ids: impl IntoIterator<Item = &'a str>, cx: &mut Context<Self>,
+	) {
+		self.seven_tv_badges.observe(user_ids);
+		self.load_badge_batches(cx);
 	}
 
 	pub fn badge(&self, badge: &Badge) -> Option<&BadgeImage> {
-		self.shared.loaded()?.badge(badge)
+		self.shared.value.as_ref()?.badge(badge)
 	}
 
-	/// The emote that `token` stands for in a message of the user.
-	pub fn emote(&self, token: &str) -> Option<&Emote> {
-		let unlocked = self.unlocked.loaded().and_then(|set| set.find(token));
+	/// The badges that 7TV, BetterTTV and FrankerFaceZ give `chatter`, of those providers whose
+	/// badges `preferences` show.
+	pub fn third_party_badges<'a>(
+		&'a self, chatter: &'a Chatter, preferences: &ChatPreferences,
+	) -> impl Iterator<Item = &'a BadgeImage> + use<'a> {
+		let seven_tv = Provider::SevenTv.shows_badges(preferences);
+		let seven_tv = seven_tv
+			.then(|| self.seven_tv_badges.of(&chatter.id))
+			.flatten();
+		let lists = BadgeList::ALL.map(|list| {
+			let is_shown = list.provider().shows_badges(preferences);
+			is_shown
+				.then(|| self.badge_lists.get(&list)?.value.as_deref())
+				.flatten()
+		});
+		let listed = lists.into_iter().flatten();
+		seven_tv
+			.into_iter()
+			.chain(listed.flat_map(|badges| badges.of(&chatter.login)))
+	}
+
+	/// The emote of 7TV, BetterTTV or FrankerFaceZ that `token` stands for, of those providers whose
+	/// emotes `preferences` show.
+	pub fn third_party_emote(
+		&self, token: &str, preferences: &ChatPreferences,
+	) -> Option<&ChatEmote> {
+		let sources = Source::ALL.into_iter().rev();
+		let mut shown = sources.filter(|source| source.provider().shows_emotes(preferences));
+		shown.find_map(|source| {
+			self.sources
+				.get(&source)?
+				.value
+				.as_ref()?
+				.emotes
+				.find(token)
+		})
+	}
+
+	/// The Twitch emote that `token` stands for in a message of the user.
+	pub fn twitch_emote(&self, token: &str) -> Option<&ChatEmote> {
+		let unlocked = self.unlocked.value.as_ref().and_then(|set| set.find(token));
 		unlocked.or_else(|| {
-			let shared = self.shared.loaded()?;
+			let shared = self.shared.value.as_ref()?;
 			let channel_emote = shared.channel_emotes.find(token);
 			channel_emote.or_else(|| shared.global_emotes.find(token))
 		})
 	}
 
 	pub fn emotes(&self, category: EmoteCategory) -> EmoteList<'_> {
-		let (set, state) = match category {
-			EmoteCategory::Channel => (
-				self.shared.loaded().map(|shared| &shared.channel_emotes),
+		let shared = self.shared.value.as_ref();
+		match category {
+			EmoteCategory::Channel => EmoteList::twitch(
+				shared.map(|shared| &shared.channel_emotes),
 				self.shared.state(),
 			),
-			EmoteCategory::Global => (
-				self.shared.loaded().map(|shared| &shared.global_emotes),
+			EmoteCategory::Global => EmoteList::twitch(
+				shared.map(|shared| &shared.global_emotes),
 				self.shared.state(),
 			),
-			EmoteCategory::Unlocked => (self.unlocked.loaded(), self.unlocked.state()),
-		};
-		EmoteList {
-			emotes: set.map_or(&[], EmoteSet::as_slice),
-			state,
+			EmoteCategory::Unlocked => {
+				EmoteList::twitch(self.unlocked.value.as_ref(), self.unlocked.state())
+			}
+			EmoteCategory::SevenTv => {
+				self.provider_emotes([Source::SevenTvChannel, Source::SevenTvGlobal])
+			}
+			EmoteCategory::Bttv => self.provider_emotes([Source::BttvChannel, Source::BttvGlobal]),
+			EmoteCategory::Ffz => self.provider_emotes([Source::FfzChannel, Source::FfzGlobal]),
 		}
+	}
+
+	fn provider_emotes(&self, sources: [Source; 2]) -> EmoteList<'_> {
+		let loads = sources.map(|source| self.sources.get(&source));
+		let parts = loads.map(|load| {
+			let emotes = load.and_then(|load| load.value.as_ref());
+			emotes.map_or(&[][..], |emotes| emotes.emotes.as_slice())
+		});
+		let states = loads.map(|load| load.map_or(LoadState::Loading, Load::state));
+		let failed = states
+			.iter()
+			.find(|state| matches!(state, LoadState::Failed(_)));
+		let state = if states.contains(&LoadState::Loading) {
+			LoadState::Loading
+		} else {
+			failed.cloned().unwrap_or(LoadState::Loaded)
+		};
+		EmoteList { parts, state }
+	}
+
+	/// Loads what neither loaded nor is loading, apart from what only the signed-in user can send.
+	fn load_needed(&mut self, cx: &mut Context<Self>) {
+		if self.shared.is_needed() {
+			self.load_shared(cx);
+		}
+		for source in Source::ALL {
+			if self.sources.get(&source).is_none_or(Load::is_needed) {
+				self.load_source(source, cx);
+			}
+		}
+		for list in BadgeList::ALL {
+			if self.badge_lists.get(&list).is_none_or(Load::is_needed) {
+				self.load_badge_list(list, cx);
+			}
+		}
+	}
+
+	/// Loads again everything that anybody can see, which the store forgot.
+	fn reload(&mut self, cx: &mut Context<Self>) {
+		self.load_shared(cx);
+		for source in Source::ALL {
+			self.load_source(source, cx);
+		}
+		for list in BadgeList::ALL {
+			self.load_badge_list(list, cx);
+		}
+		self.seven_tv_badges.forget();
+		self.load_badge_batches(cx);
+	}
+
+	fn load_shared(&mut self, cx: &mut Context<Self>) {
+		let store = self.store.clone();
+		let login = self.channel.login.clone();
+		self.shared.start(cx.spawn(async move |assets, cx| {
+			let loaded = store.channel(&login).await;
+			let _ = assets.update(cx, |assets, cx| {
+				if loaded.as_ref().is_err_and(ApiError::is_transient) {
+					assets.retry_later(cx);
+				}
+				if assets.shared.finish(loaded) {
+					cx.notify();
+				}
+			});
+		}));
+	}
+
+	fn load_unlocked(&mut self, cx: &mut Context<Self>) {
+		let store = self.store.clone();
+		let channel_id = self.channel.id.clone();
+		self.unlocked.start(cx.spawn(async move |assets, cx| {
+			let loaded = store.unlocked_emotes(&channel_id).await;
+			let _ = assets.update(cx, |assets, cx| {
+				if assets.unlocked.finish(loaded) {
+					cx.notify();
+				}
+			});
+		}));
+	}
+
+	fn load_source(&mut self, source: Source, cx: &mut Context<Self>) {
+		let store = self.store.clone();
+		let channel = self.channel.clone();
+		let task = cx.spawn(async move |assets, cx| {
+			let loaded = store.emotes(source, &channel).await;
+			let _ = assets.update(cx, |assets, cx| {
+				if loaded.as_ref().is_err_and(ProviderError::is_transient) {
+					assets.retry_later(cx);
+				}
+				let load = assets.sources.entry(source).or_insert_with(Load::new);
+				if load.finish(loaded) {
+					cx.notify();
+				}
+				if source.provider() == Provider::SevenTv {
+					assets.follow_seven_tv();
+				}
+			});
+		});
+		self.sources
+			.entry(source)
+			.or_insert_with(Load::new)
+			.start(task);
+	}
+
+	fn load_badge_list(&mut self, list: BadgeList, cx: &mut Context<Self>) {
+		let store = self.store.clone();
+		let task = cx.spawn(async move |assets, cx| {
+			let loaded = store.user_badges(list).await;
+			let _ = assets.update(cx, |assets, cx| {
+				if loaded.as_ref().is_err_and(ProviderError::is_transient) {
+					assets.retry_later(cx);
+				}
+				let load = assets.badge_lists.entry(list).or_insert_with(Load::new);
+				if load.finish(loaded) {
+					cx.notify();
+				}
+			});
+		});
+		self.badge_lists
+			.entry(list)
+			.or_insert_with(Load::new)
+			.start(task);
+	}
+
+	/// Loads the 7TV badges that are missing, a batch at a time, unless it already does.
+	fn load_badge_batches(&mut self, cx: &mut Context<Self>) {
+		if self.badge_batches.is_some() || !self.seven_tv_badges.has_missing() {
+			return;
+		}
+		self.badge_batches = Some(cx.spawn(async move |assets, cx| {
+			let mut delay = BADGE_BATCH_DELAY;
+			loop {
+				cx.background_executor().timer(delay).await;
+				let batch = assets.update(cx, |assets, _| {
+					let user_ids = assets.seven_tv_badges.batch();
+					if user_ids.is_empty() {
+						assets.badge_batches = None;
+						return None;
+					}
+					Some((assets.store.clone(), user_ids))
+				});
+				let Ok(Some((store, user_ids))) = batch else {
+					return;
+				};
+				delay = match store.seven_tv_badges(&user_ids).await {
+					Ok(badges) => {
+						let _ = assets.update(cx, |assets, cx| {
+							if assets.seven_tv_badges.loaded(user_ids, badges) {
+								cx.notify();
+							}
+						});
+						BADGE_BATCH_DELAY
+					}
+					Err(error) => {
+						log::warn!("7TV badges did not load: {error}");
+						BADGE_RETRY_DELAY
+					}
+				};
+			}
+		}));
+	}
+
+	/// Follows 7TV's events about the emotes of 7TV that loaded, unless it already does.
+	fn follow_seven_tv(&mut self) {
+		let interests = [Source::SevenTvGlobal, Source::SevenTvChannel].into_iter();
+		let interests: Vec<Interest> = interests
+			.flat_map(|source| {
+				let emotes = self
+					.sources
+					.get(&source)
+					.and_then(|load| load.value.as_ref());
+				let topics = emotes.into_iter().flat_map(|emotes| &emotes.topics);
+				topics.map(move |topic| Interest {
+					topic: topic.clone(),
+					source,
+				})
+			})
+			.collect();
+		let live = &mut self.live;
+		let followed = live.seven_tv.as_ref();
+		let followed = followed.map_or(&[][..], |connection| connection.interests.as_slice());
+		if followed == interests.as_slice() {
+			return;
+		}
+		live.seven_tv = (!interests.is_empty()).then(|| {
+			let server = LiveServer::SevenTv(interests.clone());
+			SevenTvConnection {
+				interests,
+				_connection: self.store.follow(server, live.changed.clone()),
+			}
+		});
+	}
+
+	/// Loads what anybody can see again after a while. Messages need their badges even if the user
+	/// never opens the emotes, where they could ask for another attempt.
+	fn retry_later(&mut self, cx: &Context<Self>) {
+		if self.retry.is_some() {
+			return;
+		}
+		let delay = self.backoff.next_delay();
+		self.retry = Some(cx.spawn(async move |assets, cx| {
+			cx.background_executor().timer(delay).await;
+			let _ = assets.update(cx, |assets, cx| {
+				assets.retry = None;
+				assets.load_needed(cx);
+			});
+		}));
 	}
 }
 
+/// Loads again the sources that `changes` says changed.
+fn reload_changes(
+	mut changes: mpsc::UnboundedReceiver<Source>, cx: &Context<ChatAssets>,
+) -> Task<()> {
+	cx.spawn(async move |assets, cx| {
+		while let Some(source) = changes.recv().await {
+			let reloaded = assets.update(cx, |assets, cx| {
+				assets.store.forget(source, &assets.channel);
+				assets.load_source(source, cx);
+			});
+			if reloaded.is_err() {
+				return;
+			}
+		}
+	})
+}
+
+/// Loads everything again each time that the store is refreshed.
+fn reload_on_refresh(mut refreshes: watch::Receiver<()>, cx: &Context<ChatAssets>) -> Task<()> {
+	cx.spawn(async move |assets, cx| {
+		while refreshes.changed().await.is_ok() {
+			if assets.update(cx, ChatAssets::reload).is_err() {
+				return;
+			}
+		}
+	})
+}
+
 impl<T> Load<T> {
-	const fn is_needed(&self) -> bool {
-		matches!(self, Self::Idle | Self::Failed)
+	const fn new() -> Self {
+		Self {
+			value: None,
+			loading: None,
+			failed: false,
+		}
 	}
 
-	const fn loaded(&self) -> Option<&T> {
-		match self {
-			Self::Loaded(value) => Some(value),
-			Self::Idle | Self::Loading(_) | Self::Failed => None,
+	/// Whether it is not loading, and either never loaded or failed to load again.
+	const fn is_needed(&self) -> bool {
+		self.loading.is_none() && (self.value.is_none() || self.failed)
+	}
+
+	/// Loads it with `task`, instead of with any other.
+	fn start(&mut self, task: Task<()>) {
+		self.loading = Some(task);
+	}
+
+	/// Takes in what loaded, and returns whether that changes what is shown.
+	fn finish(&mut self, loaded: Result<T, impl Display>) -> bool {
+		self.loading = None;
+		match loaded {
+			Ok(value) => {
+				self.value = Some(value);
+				self.failed = false;
+				true
+			}
+			Err(error) => {
+				log::warn!("chat assets did not load: {error}");
+				let had_failed = mem::replace(&mut self.failed, true);
+				!had_failed && self.value.is_none()
+			}
 		}
 	}
 
 	fn state(&self) -> LoadState {
-		match self {
-			Self::Idle | Self::Loading(_) => LoadState::Loading,
-			Self::Loaded(_) => LoadState::Loaded,
-			Self::Failed => LoadState::Failed("Emotes did not load.".into()),
-		}
-	}
-}
-
-impl<T> From<Result<T, ApiError>> for Load<T> {
-	fn from(result: Result<T, ApiError>) -> Self {
-		match result {
-			Ok(value) => Self::Loaded(value),
-			Err(error) => {
-				log::warn!("emotes did not load: {error}");
-				Self::Failed
-			}
+		if self.value.is_some() {
+			LoadState::Loaded
+		} else if self.failed {
+			LoadState::Failed("Emotes did not load.".into())
+		} else {
+			LoadState::Loading
 		}
 	}
 }

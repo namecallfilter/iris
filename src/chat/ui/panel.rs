@@ -86,7 +86,8 @@ impl ChatPanel {
 			login: account.login.clone(),
 			display_name: account.display_name.clone(),
 		});
-		let assets = cx.new(|cx| ChatAssets::new(assets.clone(), channel.clone(), cx));
+		let assets =
+			cx.new(|cx| ChatAssets::new(assets.clone(), channel.clone(), preferences.clone(), cx));
 		let state = chat.state();
 		let room = Room::from(&*state.borrow());
 		let composer = cx.new(|cx| Composer::new(chat, room, assets.clone(), cx));
@@ -119,7 +120,8 @@ impl ChatPanel {
 		chat: &VodChat, channel: Channel, assets: &ChatAssetStore,
 		preferences: Entity<PreferencesStore>, cx: &mut Context<Self>,
 	) -> Self {
-		let assets = cx.new(|cx| ChatAssets::new(assets.clone(), channel.clone(), cx));
+		let assets =
+			cx.new(|cx| ChatAssets::new(assets.clone(), channel.clone(), preferences.clone(), cx));
 		let state = chat.state();
 		let updates = follow(state.clone(), cx);
 		Self::new(
@@ -226,6 +228,12 @@ impl ChatPanel {
 				(state.status, self.shown(&state.history, cx))
 			}
 		};
+		let senders = messages
+			.iter()
+			.filter_map(|message| message.sender.as_ref());
+		let user_ids = senders.map(|sender| sender.chatter.id.as_str());
+		self.assets
+			.update(cx, |assets, cx| assets.observe(user_ids, cx));
 		self.timeline.show(messages);
 		self.status = status;
 		cx.notify();
