@@ -2,13 +2,15 @@ use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
 use gpui::android::{
-	AccessibleElement, AppExt, BackHandlingElement, KeyboardAvoidingElement, MeasuredElement,
-	SafeAreaElement, ScreenOrientation, Sides, WindowExt,
+	AccessibleElement, AppExt, BackHandlingElement, Bound, Drag, DragEnded, DrivenElement,
+	DrivenValue, KeyboardAvoidingElement, MeasuredElement, SafeAreaElement, ScreenOrientation,
+	Sides, WindowExt,
 };
+use gpui::components::Theme;
 use gpui::prelude::*;
 use gpui::{
-	App, Bounds, ClickEvent, Entity, EventEmitter, Pixels, SharedString, Subscription, Window,
-	black, div, px,
+	App, Axis, Bounds, ClickEvent, Div, Entity, EventEmitter, Pixels, ReadGlobal, SharedString,
+	Stateful, Subscription, Window, black, div, px,
 };
 use gpui_android_video::Player;
 
@@ -29,6 +31,15 @@ use crate::player::{PlayerController, PlayerEvent, PlayerState};
 use crate::settings::PreferencesStore;
 use crate::ui::{color_scheme, radius, show_system_bar_icons, spacing};
 
+/// How far the user pulls the upright player down to leave it, if the finger is not flung.
+const PULL_AWAY: Pixels = px(80.);
+/// How fast, in dp a second, a flung finger leaves the upright player wherever it is pulled to.
+const PULL_FLING: f32 = 700.;
+/// Where a pulled player settles: where it was, or pulled away down the window, at the second.
+const PULL_SNAP_POINTS: [f32; 2] = [0., 1.];
+/// How small the player gets as the system's back gesture previews leaving it.
+const BACK_SCALE: f32 = 0.9;
+
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
 /// parent has room for at the bottom.
 pub struct PlayerScreen {
@@ -41,8 +52,13 @@ pub struct PlayerScreen {
 	/// Whether the chat is beside a landscape video. Below an upright one it always is.
 	is_chat_open: bool,
 	shown: Shown,
+	/// How far down the user has pulled the upright player that fills the window, as a part of the
+	/// window's height.
+	pull: Entity<DrivenValue>,
+	/// How far the system's back gesture has moved the player that fills the window.
+	back: Entity<DrivenValue>,
 	_block_failures: Subscription,
-	_subscriptions: [Subscription; 4],
+	_subscriptions: [Subscription; 5],
 }
 
 /// What belongs to the stream or the video that the user watches.
@@ -98,6 +114,8 @@ impl PlayerScreen {
 		let player =
 			cx.new(|cx| PlayerController::new(client.clone(), preferences.clone(), window, cx));
 		let drawer = cx.new(|cx| ChatDrawer::new(preferences.clone(), cx));
+		let pull = cx.new(|cx| DrivenValue::free(0., cx));
+		let back = cx.new(|cx| DrivenValue::back(Theme::global(cx).motion.fast_spatial, cx));
 		let subscriptions = [
 			cx.observe_in(account, window, |this, _, window, cx| {
 				this.account_changed(window, cx);
@@ -109,6 +127,11 @@ impl PlayerScreen {
 			cx.observe(&preferences, |this, preferences, cx| {
 				if !this.is_expanded && !preferences.read(cx).preferences().playback.mini_player {
 					this.close(cx);
+				}
+			}),
+			cx.subscribe_in(&pull, window, |this, _, ended: &DragEnded, window, cx| {
+				if let DragEnded::Settled { snap: Some(1), .. } = ended {
+					this.minimize(window, cx);
 				}
 			}),
 		];
@@ -133,6 +156,8 @@ impl PlayerScreen {
 			is_covered: false,
 			is_chat_open: false,
 			shown: Shown::default(),
+			pull,
+			back,
 			_subscriptions: subscriptions,
 		}
 	}
@@ -350,8 +375,73 @@ impl PlayerScreen {
 			return self.close(cx);
 		}
 		self.is_expanded = false;
+		self.rest(cx);
 		cx.set_screen_orientation(None);
 		cx.notify();
+	}
+
+	/// The player in the whole window: `video` over its chat on an upright phone, which the finger
+	/// can pull down, and beside it on a turned one, both in `root`, which the system's back gesture
+	/// shrinks.
+	fn expanded_view(
+		&self, root: Stateful<Div>, video: Stateful<Div>, watched: &Watched, window: &Window,
+		cx: &Context<Self>,
+	) -> Stateful<Div> {
+		let video = video.child(watched.overlay.clone());
+		let scale = [(-1., BACK_SCALE), (0., 1.), (1., BACK_SCALE)];
+		let root = root
+			.absolute()
+			.inset_0()
+			.when(self.is_covered, Styled::invisible)
+			.bg(color_scheme(window, cx).background)
+			.on_back(cx.listener(|this, _, window, cx| this.minimize(window, cx)))
+			.back_value(&self.back)
+			.bind(&self.back, Bound::scale_x(scale))
+			.bind(&self.back, Bound::scale_y(scale));
+		if is_landscape(window) {
+			return root
+				.child(video.flex_1().min_w_0().h_full())
+				.when(self.is_chat_open, |root| root.child(self.drawer.clone()));
+		}
+		let height = window.viewport_size().height;
+		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
+		root.flex_col()
+			.bind(&self.pull, Bound::translate_y([(0., px(0.)), (1., height)]))
+			.safe_area_padding_at(Sides::TOP)
+			.child(
+				(video.w_full().aspect_ratio(16. / 9.))
+					.when_some(self.pull_down(height, cx), DrivenElement::drag),
+			)
+			.child(
+				div()
+					.flex_1()
+					.min_h_0()
+					.safe_area_padding_at(Sides::BOTTOM)
+					.avoid_keyboard()
+					.children(chat),
+			)
+	}
+
+	/// The drag that pulls the upright player down a window `height` tall as far as the finger
+	/// moves, and that has it leave once it is pulled far enough. A window that Android has yet to
+	/// give a height has none.
+	fn pull_down(&self, height: Pixels, cx: &App) -> Option<Drag> {
+		(height > Pixels::ZERO).then(|| {
+			Drag::new(Axis::Vertical, &self.pull)
+				.travel(height)
+				.snap_points(PULL_SNAP_POINTS)
+				.positional_threshold(PULL_AWAY)
+				.velocity_threshold(PULL_FLING)
+				.settle(Theme::global(cx).motion.default_spatial)
+		})
+	}
+
+	/// Puts the player back where a pull or the system's back gesture took it from, for when it
+	/// fills the window again.
+	fn rest(&self, cx: &mut App) {
+		for value in [&self.pull, &self.back] {
+			value.update(cx, |value, cx| value.set(0., cx));
+		}
 	}
 
 	/// Has the window fullscreen while the player fills the screen, with the system bars' icons that
@@ -375,6 +465,7 @@ impl PlayerScreen {
 		self.watched = None;
 		self.is_expanded = false;
 		self.is_chat_open = false;
+		self.rest(cx);
 		cx.set_screen_orientation(None);
 		cx.notify();
 	}
@@ -383,7 +474,6 @@ impl PlayerScreen {
 impl Render for PlayerScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		self.fill_screen(window, cx);
-		let is_landscape = is_landscape(window);
 		let is_alone = self.shown.is_in_picture_in_picture;
 		let root = div().id("player").flex();
 		let Some(watched) = &self.watched else {
@@ -454,29 +544,6 @@ impl Render for PlayerScreen {
 				)
 				.children(beside);
 		}
-		let video = video.child(watched.overlay.clone());
-		let root = root
-			.absolute()
-			.inset_0()
-			.when(self.is_covered, Styled::invisible)
-			.bg(scheme.background)
-			.on_back(cx.listener(|this, _, window, cx| this.minimize(window, cx)));
-		if is_landscape {
-			return root
-				.child(video.flex_1().min_w_0().h_full())
-				.when(self.is_chat_open, |root| root.child(self.drawer.clone()));
-		}
-		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
-		root.flex_col()
-			.safe_area_padding_at(Sides::TOP)
-			.child(video.w_full().aspect_ratio(16. / 9.))
-			.child(
-				div()
-					.flex_1()
-					.min_h_0()
-					.safe_area_padding_at(Sides::BOTTOM)
-					.avoid_keyboard()
-					.children(chat),
-			)
+		self.expanded_view(root, video, watched, window, cx)
 	}
 }

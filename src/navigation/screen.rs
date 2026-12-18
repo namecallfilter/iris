@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::components::Navigator;
 use gpui::prelude::*;
-use gpui::{AnyView, App, Entity, SharedString, Window};
+use gpui::{AnyView, App, Entity, EventEmitter, SharedString, Window};
 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AuthStore, LoginClosed, LoginScreen};
@@ -52,19 +52,25 @@ impl Screens {
 	/// The view of `route`, which goes to other screens on the navigator of `cx`.
 	pub fn view(&self, route: &Route, cx: &mut Context<Navigator<Route>>) -> AnyView {
 		match route {
-			Route::Tab(Tab::Following) => self.following(cx).into(),
+			Route::Tab(Tab::Following) => {
+				let following = self.following(cx);
+				to_top_when_reselected(following, FollowingScreen::animate_to_top, cx).into()
+			}
 			Route::Tab(Tab::Browse) => {
 				let callbacks = self.browse_callbacks(cx);
-				cx.new(|cx| {
+				let browse = cx.new(|cx| {
 					cx.observe(&self.account, |browse: &mut BrowseScreen, _, cx| {
 						browse.account_changed(cx);
 					})
 					.detach();
 					BrowseScreen::new(self.twitch.clone(), self.preferences.clone(), callbacks, cx)
-				})
-				.into()
+				});
+				to_top_when_reselected(browse, BrowseScreen::animate_to_top, cx).into()
 			}
-			Route::Tab(Tab::Settings) => self.settings(cx).into(),
+			Route::Tab(Tab::Settings) => {
+				let settings = self.settings(cx);
+				to_top_when_reselected(settings, SettingsScreen::animate_to_top, cx).into()
+			}
 			Route::Search => {
 				let callbacks = self.browse_callbacks(cx);
 				cx.new(|cx| {
@@ -119,12 +125,20 @@ impl Screens {
 			},
 			cx,
 		);
+		let on_open_category = opens(
+			|channel: &StreamChannel| Route::CategoryStreams {
+				id: channel.category_id.clone(),
+				name: channel.category.clone(),
+			},
+			cx,
+		);
 		cx.new(|cx| {
 			FollowingScreen::new(&self.following, cx)
 				.on_open_login(on_open_login)
 				.on_open_login_offer(on_open_login_offer)
 				.on_open_live_player(on_open_live_player)
 				.on_open_channel(on_open_channel)
+				.on_open_category(on_open_category)
 		})
 	}
 
@@ -240,6 +254,37 @@ impl Screens {
 			player.update(cx, |player, cx| player.watch(stream, window, cx));
 		}
 	}
+}
+
+/// What the navigator of a tab emits when the user selects the tab again while its first screen is
+/// on top.
+struct Reselected;
+
+impl EventEmitter<Reselected> for Navigator<Route> {}
+
+/// Takes the tab of `navigator`, which the user selected again, back to its first screen, or that
+/// screen back to its top if it is on top already.
+pub(super) fn reselect(navigator: &mut Navigator<Route>, cx: &mut Context<Navigator<Route>>) {
+	if navigator.routes().nth(1).is_some() {
+		navigator.pop_to_root(cx);
+	} else {
+		cx.emit(Reselected);
+	}
+}
+
+/// `screen`, the first of the tab of the navigator of `cx`, which `to_top` takes back to its top
+/// each time that the user selects the tab again while it is on top.
+fn to_top_when_reselected<V: 'static>(
+	screen: Entity<V>, to_top: fn(&V, &App), cx: &mut Context<Navigator<Route>>,
+) -> Entity<V> {
+	let navigator = cx.entity();
+	screen.update(cx, |_, cx| {
+		cx.subscribe(&navigator, move |screen, _, _: &Reselected, cx| {
+			to_top(screen, cx);
+		})
+		.detach();
+	});
+	screen
 }
 
 /// A handler that opens the screen that `route` names for what the user tapped.

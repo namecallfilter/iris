@@ -326,6 +326,7 @@ fn spent_points_show_at_once_and_come_back_if_twitch_refuses_them() {
 #[test]
 fn the_bonus_is_gone_at_once_and_back_if_twitch_refuses_the_claim() {
 	let mut phone = Phone::watching();
+	phone.prefer(|chat| chat.auto_claim_channel_points = false);
 	phone.answer("AvailableChannelPoints", &bonus(None));
 	phone.refresh();
 	assert!(phone.is_empty());
@@ -474,6 +475,7 @@ fn a_watch_streak_is_offered_only_to_a_user_who_wants_to_see_it() {
 
 /// Has the phone show and do a bit of everything, and returns the requests that are still running.
 fn busy(phone: &mut Phone) -> Vec<twitch::Request> {
+	phone.prefer(|chat| chat.auto_claim_channel_points = false);
 	phone.answer("ViewablePoll", &poll("ACTIVE", [1, 3], None));
 	phone.answer("Predictions", &PREDICTION.data());
 	phone.answer("AvailableChannelPoints", &bonus(Some("bonus")));

@@ -7,7 +7,7 @@ use gpui::{App, Entity, EventEmitter, Result, Subscription, Svg, Task, TaskExt, 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AccountChanged, AuthStore};
 use crate::chat::ChatConnector;
-use crate::navigation::screen::Screens;
+use crate::navigation::screen::{self, Screens};
 use crate::navigation::{Link, Route, Tab, links};
 use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
 use crate::settings::PreferencesStore;
@@ -102,6 +102,16 @@ impl Shell {
 			.update(cx, |tabs, cx| tabs.tab(tabs.selected(), cx))
 	}
 
+	/// Shows the tab at `index`, or, if it is shown, takes it back to its first screen, or that screen
+	/// back to its top.
+	fn select(&self, index: usize, cx: &mut App) {
+		if self.tabs.read(cx).selected() == index {
+			self.navigator(cx).update(cx, screen::reselect);
+		} else {
+			self.tabs.update(cx, |tabs, cx| tabs.select(index, cx));
+		}
+	}
+
 	/// Opens the screen of `route` on the tab that the user is on.
 	fn open(&self, route: Route, cx: &mut App) {
 		let navigator = self.navigator(cx);
@@ -159,11 +169,8 @@ fn navigation_bar(selected: usize, signed_in: bool, cx: &Context<Shell>) -> Shor
 				pick(SETTINGS.svg(), SETTINGS.filled()),
 			),
 		};
-		ShortNavigationBarItem::new(id, label, icon, is_selected).on_click(cx.listener(
-			move |shell, _, _, cx| {
-				shell.tabs.update(cx, |tabs, cx| tabs.select(index, cx));
-			},
-		))
+		ShortNavigationBarItem::new(id, label, icon, is_selected)
+			.on_click(cx.listener(move |shell, _, _, cx| shell.select(index, cx)))
 	}))
 }
 

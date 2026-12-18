@@ -289,6 +289,19 @@ mod tests {
 	}
 
 	#[test]
+	fn channel_points_are_claimed_unless_the_user_turned_it_off() {
+		let auto_claim = |stored: Value| {
+			let read = preferences(Ok(Some(&stored.to_string())), Ok(None));
+			read.chat.auto_claim_channel_points
+		};
+		assert!(auto_claim(json!({})));
+		assert!(auto_claim(json!({ "chat": { "mention_sounds": false } })));
+		assert!(!auto_claim(
+			json!({ "chat": { "auto_claim_channel_points": false } })
+		));
+	}
+
+	#[test]
 	fn a_number_out_of_its_range_is_moved_into_it_as_it_is_read_and_as_it_is_set() {
 		let stored = json!({
 			"playback": { "landscape_chat_width": 1.5 },

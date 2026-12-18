@@ -168,9 +168,12 @@ impl Launched {
 		});
 	}
 
-	/// Taps `text` once the app says it.
+	/// Taps the view that says `text` or is labelled so, once the app shows it.
 	fn open(&mut self, text: &str) {
-		self.until_says(text);
+		self.screen.until(|screen| {
+			settle(screen);
+			screen.says(text) || screen.has_label(text)
+		});
 		self.tap(text);
 	}
 
@@ -334,6 +337,40 @@ fn a_tab_is_made_when_the_user_first_goes_to_it_with_who_is_signed_in() {
 }
 
 #[test]
+fn selecting_the_tab_shown_again_scrolls_its_first_screen_to_the_top() {
+	let mut launched = Launched::new();
+	for (tab, loaded) in [
+		(Tab::Browse, "Chess"),
+		(Tab::Settings, "About"),
+		(Tab::Following, "Ann plays"),
+	] {
+		launched.select(tab);
+		launched.until_says(loaded);
+		let list = launched.screen.list();
+		launched.screen.scroll(2..4);
+		assert_eq!(launched.screen.view(list).animated_to, None, "{tab:?}");
+
+		launched.select(tab);
+		assert_eq!(launched.routes(tab), [Route::Tab(tab)]);
+		assert_eq!(launched.screen.view(list).animated_to, Some(0), "{tab:?}");
+	}
+}
+
+#[test]
+fn selecting_the_tab_shown_again_goes_back_to_its_first_screen() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.push(category("Chess"));
+	launched.push(channel("ann"));
+
+	launched.select(Tab::Browse);
+	assert_eq!(launched.routes(Tab::Browse), [Route::Tab(Tab::Browse)]);
+	assert!(launched.shows("browse-title"));
+	let list = launched.screen.list();
+	assert_eq!(launched.screen.view(list).animated_to, None);
+}
+
+#[test]
 fn back_pops_the_tabs_screens_then_shows_the_first_tab_then_leaves_the_app() {
 	let mut launched = Launched::new();
 	launched.push(channel("shroud"));
@@ -472,7 +509,7 @@ fn the_player_makes_way_for_the_channel_and_is_covered_by_a_screen_that_fills_th
 	let mut launched = Launched::new();
 	launched.select(Tab::Browse);
 	launched.open("Chess");
-	launched.open("Ann plays");
+	launched.open("Ann, 1 viewers");
 	assert!(launched.shows("live-title"));
 	assert_eq!(launched.bar().len(), 0);
 
@@ -526,7 +563,7 @@ fn browse_leads_to_the_streams_of_a_category_and_to_their_channels() {
 	launched.open("Chess");
 	assert_eq!(launched.route(), category("Chess"));
 
-	launched.open("Ann plays");
+	launched.open("Ann, 1 viewers");
 	assert!(launched.shows("live-title"));
 	assert_eq!(launched.route(), category("Chess"));
 	launched.back();
@@ -602,7 +639,7 @@ fn the_following_tab_keeps_its_channels_while_another_is_shown() {
 	launched.back();
 
 	launched.sign_in("ann");
-	launched.open("Title1");
+	launched.open("Name1, 1234 viewers");
 	assert!(launched.shows("live-title"));
 	launched.back();
 	launched.tap("Close player");
@@ -615,6 +652,27 @@ fn the_following_tab_keeps_its_channels_while_another_is_shown() {
 	launched.select(Tab::Following);
 	assert!(launched.screen.says("Title1"));
 	assert!(launched.screen.says("Name2"));
+}
+
+#[test]
+fn the_following_tab_s_streams_open_their_channels_and_categories() {
+	let mut launched = Launched::new();
+	launched.open("Ann");
+	assert_eq!(launched.route(), channel("ann"));
+	launched.back();
+	launched.open("Chess");
+	assert_eq!(launched.route(), category("Chess"));
+	launched.back();
+
+	launched.sign_in("ann");
+	launched.open("Name1");
+	assert_eq!(launched.route(), channel("login1"));
+	launched.back();
+	launched.open("Chess");
+	assert_eq!(launched.route(), Route::CategoryStreams {
+		id: "9".into(),
+		name: "Chess".into(),
+	});
 }
 
 #[test]
@@ -715,7 +773,7 @@ fn each_screen_has_room_for_large_text() {
 	launched.open("Chess");
 	launched.until_says("Ann plays");
 	check(&mut launched, "category");
-	launched.open("Ann plays");
+	launched.open("Ann, 1 viewers");
 	launched.until_says("Chat");
 	check(&mut launched, "player");
 	launched.back();

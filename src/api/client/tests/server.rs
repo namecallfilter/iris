@@ -88,7 +88,9 @@ impl Server {
 		thread::spawn(move || {
 			for stream in listener.incoming() {
 				let mut stream = stream.unwrap();
-				let request = read_request(&stream);
+				let Some(request) = read_request(&stream) else {
+					continue;
+				};
 				if events.send(Event::Received(request.clone())).is_err() {
 					return;
 				}
@@ -105,8 +107,8 @@ impl Server {
 					}
 				};
 				let length = body.len();
-				// The client may have given up on the request, as it does on one that another
-				// takes the place of.
+				// The client may have closed the connection already, as it does with a request that
+				// it aborts.
 				let _ = write!(
 					stream,
 					"HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
@@ -154,11 +156,15 @@ impl Server {
 	}
 }
 
-fn read_request(stream: &TcpStream) -> Request {
+/// The request that the client sent on `stream`, or `None` if it closed the connection first, as it
+/// does with a request that it aborts before it is sent.
+fn read_request(stream: &TcpStream) -> Option<Request> {
 	let mut reader = BufReader::new(stream);
 	let mut headers = HashMap::new();
 	let mut line = String::new();
-	reader.read_line(&mut line).unwrap();
+	if reader.read_line(&mut line).unwrap() == 0 {
+		return None;
+	}
 	let path = line.split(' ').nth(1).unwrap().to_owned();
 	loop {
 		line.clear();
@@ -183,11 +189,11 @@ fn read_request(stream: &TcpStream) -> Request {
 	} else {
 		serde_json::from_slice(&body).unwrap()
 	};
-	Request {
+	Some(Request {
 		path,
 		headers,
 		body,
-	}
+	})
 }
 
 /// Reads a form as Twitch does, which takes its events as JSON in base64.

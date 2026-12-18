@@ -39,7 +39,7 @@ pub(crate) struct View {
 	horizontal: bool,
 	/// The version of the rows.
 	pub version: u32,
-	/// The row that the app last scrolled the list to.
+	/// The first row in sight of the list, as the app or the user last scrolled it.
 	pub first_row: u32,
 	/// The row that the app last scrolled the list to a frame at a time.
 	pub animated_to: Option<u32>,
@@ -111,6 +111,9 @@ impl View {
 			PropChange::Set(Prop::Hidden(hidden)) => self.turn(PropId::Hidden, hidden),
 			PropChange::Set(Prop::Clickable(clickable)) => {
 				self.turn(PropId::Clickable, clickable);
+			}
+			PropChange::Set(Prop::LongPressable(pressable)) => {
+				self.turn(PropId::LongPressable, pressable);
 			}
 			PropChange::Set(Prop::AccessibilityHidden(hidden)) => {
 				self.turn(PropId::AccessibilityHidden, hidden);
@@ -525,6 +528,16 @@ impl Screen {
 		self.sync();
 	}
 
+	/// Presses the view that says `text` or is labelled so for as long as a long press takes. The
+	/// view that takes a long press takes taps too.
+	pub fn long_press(&mut self, text: &str) {
+		let pressed = self.taps(text);
+		let pressed = pressed.filter(|node| self.views[node].is(PropId::LongPressable));
+		self.app
+			.long_press(pressed.expect("the view takes long presses"), 0., 0.);
+		self.sync();
+	}
+
 	/// Pulls the one list shown that loads again when it is pulled far enough down.
 	pub fn pull(&mut self) {
 		let pulled = self.only(|view| view.is(PropId::ListRefreshable));
@@ -546,6 +559,7 @@ impl Screen {
 	pub fn scroll(&mut self, in_sight: Range<u32>) {
 		let list = self.list();
 		let version = self.views[&list].version;
+		self.view_mut(list).first_row = in_sight.start;
 		self.app.list_scroll(list, version, in_sight, 0.);
 		self.sync();
 	}
