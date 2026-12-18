@@ -14,9 +14,8 @@ use super::feed::{Feed, Listing, SortedListing};
 use crate::api::TwitchClient;
 use crate::settings::PreferencesStore;
 use crate::ui::{
-	ListScroll, LoadState, PageHeaderLayout, PullToRefresh, PullToRefreshArea, ScrollChrome,
-	SectionBody, StreamCard, StreamCardSkeleton, StreamChannel, StreamSortSelector, color_scheme,
-	spacing,
+	ListScroll, LoadState, PullToRefresh, ScrollChrome, SectionBody, StreamCard,
+	StreamCardSkeleton, StreamChannel, StreamSortSelector, color_scheme, refreshable, spacing,
 };
 
 /// About as many stream cards as fill a phone's screen.
@@ -45,12 +44,9 @@ impl<L: Listing> PulledFeed<L> {
 		}
 	}
 
-	/// The screen that shows the feed in `rows`, under `header` with its `layout`.
-	pub fn screen(
-		&self, header: impl IntoElement, layout: PageHeaderLayout, rows: List, window: &Window,
-		cx: &App,
-	) -> Div {
-		let rows = PullToRefreshArea::new(&self.pull, layout).child(rows.size_full());
+	/// The screen that shows the feed in `rows`, under `header`.
+	pub fn screen(&self, header: impl IntoElement, rows: List, window: &Window, cx: &App) -> Div {
+		let rows = refreshable(rows.size_full(), &self.pull, window, cx);
 		screen(self.feed.read(cx).scroll(), header, rows, window, cx)
 	}
 }

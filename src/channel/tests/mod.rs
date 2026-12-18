@@ -260,10 +260,6 @@ fn sign_in(twitch: &TwitchClient) {
 	twitch.sign_in(Session::new("token", None, no_grant).unwrap());
 }
 
-fn refreshes(screen: &Screen) -> bool {
-	screen.has(|view| view.label == "Refreshing")
-}
-
 #[test]
 fn a_live_channel_opens_its_stream_and_its_videos() {
 	let server = Server::start(|request| {
@@ -607,14 +603,14 @@ fn a_refresh_does_not_undo_a_follow() {
 	}
 	page.screen.tap(FOLLOW);
 	server.aborted();
-	page.screen.until(|screen| !refreshes(screen));
+	page.screen.until(|screen| !screen.refreshes());
 	assert!(page.screen.says(FOLLOWING));
 
 	page.screen.pull();
 	confirm.send(()).unwrap();
 	page.screen.until(|screen| {
 		let tappable = screen.all(|view| view.is(PropId::Clickable)).len();
-		!refreshes(screen) && tappable == buttons
+		!screen.refreshes() && tappable == buttons
 	});
 	assert!(page.screen.says(FOLLOWING));
 }
@@ -781,18 +777,18 @@ fn a_pull_loads_the_channel_again() {
 	page.ask_for(2, 0..5);
 
 	page.screen.pull();
-	assert!(refreshes(&page.screen));
+	assert!(page.screen.refreshes());
 	assert_eq!(page.videos().len(), 3, "the videos stay meanwhile");
 	let second = live(channel("ann", &["v4"]));
 	answer.send(details(&second)).unwrap();
-	page.screen.until(|screen| !refreshes(screen));
+	page.screen.until(|screen| !screen.refreshes());
 	assert!(page.screen.says("Live now"));
 	assert_eq!(page.videos(), ["Video v4"]);
 
 	page.screen.pull();
 	answer.send(Reply::Status(500)).unwrap();
 	page.until_says("Could not load the channel. Twitch answered with an error.");
-	assert!(!refreshes(&page.screen));
+	assert!(!page.screen.refreshes());
 	assert!(page.screen.says("Live now"));
 	assert_eq!(page.videos(), ["Video v4"]);
 }

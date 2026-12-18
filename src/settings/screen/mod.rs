@@ -25,7 +25,7 @@ use crate::api::User;
 use crate::settings::{PlaybackPreferences, Preferences, PreferencesStore};
 use crate::ui::{
 	AvatarRing, ListScroll, PageHeader, ScrollChrome, SectionHeader, SegmentedGroup, ThemeMode,
-	TintedIcon, color_scheme, spacing,
+	TintedIcon, color_scheme, header_room, spacing,
 };
 
 /// Where the thumb of the landscape chat's width is until the user sets one.
@@ -282,7 +282,7 @@ fn about() -> SegmentedGroup {
 
 impl Render for SettingsScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let sections = cx.processor(|this, index, window, cx| {
+		let sections = cx.processor(|this, index, _, cx| {
 			let section = this.section(SECTIONS[index], cx);
 			if index + 1 == SECTIONS.len() {
 				return div()
@@ -295,11 +295,8 @@ impl Render for SettingsScreen {
 			}
 			div()
 				.safe_area_padding_at(Sides::TOP)
-				.child(
-					div()
-						.pt(PageHeader::MAIN_LAYOUT.content_top(window))
-						.child(section),
-				)
+				.child(header_room(this.scroll.read(cx), PageHeader::MAIN_GAP))
+				.child(section)
 				.into_any_element()
 		});
 		let header = div()

@@ -610,7 +610,7 @@ fn a_pull_loads_the_channels_again_while_they_stay() {
 	let without_ring = gradients(&tab);
 
 	tab.screen.pull();
-	assert!(tab.screen.has_label("Refreshing"));
+	assert!(tab.screen.refreshes());
 	assert!(!tab.screen.has_label("Loading"));
 	assert!(tab.screen.says("Name1"));
 
@@ -739,7 +739,7 @@ fn signing_out_ends_a_pull() {
 	tab.sign_out();
 	assert_eq!(tab.screen.texts(), OFFER);
 	tab.sign_in();
-	assert!(!tab.screen.has_label("Refreshing"));
+	assert!(!tab.screen.refreshes());
 }
 
 #[test]

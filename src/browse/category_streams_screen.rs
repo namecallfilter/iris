@@ -13,7 +13,7 @@ use super::feed_list::{
 use super::listings::CategoryStreams;
 use crate::api::TwitchClient;
 use crate::settings::PreferencesStore;
-use crate::ui::{BrowseCategory, PageHeader, StreamCardSkeleton};
+use crate::ui::{BrowseCategory, PageHeader, StreamCardSkeleton, header_room};
 
 /// The screen of one category: the channels that stream in it.
 pub struct CategoryStreamsScreen {
@@ -69,9 +69,10 @@ impl Render for CategoryStreamsScreen {
 		let callbacks = self.callbacks.clone();
 		let rows = feed_list(
 			&self.streams.feed,
-			move |window, cx| {
+			move |_, cx| {
+				let scroll = feed.read(cx).scroll().read(cx);
 				div()
-					.pt(PageHeader::BACK_LAYOUT.content_top(window))
+					.child(header_room(scroll, PageHeader::BACK_GAP))
 					.child(sort_selector(&feed, &preferences, cx))
 					.into_any_element()
 			},
@@ -85,7 +86,6 @@ impl Render for CategoryStreamsScreen {
 			},
 			cx,
 		);
-		self.streams
-			.screen(header, PageHeader::BACK_LAYOUT, rows, window, cx)
+		self.streams.screen(header, rows, window, cx)
 	}
 }

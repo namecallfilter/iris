@@ -6,21 +6,21 @@ use std::future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
-use gpui::android::{DragEnded, Environment, ImageLoad, Role};
+use gpui::android::{Environment, ImageLoad, Role};
 use gpui::components::IconButton;
 use gpui::material_symbols::ACCOUNT_CIRCLE;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Bounds, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance,
-	div, list, point, px, size,
+	AnyElement, App, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance, div, list,
+	px, size,
 };
-use gpui_android_wire::{Axis, NodeKind, PropId, ValueSource};
+use gpui_android_wire::{Axis, DefiniteLength, NodeKind, PropId, ValueSource};
 
 use self::screen::Screen;
 use super::{
 	AvatarRing, BrowseCategory, CategoryCard, CategoryCardSkeleton, ErrorBanner, ListScroll,
-	LoadState, PageHeader, PullToRefresh, PullToRefreshArea, ScrollChrome, SectionBody,
-	SectionHeader, StreamCard, StreamCardSkeleton, StreamChannel, StreamSort, StreamSortSelector,
+	LoadState, PageHeader, PullToRefresh, ScrollChrome, SectionBody, SectionHeader, StreamCard,
+	StreamCardSkeleton, StreamChannel, StreamSort, StreamSortSelector, header_room, refreshable,
 };
 
 const PICTURE: &str = "https://cdn/ann.png";
@@ -431,7 +431,8 @@ fn the_sort_menu_closes_without_a_change() {
 
 const ROWS: usize = 40;
 
-/// A list with its header, its pull to refresh and the rows in sight that it told the app of.
+/// A list with its header, its pull to refresh and the rows in sight that it told the app of. Its
+/// first row leaves room for the header.
 fn list_screen(on_refresh: impl Fn(&mut App) -> Task<()> + 'static) -> (Screen, Log) {
 	let log = Log::default();
 	let screen = Screen::with_state(
@@ -449,13 +450,21 @@ fn list_screen(on_refresh: impl Fn(&mut App) -> Task<()> + 'static) -> (Screen, 
 				(state, scroll, refresh)
 			}
 		},
-		|(state, scroll, refresh), _, _| {
-			let rows = list(state.clone(), |row, _, _| {
-				div().child(format!("row {row}")).into_any_element()
+		|(state, scroll, refresh), window, cx| {
+			let header = scroll.clone();
+			let rows = list(state.clone(), move |row, _, cx| {
+				if row == 0 {
+					header_room(header.read(cx), PageHeader::MAIN_GAP).into_any_element()
+				} else {
+					div().child(format!("row {row}")).into_any_element()
+				}
 			});
-			ScrollChrome::new(scroll, PageHeader::new("Following")).child(
-				PullToRefreshArea::new(refresh, PageHeader::MAIN_LAYOUT).child(rows.size_full()),
-			)
+			ScrollChrome::new(scroll, PageHeader::new("Following")).child(refreshable(
+				rows.size_full(),
+				refresh,
+				window,
+				cx,
+			))
 		},
 	);
 	(screen, log)
@@ -470,6 +479,15 @@ fn scroll(screen: &mut Screen, first: u32) {
 		screen.app.list_scroll(rows, version, first..first + 8, 0.);
 	}
 	screen.sync();
+}
+
+/// Phones whose fonts are at their own size and at twice that.
+fn font_scales() -> [Environment; 2] {
+	[1., 2.].map(|font_scale| Environment {
+		viewport_size: size(px(412.), px(915.)),
+		font_scale,
+		..Environment::default()
+	})
 }
 
 #[test]
@@ -497,24 +515,44 @@ fn a_list_far_from_its_top_has_a_button_back() {
 #[test]
 fn the_header_slides_out_by_its_height_as_the_list_scrolls_down_and_back_as_it_scrolls_up() {
 	let (mut screen, _) = list_screen(|_| Task::ready(()));
-	let measured = screen.only(|view| view.is(PropId::ReportsLayout));
-	screen.app.laid_out(
-		measured,
-		Bounds::new(point(px(0.), px(24.)), size(px(400.), px(64.))),
-	);
-	screen.sync();
-	let header = screen.only(|view| view.slides.is_some_and(|(_, y)| y <= 0.));
-	let (value, hidden) = screen.view(header).slides.unwrap();
-	assert_eq!(hidden, -64.);
+	let header = screen.only(|view| view.is(PropId::TrackedFrame));
+	let slides = screen.only(|view| view.slides.is_some());
+	let (value, hidden) = screen.view(slides).slides.unwrap();
+	assert_eq!(hidden, DefiniteLength::Fraction(-1.));
 	assert_eq!(screen.sources[&value], ValueSource::ScrollMovement {
 		axis: Axis::Vertical,
 		min: 0.,
 		max: 64.
 	});
+	for phone in font_scales() {
+		let header = screen.area(&phone, header);
+		let height = header.bottom - header.top;
+		assert_eq!(screen.view(slides).slides_relative_to, Some(height));
+	}
 }
 
 #[test]
-fn a_pull_all_the_way_loads_again_until_it_is_done() {
+fn the_list_starts_and_is_pulled_under_the_header_as_tall_as_its_text_makes_it() {
+	let (mut screen, _) = list_screen(|_| Task::ready(()));
+	screen.fill_lists();
+	let header = screen.only(|view| view.is(PropId::TrackedFrame));
+	let first = screen.only(|view| view.text == "row 1");
+	let mut heights = Vec::new();
+	for phone in font_scales() {
+		let header = screen.area(&phone, header);
+		let first = screen.area(&phone, first);
+		assert_eq!(first.top, header.bottom + f32::from(PageHeader::MAIN_GAP));
+		assert_eq!(screen.view(screen.list()).refresh_offset, header.bottom);
+		heights.push(header.bottom - header.top);
+	}
+	assert!(
+		heights[0] < heights[1],
+		"the title grows with the font scale"
+	);
+}
+
+#[test]
+fn a_pull_loads_again_until_it_is_done() {
 	let done = Rc::new(Cell::new(false));
 	let waker = Rc::new(RefCell::new(None::<Waker>));
 	let refreshes = Rc::new(Cell::new(0));
@@ -537,40 +575,16 @@ fn a_pull_all_the_way_loads_again_until_it_is_done() {
 			})
 		}
 	});
-	let spins = |screen: &Screen| screen.has(|view| view.label == "Refreshing");
-	let pull = |screen: &Screen| {
-		let area = screen.all(|view| view.drags.is_some());
-		area.first().and_then(|&area| screen.view(area).drags)
-	};
-	let value = pull(&screen).expect("the list is at its top");
-	let ends_at = |number| DragEnded::Settled { snap: None, number };
+	assert!(!screen.refreshes());
 
-	screen.app.drag_ended(value, ends_at(0.9));
-	screen.sync();
-	assert_eq!(refreshes.get(), 0);
-	assert_eq!(screen.take_animated(), [(value, 0.)]);
-
-	screen.app.drag_ended(value, ends_at(1.));
-	screen.sync();
+	screen.pull();
 	assert_eq!(refreshes.get(), 1);
-	assert!(spins(&screen));
-	assert_eq!(pull(&screen), None, "it is not pulled again meanwhile");
-	assert_eq!(screen.take_animated(), []);
+	assert!(screen.refreshes());
+	assert_eq!(screen.take_haptics(), 1);
 
 	done.set(true);
 	waker.take().expect("the load waits").wake();
 	screen.app.run_until_parked();
 	screen.sync();
-	assert!(!spins(&screen));
-	assert_eq!(screen.take_animated(), [(value, 0.)]);
-	assert_eq!(pull(&screen), Some(value));
-}
-
-#[test]
-fn a_list_is_pulled_only_from_its_top() {
-	let (mut screen, _) = list_screen(|_| Task::ready(()));
-	scroll(&mut screen, 1);
-	assert!(!screen.has(|view| view.drags.is_some()));
-	scroll(&mut screen, 0);
-	assert!(screen.has(|view| view.drags.is_some()));
+	assert!(!screen.refreshes());
 }
