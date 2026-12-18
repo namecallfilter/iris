@@ -23,8 +23,9 @@ pub struct View {
 	pub hint: String,
 	pub role: Option<Role>,
 	pub image: String,
-	/// The parts of the text that are drawn as an image, with its address.
-	images: Vec<(Range<u32>, String)>,
+	/// The parts of the text that are drawn as an image, with its address and its width and height
+	/// in dp.
+	images: Vec<(Range<u32>, String, [f32; 2])>,
 	links: Vec<Range<u32>>,
 	on: Vec<PropId>,
 }
@@ -39,8 +40,13 @@ impl View {
 	pub fn images(&self) -> Vec<(String, &str)> {
 		let images = self.images.iter();
 		images
-			.map(|(range, source)| (self.part(range), source.as_str()))
+			.map(|(range, source, _)| (self.part(range), source.as_str()))
 			.collect()
+	}
+
+	/// The width and height of each image in the text, in dp.
+	pub fn image_sizes(&self) -> Vec<[f32; 2]> {
+		self.images.iter().map(|(_, _, size)| *size).collect()
 	}
 
 	/// The parts of the text that can be tapped.
@@ -74,8 +80,9 @@ impl View {
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
 			PropChange::Set(Prop::TextRuns(runs)) => {
 				let images = runs.iter().filter_map(|run| {
-					let source = run.image?.source.to_owned();
-					Some((run.start..run.end, source))
+					let image = run.image?;
+					let size = [image.width, image.height];
+					Some((run.start..run.end, image.source.to_owned(), size))
 				});
 				self.images = images.collect();
 			}
@@ -233,6 +240,14 @@ impl Screen {
 		let found: Vec<_> = shown.filter(|node| matches(self.view(*node))).collect();
 		assert_eq!(found.len(), 1, "one view matches among {:?}", self.texts());
 		found[0]
+	}
+
+	/// The views shown, from the top.
+	pub fn views(&self) -> Vec<&View> {
+		self.shown()
+			.into_iter()
+			.map(|(node, _)| self.view(node))
+			.collect()
 	}
 
 	/// The texts shown, from the top.

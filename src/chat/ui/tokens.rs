@@ -1,8 +1,8 @@
 use std::ops::Range;
 
+use super::super::assets::ChatEmote;
 use super::super::message::{Media, MessageBody};
 use super::links::{is_name_char, links_in};
-use crate::api::Emote;
 
 /// The longest name that is taken for a mention.
 const MAX_NAME_CHARACTERS: usize = 25;
@@ -17,8 +17,13 @@ pub struct Token<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind<'a> {
+	/// One of Twitch's emotes, which Twitch says the message has here.
 	Emote {
 		id: &'a str,
+	},
+	/// A word that stands for an emote.
+	KnownEmote {
+		emote: &'a ChatEmote,
 	},
 	Gif {
 		url: &'a str,
@@ -35,7 +40,7 @@ pub enum TokenKind<'a> {
 /// Returns the tokens of `body` in order, which don't overlap. Words that `find_emote` knows are
 /// emotes as well as those that Twitch says are.
 pub fn tokens<'a>(
-	body: &'a MessageBody, find_emote: impl Fn(&str) -> Option<&'a Emote>,
+	body: &'a MessageBody, find_emote: impl Fn(&str) -> Option<&'a ChatEmote>,
 ) -> Vec<Token<'a>> {
 	let mut tokens = Vec::new();
 	let mut text_start = 0;
@@ -67,16 +72,15 @@ pub fn tokens<'a>(
 
 fn push_text_tokens<'a>(
 	tokens: &mut Vec<Token<'a>>, text: &'a str, range: Range<usize>,
-	find_emote: &impl Fn(&str) -> Option<&'a Emote>,
+	find_emote: &impl Fn(&str) -> Option<&'a ChatEmote>,
 ) {
 	let mut start = range.start;
 	for piece in text[range].split_inclusive(char::is_whitespace) {
 		let word = piece.trim_end();
 		if let Some(emote) = find_emote(word) {
-			let kind = TokenKind::Emote { id: &emote.id };
 			tokens.push(Token {
 				range: start..start + word.len(),
-				kind,
+				kind: TokenKind::KnownEmote { emote },
 			});
 		} else {
 			let mut rest = 0;
@@ -114,6 +118,7 @@ fn push_mentions<'a>(tokens: &mut Vec<Token<'a>>, part: &'a str, start: usize) {
 mod tests {
 	use super::super::super::message::InlineMedia;
 	use super::*;
+	use crate::api::Emote;
 
 	const fn link(range: Range<usize>, url: String) -> Token<'static> {
 		Token {
@@ -210,13 +215,17 @@ mod tests {
 
 	#[test]
 	fn known_emotes_are_whole_words() {
-		let kappa = Emote {
+		let kappa = ChatEmote::twitch(Emote {
 			id: "25".to_owned(),
 			token: "Kappa".to_owned(),
-		};
+		});
 		let body = text("Kappa KappaHD\tKappa, \u{3000}Kappa");
 		let found = tokens(&body, |token| (token == kappa.token).then_some(&kappa));
-		assert_eq!(found, [emote(0..5, "25"), emote(24..29, "25")]);
+		let known = |range| Token {
+			range,
+			kind: TokenKind::KnownEmote { emote: &kappa },
+		};
+		assert_eq!(found, [known(0..5), known(24..29)]);
 	}
 
 	#[test]

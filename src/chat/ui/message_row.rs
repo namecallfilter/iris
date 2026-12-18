@@ -1,17 +1,17 @@
 use std::rc::Rc;
 
-use gpui::android::{Accessibility, AccessibleElement};
+use gpui::android::{Accessibility, AccessibleElement, Role};
 use gpui::components::{ColorScheme, TypeStyleExt};
 use gpui::material_symbols::{AUTO_AWESOME, FORMAT_QUOTE, LOCK, STAR};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, Size,
-	Stateful, Svg, UnderlineStyle, div, px, size,
+	Stateful, Svg, UnderlineStyle, div, img, px, size,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::super::assets::{ChatAssets, emote_url};
+use super::super::assets::{BadgeImage, ChatAssets, Provider, emote_url};
 use super::super::message::{ChatMessage, Chatter, MessageBody, MessageKind, PrivateNotice, Reply};
 use super::handlers::Handlers;
 use super::name_color::name_color;
@@ -23,14 +23,13 @@ use super::rich_text::{RichText, Target};
 use super::tokens::{Token, TokenKind, tokens};
 use crate::moderation::BlockedUsersSet;
 use crate::settings::{ChatPreferences, TimestampFormat};
-use crate::ui::{spacing, typography};
+use crate::ui::{radius, spacing, typography};
 
 const LINE_HEIGHT: f32 = 1.4;
 /// How tall an emote is in comparison to the text around it.
 const EMOTE_HEIGHT: f32 = 1.7;
 const BADGE_HEIGHT: f32 = 1.2;
-/// What a GIF is fit into.
-const GIF_SIZE: Size<Pixels> = size(px(200.), px(140.));
+const GIF_HEIGHT: f32 = 140.;
 
 /// What the look of messages depends on, apart from the messages.
 pub struct MessageLook<'a> {
@@ -51,7 +50,16 @@ pub struct MessageLook<'a> {
 #[derive(Clone, Copy)]
 struct BodyStyle {
 	text: HighlightStyle,
-	gif_size: Size<Pixels>,
+	gifs: GifPlace,
+}
+
+/// Where the GIFs of a text are drawn.
+#[derive(Clone, Copy)]
+enum GifPlace {
+	/// In the text, at this size.
+	Inline(Size<Pixels>),
+	/// Under the text, where the row draws them.
+	Below,
 }
 
 impl MessageLook<'_> {
@@ -94,7 +102,7 @@ impl MessageLook<'_> {
 		text.push(prefix);
 		let style = BodyStyle {
 			text: HighlightStyle::default(),
-			gif_size: self.emote_size(),
+			gifs: GifPlace::Inline(self.emote_size()),
 		};
 		self.push_body(&mut text, body, &tokens, reply, style);
 		div()
@@ -173,6 +181,11 @@ impl MessageLook<'_> {
 		}
 		let text = self.message_text(message, tokens, background);
 		content.push(text.into_element("text", self.handlers).into_any_element());
+		for token in tokens {
+			if let TokenKind::Gif { url } = token.kind {
+				content.push(gif(&message.body.text()[token.range.clone()], url));
+			}
+		}
 		content
 	}
 
@@ -200,7 +213,7 @@ impl MessageLook<'_> {
 		}
 		let style = BodyStyle {
 			text: style,
-			gif_size: GIF_SIZE,
+			gifs: GifPlace::Below,
 		};
 		self.push_body(
 			&mut text,
@@ -213,14 +226,10 @@ impl MessageLook<'_> {
 	}
 
 	fn push_sender(&self, text: &mut RichText, message: &ChatMessage, background: Rgba) {
-		let badges = message.sender.iter().flat_map(|sender| &sender.badges);
-		let images = badges.filter_map(|badge| self.assets.badge(badge));
-		if self.preferences.show_badges && self.preferences.twitch_badges {
-			let side = self.scaled(BADGE_HEIGHT * self.preferences.badge_scale);
-			for image in images {
-				text.push_image(&image.title, image.url.clone(), size(side, side));
-				text.push(" ");
-			}
+		let side = self.scaled(BADGE_HEIGHT * self.preferences.badge_scale);
+		for image in self.badges(message) {
+			text.push_image(&image.title, image.url.clone(), size(side, side));
+			text.push(" ");
 		}
 		let style = HighlightStyle {
 			color: Some(self.name_color(message, background).into()),
@@ -283,9 +292,14 @@ impl MessageLook<'_> {
 					text.push_image(label, url, self.emote_size());
 				}
 				TokenKind::Emote { .. } => text.push_styled(label, style.text),
-				TokenKind::Gif { url } => {
-					text.push_image(label, (*url).to_owned(), style.gif_size);
+				TokenKind::KnownEmote { emote } => {
+					let height = self.emote_size().height;
+					text.push_image(label, emote.url(self.is_dark), emote.size_at(height));
 				}
+				TokenKind::Gif { url } => match style.gifs {
+					GifPlace::Inline(size) => text.push_image(label, (*url).to_owned(), size),
+					GifPlace::Below => {}
+				},
 				TokenKind::Mention { name } => {
 					let bold = HighlightStyle {
 						font_weight: Some(FontWeight::BOLD),
@@ -325,7 +339,7 @@ impl MessageLook<'_> {
 		let body = MessageBody::new(private_notice(notice), Vec::new());
 		let style = BodyStyle {
 			text: HighlightStyle::default(),
-			gif_size: GIF_SIZE,
+			gifs: GifPlace::Below,
 		};
 		self.push_body(&mut text, &body, &tokens(&body, |_| None), None, style);
 		if let PrivateNotice::Callout {
@@ -378,9 +392,41 @@ impl MessageLook<'_> {
 	fn tokens<'a>(&'a self, message: &'a ChatMessage) -> Vec<Token<'a>> {
 		// Twitch doesn't say which words are emotes in what the user sends from here.
 		let is_bare = message.body.media().is_empty() && self.is_own(message);
+		let has_twitch_emotes = is_bare && self.shows_emotes();
 		tokens(&message.body, |word| {
-			is_bare.then(|| self.assets.emote(word)).flatten()
+			let twitch = || {
+				has_twitch_emotes
+					.then(|| self.assets.twitch_emote(word))
+					.flatten()
+			};
+			let preferences = &self.preferences;
+			self.assets
+				.third_party_emote(word, preferences)
+				.or_else(twitch)
 		})
+	}
+
+	/// The badges of the sender of `message` that are drawn: Twitch's, then those of the other
+	/// providers.
+	fn badges<'a>(&'a self, message: &'a ChatMessage) -> impl Iterator<Item = &'a BadgeImage> {
+		let sender = message.sender.as_ref();
+		let shows_twitch = Provider::Twitch.shows_badges(&self.preferences);
+		let twitch = sender
+			.filter(|_| shows_twitch)
+			.into_iter()
+			.flat_map(|sender| {
+				sender
+					.badges
+					.iter()
+					.filter_map(|badge| self.assets.badge(badge))
+			});
+		let others = sender.into_iter().flat_map(|sender| {
+			self.assets
+				.third_party_badges(&sender.chatter, &self.preferences)
+		});
+		// The host draws no SVG pictures in text yet, but an empty box:
+		// https://github.com/namecallfilter/iris/issues/68
+		twitch.chain(others.filter(|badge| !is_svg(&badge.url)))
 	}
 
 	fn is_own(&self, message: &ChatMessage) -> bool {
@@ -432,7 +478,7 @@ impl MessageLook<'_> {
 	}
 
 	const fn shows_emotes(&self) -> bool {
-		self.preferences.show_emotes && self.preferences.twitch_emotes
+		Provider::Twitch.shows_emotes(&self.preferences)
 	}
 
 	fn emote_size(&self) -> Size<Pixels> {
@@ -448,6 +494,25 @@ impl MessageLook<'_> {
 	fn font_size(&self) -> f32 {
 		self.preferences.font_size * self.preferences.message_scale
 	}
+}
+
+/// The GIF at `url`, which a screen reader reads as `label`, under the text of its message.
+fn gif(label: &str, url: &str) -> AnyElement {
+	let label = label.to_owned();
+	div()
+		.self_start()
+		.max_w_full()
+		.mt(spacing::XS)
+		.rounded(radius::SM)
+		.overflow_hidden()
+		.accessibility(|gif| gif.role(Role::Image).label(label))
+		.child(img(url.to_owned()).h(px(GIF_HEIGHT)).max_w_full())
+		.into_any_element()
+}
+
+fn is_svg(url: &str) -> bool {
+	let extension = url.rsplit_once('.').map(|(_, extension)| extension);
+	extension.is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
 fn clock_time(at: Timestamp, time_zone: TimeZone, format: TimestampFormat) -> String {

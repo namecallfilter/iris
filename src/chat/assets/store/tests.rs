@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
 use super::super::super::message::Badge;
+use super::super::super::mock_twitch::MockTwitch;
 use super::*;
 use crate::api::test_server::{Reply, Server};
 use crate::api::{Emote, Session};
@@ -18,7 +19,8 @@ fn store(server: &Server) -> ChatAssetStore {
 	let client = TwitchClient::with_endpoint(&server.endpoint).unwrap();
 	let session = Session::new("token", None, Arc::new(|| Box::pin(async { None })));
 	client.sign_in(session.unwrap());
-	ChatAssetStore::new(client)
+	let (_twitch, dial) = MockTwitch::new();
+	ChatAssetStore::new(client, Providers::local(&server.origin, dial))
 }
 
 fn idle_store() -> (Server, ChatAssetStore) {
@@ -82,11 +84,9 @@ fn a_channel_is_loaded_once_while_it_is_fresh() {
 	assert_eq!(server.received().body["variables"]["login"], "channel");
 	assert_eq!(server.unseen(), 0);
 
-	assert_eq!(loaded.global_emotes.find("Kappa").unwrap().id, "id-Kappa");
-	assert_eq!(
-		loaded.channel_emotes.find("chanWave").unwrap().id,
-		"id-chanWave"
-	);
+	let url = |emote: Option<&ChatEmote>| emote.unwrap().url(/* is_dark= */ true);
+	assert!(url(loaded.global_emotes.find("Kappa")).contains("/id-Kappa/"));
+	assert!(url(loaded.channel_emotes.find("chanWave")).contains("/id-chanWave/"));
 	let badge = Badge {
 		set_id: "subscriber".to_owned(),
 		version: "1".to_owned(),
@@ -156,4 +156,124 @@ fn unlocked_emotes_come_from_every_page_and_are_not_kept() {
 	assert_eq!(tokens(&emotes), ["bitsHype", "subWave"]);
 	let emotes = wait(store.unlocked_emotes("1")).unwrap();
 	assert_eq!(tokens(&emotes), ["other"]);
+}
+
+fn channel() -> Channel {
+	Channel::new("1", "channel").unwrap()
+}
+
+fn bttv_global(token: &str) -> Reply {
+	Reply::Body(json!([{"id": "b", "code": token}]).to_string())
+}
+
+fn tokens_of(emotes: &SourceEmotes) -> Vec<&str> {
+	let emotes = emotes.emotes.as_slice().iter();
+	emotes.map(|emote| emote.token.as_str()).collect()
+}
+
+#[test]
+fn emotes_of_every_chat_are_kept_for_all_until_they_change() {
+	let server = Server::script([bttv_global("catJAM"), bttv_global("newJAM")]);
+	let store = store(&server);
+	let other = Channel::new("2", "other").unwrap();
+	let loaded = wait(store.emotes(Source::BttvGlobal, &channel())).unwrap();
+	assert_eq!(tokens_of(&loaded), ["catJAM"]);
+	let again = wait(store.emotes(Source::BttvGlobal, &other)).unwrap();
+	assert!(Rc::ptr_eq(&loaded, &again));
+	assert_eq!(server.received().path, "/bttv/3/cached/emotes/global");
+	assert_eq!(server.unseen(), 0);
+
+	store.forget(Source::BttvGlobal, &other);
+	let changed = wait(store.emotes(Source::BttvGlobal, &channel())).unwrap();
+	assert_eq!(tokens_of(&changed), ["newJAM"]);
+}
+
+#[test]
+fn a_channel_that_a_provider_does_not_know_has_none_of_its_emotes() {
+	let server = Server::script([Reply::Status(404), Reply::Status(404), Reply::Status(500)]);
+	let store = store(&server);
+	let none = wait(store.emotes(Source::SevenTvChannel, &channel())).unwrap();
+	assert_eq!(none.emotes.as_slice(), []);
+	assert_eq!(server.received().path, "/7tv/v3/users/twitch/1");
+	assert!(
+		wait(store.emotes(Source::SevenTvGlobal, &channel())).is_err(),
+		"every chat has global emotes"
+	);
+	let failed = wait(store.emotes(Source::FfzChannel, &channel()));
+	assert!(failed.is_err_and(|error| error.is_transient()));
+}
+
+#[test]
+fn a_refresh_forgets_what_is_kept_and_tells_the_chats() {
+	let ffz_badges = || {
+		let badge = json!({"id": 1, "title": "Bot", "image": "https://cdn.test/b"});
+		let badges = json!({"badges": [badge], "users": {"1": ["nightbot"]}});
+		Reply::Body(badges.to_string())
+	};
+	let server = Server::script([
+		Reply::data(&assets_json()),
+		ffz_badges(),
+		Reply::data(&assets_json()),
+		ffz_badges(),
+	]);
+	let store = store(&server);
+	let mut refreshes = store.refreshes();
+	for _ in 0..2 {
+		let assets = wait(store.channel("channel")).unwrap();
+		assert!(Rc::ptr_eq(
+			&assets,
+			&wait(store.channel("channel")).unwrap()
+		));
+		let badges = wait(store.user_badges(BadgeList::Ffz)).unwrap();
+		assert_eq!(badges.of("nightbot").next().unwrap().title, "Bot");
+		wait(store.user_badges(BadgeList::Ffz)).unwrap();
+		assert!(!refreshes.has_changed().unwrap());
+		store.refresh();
+		assert!(refreshes.has_changed().unwrap());
+		refreshes.mark_unchanged();
+	}
+	let paths: Vec<_> = (0..4).map(|_| server.received().path).collect();
+	assert_eq!(paths, ["/gql", "/ffz/v1/badges", "/gql", "/ffz/v1/badges"]);
+}
+
+#[test]
+fn seven_tv_badges_are_asked_for_together_and_kept() {
+	let image =
+		json!({"url": "https://cdn.7tv.app/badge/s/2x.webp", "mime": "image/webp", "scale": 2});
+	let style = json!({"style": {"activeBadge": {"name": "Subscriber", "images": [image]}}});
+	let answers = json!([
+		{"data": {"users": {"userByConnection": style}}},
+		{"data": {"users": {"userByConnection": null}}},
+	]);
+	let another = json!([{"data": {"users": {"userByConnection": null}}}]);
+	let server = Server::script([
+		Reply::Body(answers.to_string()),
+		Reply::Body(another.to_string()),
+	]);
+	let store = store(&server);
+	let user_ids = ["5".to_owned(), "6".to_owned()];
+	let badges = wait(store.seven_tv_badges(&user_ids)).unwrap();
+	let request = server.received();
+	assert_eq!(request.path, "/7tv/v4/gql");
+	let asked = request.body.as_array().unwrap().iter();
+	let asked: Vec<_> = asked
+		.map(|query| query["variables"]["id"].clone())
+		.collect();
+	assert_eq!(asked, ["5", "6"]);
+
+	let subscriber = BadgeImage {
+		title: "Subscriber".to_owned(),
+		url: "https://cdn.7tv.app/badge/s/2x.webp".to_owned(),
+	};
+	assert_eq!(badges, [Some(subscriber.clone()), None]);
+
+	let user_ids = ["7".to_owned(), "5".to_owned(), "6".to_owned()];
+	let badges = wait(store.seven_tv_badges(&user_ids)).unwrap();
+	assert_eq!(badges, [None, Some(subscriber), None]);
+	let asked = server.received().body;
+	assert_eq!(
+		asked[0]["variables"]["id"], "7",
+		"only those who aren't kept are asked for"
+	);
+	assert_eq!(asked.as_array().unwrap().len(), 1);
 }

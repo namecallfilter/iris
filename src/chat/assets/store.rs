@@ -1,15 +1,30 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+use tokio::sync::{mpsc, watch};
+use tokio_util::task::AbortOnDropHandle;
+
+use super::super::account::Channel;
 use super::cache::BoundedCache;
-use super::channel::{ChannelAssets, EmoteSet};
+use super::channel::{BadgeImage, ChannelAssets, EmoteSet};
+use super::emote::ChatEmote;
+use super::providers::{
+	BadgeList, LiveServer, ProviderClient, ProviderError, Providers, Source, SourceEmotes,
+	UserBadges,
+};
 use crate::api::{self, ApiError, TwitchClient, UnlockedChatEmotes};
 
-/// How many badges and emotes are kept, of all channels together.
+/// How many badges and emotes are kept, of all channels together, for Twitch and for the other
+/// providers each.
 const CAPACITY: usize = 20_000;
 const TTL: Duration = Duration::from_mins(10);
+/// How long what users wear is kept.
+const BADGE_TTL: Duration = Duration::from_mins(30);
+/// Of how many users the 7TV badge is kept.
+const SEVEN_TV_USERS: usize = 5_000;
 
 /// Loads the badges and emotes of chats, and keeps those of the latest channels for a while.
 ///
@@ -19,12 +34,25 @@ pub struct ChatAssetStore(Rc<Inner>);
 
 struct Inner {
 	client: TwitchClient,
+	providers: ProviderClient,
 	/// By the login of the channel.
-	channels: RefCell<BoundedCache<String, Kept>>,
+	channels: RefCell<BoundedCache<String, Kept<Rc<ChannelAssets>>>>,
+	sources: RefCell<BoundedCache<SourceKey, Kept<Rc<SourceEmotes>>>>,
+	badge_lists: RefCell<HashMap<BadgeList, Kept<Rc<UserBadges>>>>,
+	/// By the ID of the Twitch user, with `None` for one who wears none.
+	seven_tv_badges: RefCell<BoundedCache<String, Kept<Option<BadgeImage>>>>,
+	refreshes: watch::Sender<()>,
 }
 
-struct Kept {
-	assets: Rc<ChannelAssets>,
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SourceKey {
+	source: Source,
+	/// Empty for a source of every channel.
+	channel_id: String,
+}
+
+struct Kept<T> {
+	value: T,
 	// An `Instant` stands still on Android while the device sleeps.
 	loaded_at: SystemTime,
 }
@@ -36,12 +64,38 @@ impl Debug for ChatAssetStore {
 }
 
 impl ChatAssetStore {
+	/// Loads what Twitch has with `client`, and what the other providers have from `providers`.
+	///
+	/// # Panics
+	///
+	/// Panics if the system cannot start the thread that loads from the other providers.
 	#[must_use]
-	pub fn new(client: TwitchClient) -> Self {
+	pub fn new(client: TwitchClient, providers: Providers) -> Self {
+		let providers = ProviderClient::new(providers).expect("the system can start a thread");
 		Self(Rc::new(Inner {
 			client,
+			providers,
 			channels: RefCell::new(BoundedCache::new(CAPACITY)),
+			sources: RefCell::new(BoundedCache::new(CAPACITY)),
+			badge_lists: RefCell::default(),
+			seven_tv_badges: RefCell::new(BoundedCache::new(SEVEN_TV_USERS)),
+			refreshes: watch::Sender::new(()),
 		}))
+	}
+
+	/// Forgets every badge and emote that is kept, and has the chats that are open load theirs
+	/// again.
+	pub fn refresh(&self) {
+		self.0.channels.borrow_mut().clear();
+		self.0.sources.borrow_mut().clear();
+		self.0.badge_lists.borrow_mut().clear();
+		self.0.seven_tv_badges.borrow_mut().clear();
+		self.0.refreshes.send_replace(());
+	}
+
+	/// Changes each time that the store is refreshed.
+	pub(super) fn refreshes(&self) -> watch::Receiver<()> {
+		self.0.refreshes.subscribe()
 	}
 
 	pub(in crate::chat) async fn channel(
@@ -68,25 +122,138 @@ impl ChatAssetStore {
 			channel_id: channel_id.to_owned(),
 			cursor: None,
 		};
-		self.0.client.all_pages(operation).await.map(EmoteSet::new)
+		let emotes = self.0.client.all_pages(operation).await?;
+		Ok(EmoteSet::new(
+			emotes.into_iter().map(ChatEmote::twitch).collect(),
+		))
+	}
+
+	/// Loads the emotes of `source` for the chat of `channel`.
+	pub(super) async fn emotes(
+		&self, source: Source, channel: &Channel,
+	) -> Result<Rc<SourceEmotes>, ProviderError> {
+		let key = source_key(source, channel);
+		let kept = self
+			.0
+			.sources
+			.borrow_mut()
+			.get(&key)
+			.and_then(|kept| kept.fresh(TTL));
+		if let Some(emotes) = kept {
+			return Ok(emotes);
+		}
+		let emotes = Rc::new(self.0.providers.emotes(source, channel).await?);
+		// A source weighs something even if it has nothing.
+		let weight = emotes.emotes.as_slice().len() + 1;
+		let kept = Kept::new(Rc::clone(&emotes));
+		self.0.sources.borrow_mut().insert(key, kept, weight);
+		Ok(emotes)
+	}
+
+	/// Forgets the emotes of `source` for the chat of `channel`, which changed.
+	pub(super) fn forget(&self, source: Source, channel: &Channel) {
+		self.0
+			.sources
+			.borrow_mut()
+			.remove(&source_key(source, channel));
+	}
+
+	pub(super) async fn user_badges(
+		&self, list: BadgeList,
+	) -> Result<Rc<UserBadges>, ProviderError> {
+		let kept = self
+			.0
+			.badge_lists
+			.borrow()
+			.get(&list)
+			.and_then(|kept| kept.fresh(BADGE_TTL));
+		if let Some(badges) = kept {
+			return Ok(badges);
+		}
+		let badges = Rc::new(self.0.providers.user_badges(list).await?);
+		let kept = Kept::new(Rc::clone(&badges));
+		self.0.badge_lists.borrow_mut().insert(list, kept);
+		Ok(badges)
+	}
+
+	/// Loads the 7TV badges of the Twitch users `user_ids` that aren't kept, and returns those of
+	/// all in their order, with `None` for those who wear none.
+	pub(super) async fn seven_tv_badges(
+		&self, user_ids: &[String],
+	) -> Result<Vec<Option<BadgeImage>>, ProviderError> {
+		let mut badges: Vec<_> = {
+			let mut kept = self.0.seven_tv_badges.borrow_mut();
+			let kept = user_ids
+				.iter()
+				.map(|user_id| kept.get(user_id)?.fresh(BADGE_TTL));
+			kept.collect()
+		};
+		let missing = user_ids
+			.iter()
+			.zip(&badges)
+			.filter(|(_, badge)| badge.is_none());
+		let missing: Vec<String> = missing.map(|(user_id, _)| user_id.clone()).collect();
+		if !missing.is_empty() {
+			let loaded = self.0.providers.seven_tv_badges(&missing).await?;
+			let mut kept = self.0.seven_tv_badges.borrow_mut();
+			let unknown = badges.iter_mut().filter(|badge| badge.is_none());
+			for ((badge, user_id), worn) in unknown.zip(missing).zip(loaded) {
+				kept.insert(user_id, Kept::new(worn.clone()), 1);
+				*badge = Some(worn);
+			}
+		}
+		Ok(badges.into_iter().map(Option::flatten).collect())
+	}
+
+	/// Follows `server` until the returned handle is dropped, and sends the sources that it says
+	/// changed to `changed`.
+	pub(super) fn follow(
+		&self, server: LiveServer, changed: mpsc::UnboundedSender<Source>,
+	) -> AbortOnDropHandle<()> {
+		self.0.providers.follow(server, changed)
 	}
 
 	fn kept(&self, login: &str, now: SystemTime) -> Option<Rc<ChannelAssets>> {
 		let mut channels = self.0.channels.borrow_mut();
-		let kept = channels.get(login)?;
-		let age = now.duration_since(kept.loaded_at);
-		let is_fresh = age.is_ok_and(|age| age < TTL);
-		is_fresh.then(|| Rc::clone(&kept.assets))
+		channels.get(login).and_then(|kept| kept.fresh_at(now, TTL))
 	}
 
 	fn keep(&self, login: String, assets: &Rc<ChannelAssets>, now: SystemTime) {
 		let kept = Kept {
-			assets: Rc::clone(assets),
+			value: Rc::clone(assets),
 			loaded_at: now,
 		};
 		// A channel weighs something even if it has nothing.
 		let weight = assets.len() + 1;
 		self.0.channels.borrow_mut().insert(login, kept, weight);
+	}
+}
+
+fn source_key(source: Source, channel: &Channel) -> SourceKey {
+	let channel_id = if source.is_global() {
+		String::new()
+	} else {
+		channel.id.clone()
+	};
+	SourceKey { source, channel_id }
+}
+
+impl<T: Clone> Kept<T> {
+	fn new(value: T) -> Self {
+		Self {
+			value,
+			loaded_at: SystemTime::now(),
+		}
+	}
+
+	/// The value, if it is younger than `ttl`.
+	fn fresh(&self, ttl: Duration) -> Option<T> {
+		self.fresh_at(SystemTime::now(), ttl)
+	}
+
+	fn fresh_at(&self, now: SystemTime, ttl: Duration) -> Option<T> {
+		let age = now.duration_since(self.loaded_at);
+		age.is_ok_and(|age| age < ttl).then(|| self.value.clone())
 	}
 }
 

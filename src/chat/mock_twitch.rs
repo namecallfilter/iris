@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use jiff::Timestamp;
+use reqwest::Url;
 use serde_json::{Value, json};
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::mpsc;
@@ -27,25 +28,37 @@ pub fn message(id: &str, second: i64) -> ChatMessage {
 pub struct MockTwitch {
 	irc: mpsc::UnboundedReceiver<DuplexStream>,
 	hermes: mpsc::UnboundedReceiver<DuplexStream>,
+	/// With the address that the client asked for.
+	emotes: mpsc::UnboundedReceiver<(Url, DuplexStream)>,
 }
 
 impl MockTwitch {
 	pub fn new() -> (Self, Dial) {
 		let (irc_sender, irc) = mpsc::unbounded_channel();
 		let (hermes_sender, hermes) = mpsc::unbounded_channel();
+		let (emotes_sender, emotes) = mpsc::unbounded_channel();
 		let dial: Dial = Arc::new(move |endpoint| {
 			let (client, server) = duplex(64 * 1024);
-			let connections = match endpoint {
-				Endpoint::Irc => &irc_sender,
-				Endpoint::Hermes => &hermes_sender,
+			let sent = match endpoint {
+				Endpoint::Irc => irc_sender.send(server).is_ok(),
+				Endpoint::Hermes => hermes_sender.send(server).is_ok(),
+				Endpoint::Emotes(url) => emotes_sender.send((url.clone(), server)).is_ok(),
 			};
-			let dialed = connections
-				.send(server)
-				.map(|()| Box::new(client) as Box<dyn ByteStream>)
-				.map_err(|_| io::ErrorKind::ConnectionRefused.into());
+			let dialed = if sent {
+				Ok(Box::new(client) as Box<dyn ByteStream>)
+			} else {
+				Err(io::ErrorKind::ConnectionRefused.into())
+			};
 			async { dialed }.boxed()
 		});
-		(Self { irc, hermes }, dial)
+		(
+			Self {
+				irc,
+				hermes,
+				emotes,
+			},
+			dial,
+		)
 	}
 
 	pub async fn accept_irc(&mut self) -> MockSocket {
@@ -68,6 +81,17 @@ impl MockTwitch {
 
 	pub async fn accept_hermes(&mut self) -> MockSocket {
 		accept(&mut self.hermes).await
+	}
+
+	/// Accepts the next connection to a server of emotes, and returns the address that it asked
+	/// for with it.
+	pub async fn accept_emotes(&mut self) -> (Url, MockSocket) {
+		loop {
+			let (url, stream) = self.emotes.recv().await.unwrap();
+			if let Ok(socket) = accept_async(stream).await {
+				return (url, MockSocket(socket));
+			}
+		}
 	}
 }
 

@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 
 /// An HTTP server on this machine that stands in for Twitch. It serves one request at a time.
 pub struct Server {
+	/// Where its GraphQL API is.
 	pub endpoint: String,
+	/// The start of every address that it serves, such as `http://127.0.0.1:8000`.
+	pub origin: String,
 	events: Receiver<Event>,
 }
 
@@ -23,8 +26,10 @@ enum Event {
 
 #[derive(Debug, Clone)]
 pub struct Request {
+	/// The path of the address that was asked for, such as `/gql`.
+	pub path: String,
 	headers: HashMap<String, String>,
-	/// The events of a report, or else the body itself.
+	/// The events of a report, or else the body itself, which is null if there is none.
 	pub body: Value,
 }
 
@@ -78,7 +83,7 @@ impl Server {
 	/// Starts a server that answers each request with what `reply` returns for it.
 	pub fn start(mut reply: impl FnMut(&Request) -> Reply + Send + 'static) -> Self {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-		let endpoint = format!("http://{}/gql", listener.local_addr().unwrap());
+		let origin = format!("http://{}", listener.local_addr().unwrap());
 		let (events, received) = mpsc::channel();
 		thread::spawn(move || {
 			for stream in listener.incoming() {
@@ -100,15 +105,17 @@ impl Server {
 					}
 				};
 				let length = body.len();
-				write!(
+				// The client may have given up on the request, as it does on one that another
+				// takes the place of.
+				let _ = write!(
 					stream,
 					"HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
-				)
-				.unwrap();
+				);
 			}
 		});
 		Self {
-			endpoint,
+			endpoint: format!("{origin}/gql"),
+			origin,
 			events: received,
 		}
 	}
@@ -152,6 +159,7 @@ fn read_request(stream: &TcpStream) -> Request {
 	let mut headers = HashMap::new();
 	let mut line = String::new();
 	reader.read_line(&mut line).unwrap();
+	let path = line.split(' ').nth(1).unwrap().to_owned();
 	loop {
 		line.clear();
 		reader.read_line(&mut line).unwrap();
@@ -160,17 +168,25 @@ fn read_request(stream: &TcpStream) -> Request {
 		};
 		headers.insert(name.to_ascii_lowercase(), value.to_owned());
 	}
-	let length = headers["content-length"].parse().unwrap();
+	let length = headers
+		.get("content-length")
+		.map_or(0, |length| length.parse().unwrap());
 	let mut body = vec![0; length];
 	reader.read_exact(&mut body).unwrap();
-	let is_report = headers["content-type"] == "application/x-www-form-urlencoded";
+	let is_report = headers
+		.get("content-type")
+		.is_some_and(|kind| kind == "application/x-www-form-urlencoded");
+	let body = if body.is_empty() {
+		Value::Null
+	} else if is_report {
+		events(str::from_utf8(&body).unwrap())
+	} else {
+		serde_json::from_slice(&body).unwrap()
+	};
 	Request {
+		path,
 		headers,
-		body: if is_report {
-			events(str::from_utf8(&body).unwrap())
-		} else {
-			serde_json::from_slice(&body).unwrap()
-		},
+		body,
 	}
 }
 
