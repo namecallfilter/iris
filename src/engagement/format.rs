@@ -4,19 +4,6 @@ use gpui::SharedString;
 
 use crate::api::ApiError;
 
-/// `number` with its thousands apart, as in `1,234,567`.
-pub(super) fn grouped(number: u64) -> String {
-	let digits = number.to_string();
-	let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-	for (at, digit) in digits.char_indices() {
-		if at > 0 && (digits.len() - at).is_multiple_of(3) {
-			grouped.push(',');
-		}
-		grouped.push(digit);
-	}
-	grouped
-}
-
 /// The percentage that `part` is of `total`, rounded. It is 0 if there is no total.
 pub(super) fn percent(part: u64, total: u64) -> u8 {
 	let Some(thousandths) = u128::from(part)
@@ -56,19 +43,6 @@ pub(super) fn failure(what: &str, error: &ApiError) -> SharedString {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn thousands_are_apart() {
-		for (number, shown) in [
-			(0, "0"),
-			(999, "999"),
-			(1_000, "1,000"),
-			(250_000, "250,000"),
-			(1_234_567, "1,234,567"),
-		] {
-			assert_eq!(grouped(number), shown);
-		}
-	}
 
 	#[test]
 	fn percentages_are_rounded_and_never_over_a_hundred() {

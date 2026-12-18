@@ -40,4 +40,4 @@ pub use theme::{
 };
 pub use tinted_icon::TintedIcon;
 pub use verified::verified_icon;
-pub use viewers::{compact_count, live_dot};
+pub use viewers::{compact_count, grouped, live_dot};

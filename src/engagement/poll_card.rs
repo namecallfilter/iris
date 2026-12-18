@@ -3,11 +3,11 @@ use gpui::{AnyElement, Empty, Entity, SharedString, Window, div};
 use jiff::Timestamp;
 
 use super::EngagementController;
-use super::format::{grouped, percent};
+use super::format::percent;
 use super::parts::{ErrorText, EventCard, Note, OptionRow, action};
 use super::polls::{Polls, Voting, chosen, is_open, time_frame};
 use crate::api::Poll;
-use crate::ui::{color_scheme, spacing};
+use crate::ui::{color_scheme, grouped, spacing};
 
 /// The poll of the channel, in which the user can vote. It shows the result for a while once the
 /// poll has ended.

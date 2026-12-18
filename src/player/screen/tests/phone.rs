@@ -3,12 +3,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use gpui::android::{Environment, NodeId, TestApp};
+use gpui::android::{Environment, NodeId, TestApp, ValueId};
 use gpui::prelude::*;
 use gpui::{Entity, Pixels, Subscription, Window, WindowOptions, div, px, size};
-use gpui_android_wire::NodeKind;
+use gpui_android_wire::{NodeKind, ValueSource};
 use serde_json::{Value, json};
 
 use crate::api::test_server::{Reply, Request, Server};
@@ -21,6 +21,7 @@ use crate::player::tests::host::Host;
 use crate::player::tests::phone::access_token;
 use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
 use crate::settings::{Preferences, PreferencesStore};
+use crate::ui::tests::fit::Area;
 use crate::ui::tests::screen::Screen;
 use crate::ui::{StreamChannel, ThemeMode, set_theme};
 
@@ -288,6 +289,18 @@ impl Phone {
 		self.host.app.misfits(&self.environment)
 	}
 
+	/// Where the view `node` is on the phone.
+	pub fn area(&mut self, node: NodeId) -> Area {
+		self.host.app.area(&self.environment, node)
+	}
+
+	/// The value that the system's back gesture moves.
+	pub fn back_value(&mut self) -> ValueId {
+		let sources = self.screen().sources.iter();
+		let mut values = sources.filter(|(_, source)| matches!(source, ValueSource::Back { .. }));
+		*values.next().expect("the back gesture moves a value").0
+	}
+
 	/// Whether the one text shown that says `text` shows whole on the phone.
 	pub fn shows_whole(&mut self, text: &str) -> bool {
 		self.host.app.shows_whole(&self.environment, text)
@@ -369,6 +382,14 @@ fn channel() -> StreamChannel {
 
 pub fn stream() -> Show {
 	Show::Live(channel())
+}
+
+/// The stream of the channel, which has been live for `live_for`.
+pub fn stream_live_for(live_for: Duration) -> Show {
+	Show::Live(StreamChannel {
+		started_at: SystemTime::now().checked_sub(live_for),
+		..channel()
+	})
 }
 
 pub fn video() -> Show {

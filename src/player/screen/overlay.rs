@@ -2,10 +2,12 @@ use std::time::{Duration, SystemTime};
 
 use gpui::android::{
 	Accessibility, AccessibleElement, Animated, CubicBezier, DoubleTapEvent, GestureElement,
-	LiveRegion, MeasuredElement, RippleElement, Role, SafeAreaElement, Sides, TimedContent, Timing,
-	TouchTargetElement, TransitionElement, WindowExt,
+	LiveRegion, MeasuredElement, RippleElement, Role, TimedContent, Timing, TouchTargetElement,
+	TransitionElement, WindowExt,
 };
-use gpui::components::{Button, LoadingIndicator, SheetState, TypeStyleExt};
+use gpui::components::{
+	Button, LoadingIndicator, RichTooltip, SheetState, TooltipBox, TooltipState, TypeStyleExt,
+};
 use gpui::material_symbols::{
 	ARROW_BACK, CATEGORY, CHAT, FAST_FORWARD, FULLSCREEN, FULLSCREEN_EXIT, HEADPHONES,
 	KEYBOARD_ARROW_DOWN, PAUSE, PICTURE_IN_PICTURE_ALT, PLAY_ARROW, REFRESH, SETTINGS, SPEED,
@@ -13,12 +15,12 @@ use gpui::material_symbols::{
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Bounds, ClickEvent, Div, Entity, EventEmitter, FontWeight, Pixels,
+	AnyElement, App, Bounds, ClickEvent, Div, Edges, Entity, EventEmitter, FontWeight, Pixels,
 	SharedString, Stateful, Subscription, Svg, Task, Window, black, div, linear_color_stop,
 	linear_gradient, px, relative, white,
 };
 
-use super::format::clock;
+use super::format::{clock, long_clock};
 use super::is_landscape;
 use super::problem::Problem;
 use super::quality_sheet::quality_sheet;
@@ -27,7 +29,7 @@ use super::watching::{Show, Watching};
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::{AvatarRing, color_scheme, compact_count, live_dot, radius, spacing, typography};
+use crate::ui::{AvatarRing, color_scheme, grouped, live_dot, radius, spacing, typography};
 
 /// How long the controls stay after the user last used them, while the program plays.
 pub(super) const CONTROLS_STAY: Duration = Duration::from_secs(3);
@@ -37,6 +39,11 @@ const SKIP_STAYS: Duration = Duration::from_millis(600);
 const CONTROL: Pixels = px(48.);
 /// How large the picture of the channel is in the header.
 const AVATAR: Pixels = px(40.);
+/// The least room at the sides of the controls over a video that fills the screen, which keeps them
+/// clear of its rounded corners.
+const SIDE_MARGIN: Pixels = spacing::LG;
+/// The least room above and below them.
+const END_MARGIN: Pixels = spacing::SM;
 
 /// What is over the video: the controls, which a tap shows and which hide by themselves, and what
 /// keeps the video from playing.
@@ -53,7 +60,12 @@ pub(super) struct Overlay {
 	/// What the last double tap did, for a moment.
 	skipped: Option<Skip>,
 	quality_sheet: Option<Entity<SheetState>>,
+	/// Whether the whole title is shown over the line that cuts it short.
+	title_tooltip: Entity<TooltipState>,
 	controls_timer: Task<()>,
+	/// What renders the overlay again once the next second of the stream's uptime passes, which
+	/// each render that shows the uptime asks for again.
+	uptime_tick: Option<Task<()>>,
 	skip_timer: Task<()>,
 	sheet_closing: Task<()>,
 	_subscriptions: Vec<Subscription>,
@@ -78,11 +90,15 @@ impl Overlay {
 		seek_bar: Option<Entity<SeekBar>>, preferences: Entity<PreferencesStore>,
 		window: &mut Window, cx: &mut Context<Self>,
 	) -> Self {
+		let title_tooltip = cx.new(|_| TooltipState::new(/* persistent= */ true));
 		let mut subscriptions = vec![
 			cx.observe_in(&player, window, |this, player, window, cx| {
 				this.player_changed(&player, window, cx);
 			}),
 			cx.observe(&watching, |_, _, cx| cx.notify()),
+			cx.observe_in(&title_tooltip, window, |this, _, window, cx| {
+				this.show_controls(window, cx);
+			}),
 		];
 		subscriptions.extend(
 			(seek_bar.iter()).map(|bar| cx.observe_in(bar, window, Self::seek_bar_changed)),
@@ -98,7 +114,9 @@ impl Overlay {
 			bounds: Bounds::default(),
 			skipped: None,
 			quality_sheet: None,
+			title_tooltip,
 			controls_timer: Task::ready(()),
+			uptime_tick: None,
 			skip_timer: Task::ready(()),
 			sheet_closing: Task::ready(()),
 			_subscriptions: subscriptions,
@@ -130,7 +148,9 @@ impl Overlay {
 			cx.background_executor().timer(stay).await;
 			// The timer ends with what it hides.
 			let _ = this.update(cx, |this, cx| {
-				let is_used = this.quality_sheet.is_some() || this.is_seeking(cx);
+				let is_used = this.quality_sheet.is_some()
+					|| this.is_seeking(cx)
+					|| this.title_tooltip.read(cx).is_visible();
 				if this.state == Some(PlayerState::Playing) && !is_used {
 					this.are_controls_shown = false;
 					cx.notify();
@@ -261,23 +281,30 @@ impl Overlay {
 				control("minimize", label, icon.svg())
 					.on_click(Self::asks(OverlayEvent::Minimize, cx)),
 			)
-			.child(Self::who_and_what(show, cx))
+			.child(self.who_and_what(show, cx))
 			.children(picture_in_picture)
 			.child(control("quality", "Video quality", SETTINGS.svg()).on_click(open_sheet))
 	}
 
-	fn who_and_what(show: &Show, cx: &Context<Self>) -> Stateful<Div> {
+	fn who_and_what(&self, show: &Show, cx: &Context<Self>) -> Stateful<Div> {
 		let tag = if show.is_live() {
 			"live-title"
 		} else {
 			"vod-title"
 		};
-		let title = div()
-			.test_tag(tag)
-			.type_style(typography::CARD_TITLE)
-			.text_color(white().opacity(0.85))
-			.truncate()
-			.child(show.title());
+		let title = show.title();
+		// A long press shows the whole title, and opens no channel.
+		let title = TooltipBox::new(&self.title_tooltip, RichTooltip::new().child(title.clone()))
+			.child(
+				div()
+					.test_tag(tag)
+					.flex_1()
+					.min_w_0()
+					.type_style(typography::CARD_TITLE)
+					.text_color(white().opacity(0.85))
+					.truncate()
+					.child(title),
+			);
 		let Some(channel) = show.channel() else {
 			return div().id("channel").flex_1().min_w_0().child(title);
 		};
@@ -397,11 +424,12 @@ impl Overlay {
 				)
 			},
 		);
-		let stat = |icon: Div, text: String| {
+		let stat = |icon: Div, text: String, label: String| {
 			div()
 				.flex()
 				.items_center()
 				.gap(px(6.))
+				.accessibility(|stat| stat.label(label))
 				.child(icon)
 				.child(text)
 		};
@@ -411,8 +439,14 @@ impl Overlay {
 				.accessibility(Accessibility::hidden)
 				.child(icon.size(px(16.)).text_color(white()))
 		};
-		let uptime = channel.uptime(SystemTime::now());
-		let viewers = format!("{} viewers", compact_count(channel.viewer_count));
+		let uptime = self.live_for(cx).map(|live_for| {
+			let uptime = long_clock(live_for);
+			let label = format!("Live for {uptime}");
+			stat(live_dot(px(8.)), uptime, label)
+		});
+		let viewers = grouped(channel.viewer_count);
+		let label = format!("{viewers} viewers");
+		let viewers = stat(icon(VISIBILITY.svg()), viewers, label);
 		let latency = div()
 			.test_tag("latency")
 			.id("latency")
@@ -432,8 +466,8 @@ impl Overlay {
 			.gap_y(spacing::XS)
 			.type_style(typography::TILE_LABEL)
 			.font_weight(FontWeight::EXTRA_BOLD)
-			.children(uptime.map(|uptime| stat(live_dot(px(8.)), uptime)))
-			.child(stat(icon(VISIBILITY.svg()), viewers))
+			.children(uptime)
+			.child(viewers)
 			.child(latency);
 		Some(stats)
 	}
@@ -493,12 +527,12 @@ impl Overlay {
 			.flex_none()
 			.items_center()
 			.justify_center()
-			.size(px(72.))
+			.size(px(56.))
 			.rounded_full()
 			.bg(black().opacity(0.4))
 			.ripple(white().opacity(0.2))
 			.accessibility(|play| play.role(Role::Button).label(label))
-			.child(icon.filled().size(px(56.)).text_color(white()))
+			.child(icon.filled().size(px(32.)).text_color(white()))
 			.on_click(toggle)
 	}
 
@@ -517,6 +551,39 @@ impl Overlay {
 				.left(spacing::LG)
 				.bottom(px(56.)),
 		)
+	}
+
+	/// How long the stream has been live, unless it is a video or Twitch has not said when it
+	/// started.
+	fn live_for(&self, cx: &App) -> Option<Duration> {
+		let show = self.watching.read(cx).show();
+		show.channel()
+			.filter(|_| show.is_live())?
+			.live_for(SystemTime::now())
+	}
+
+	/// Renders the overlay again once the next second of the stream's uptime passes, if the controls
+	/// that show it are shown. An overlay that is no longer rendered asks for no more.
+	fn tick_uptime(&mut self, are_controls_shown: bool, cx: &mut Context<Self>) {
+		const SECOND: Duration = Duration::from_secs(1);
+		let Some(live_for) = self.live_for(cx).filter(|_| are_controls_shown) else {
+			self.uptime_tick = None;
+			return;
+		};
+		if self.uptime_tick.is_some() {
+			return;
+		}
+		let into_second = Duration::from_nanos(live_for.subsec_nanos().into());
+		self.uptime_tick = Some(cx.spawn(async move |this, cx| {
+			cx.background_executor()
+				.timer(SECOND.saturating_sub(into_second))
+				.await;
+			// The tick ends with the overlay.
+			let _ = this.update(cx, |this, cx| {
+				this.uptime_tick = None;
+				cx.notify();
+			});
+		}));
 	}
 
 	fn is_audio_only(&self, cx: &App) -> bool {
@@ -538,21 +605,30 @@ impl Overlay {
 		})
 	}
 
-	fn controls(&self, window: &Window, cx: &Context<Self>) -> Div {
-		let notice = self.notice(cx);
-		// The rows keep out of the cutouts at the sides, and the play button between them stays over the
-		// middle of the video.
-		let (ends, sides) = if is_landscape(window) {
-			let right = if self.is_chat_open {
-				Sides::NONE
-			} else {
-				Sides::RIGHT
-			};
-			(Sides::TOP | Sides::BOTTOM, Sides::LEFT | right)
+	/// The room that the controls leave at each edge of the video: none on an upright phone, and on
+	/// a turned one, where the video fills the screen, room clear of its cutouts and its rounded
+	/// corners, as much at the right as at the left unless the chat is there.
+	fn margins(&self, window: &Window) -> Edges<Pixels> {
+		if !is_landscape(window) {
+			return Edges::default();
+		}
+		let insets = window.safe_area_insets();
+		let (left, right) = if self.is_chat_open {
+			(insets.left.max(SIDE_MARGIN), px(0.))
 		} else {
-			(Sides::NONE, Sides::NONE)
+			let side = insets.left.max(insets.right).max(SIDE_MARGIN);
+			(side, side)
 		};
-		let is_shown = self.are_controls_shown || window.is_touch_exploration_enabled();
+		Edges {
+			top: insets.top.max(END_MARGIN),
+			right,
+			bottom: insets.bottom.max(END_MARGIN),
+			left,
+		}
+	}
+
+	fn controls(&self, is_shown: bool, window: &Window, cx: &Context<Self>) -> Div {
+		let notice = self.notice(cx);
 		let middle = || div().flex().flex_col().items_center().justify_center();
 		let controls = div().absolute().inset_0().text_color(white());
 		if !is_shown {
@@ -564,6 +640,10 @@ impl Overlay {
 		let is_problem = notice.is_some() && self.state != Some(PlayerState::Buffering);
 		let between = (middle().flex_1().min_h_0())
 			.child(notice.unwrap_or_else(|| self.play_button(cx).into_any_element()));
+		// The rows keep their margins at the sides, and the play button between them stays over the
+		// middle of the video.
+		let margins = self.margins(window);
+		let row = |row: Div| row.ml(margins.left).mr(margins.right);
 		controls.child(
 			div()
 				.id("controls")
@@ -573,22 +653,21 @@ impl Overlay {
 				.flex()
 				.flex_col()
 				.bg(black().opacity(0.2))
-				.safe_area_padding_at(ends)
+				.pt(margins.top)
+				.pb(margins.bottom)
 				.transition(Animated::Opacity, fade())
 				.entrance(|style| style.opacity(0.))
 				.exit(|style| style.opacity(0.))
 				.child(scrim(Edge::Top))
 				.child(scrim(Edge::Bottom))
-				.child(self.header(cx).safe_area_padding_at(sides))
+				.child(row(self.header(cx)))
 				// A problem leaves little to do but what it offers, and an upright phone has room for it
 				// only under the header. A turned one keeps the footer, which has the way back upright
 				// and the chat.
-				.children(
-					(self.chips(is_problem, cx)).map(|chips| chips.safe_area_padding_at(sides)),
-				)
+				.children(self.chips(is_problem, cx).map(row))
 				.child(between)
 				.when(!is_problem || is_landscape(window), |controls| {
-					controls.child(self.footer(window, cx).safe_area_padding_at(sides))
+					controls.child(row(self.footer(window, cx)))
 				}),
 		)
 	}
@@ -715,6 +794,8 @@ fn message(title: SharedString, advice: Option<&'static str>, action: Button) ->
 
 impl Render for Overlay {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let are_controls_shown = self.are_controls_shown || window.is_touch_exploration_enabled();
+		self.tick_uptime(are_controls_shown, cx);
 		let click_label = if self.are_controls_shown {
 			"Hide the controls"
 		} else {
@@ -779,7 +860,7 @@ impl Render for Overlay {
 			.absolute()
 			.inset_0()
 			.child(surface)
-			.child(self.controls(window, cx))
+			.child(self.controls(are_controls_shown, window, cx))
 			.children(self.ad(cx))
 			.children(skipped)
 			.children(sheet)

@@ -20,6 +20,20 @@ pub fn compact_count(count: u64) -> String {
 	}
 }
 
+/// `number` with its thousands apart, as in `1,234,567`.
+#[must_use]
+pub fn grouped(number: u64) -> String {
+	let digits = number.to_string();
+	let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+	for (at, digit) in digits.char_indices() {
+		if at > 0 && (digits.len() - at).is_multiple_of(3) {
+			grouped.push(',');
+		}
+		grouped.push(digit);
+	}
+	grouped
+}
+
 /// The dot that says that something is live, `size` across.
 #[must_use]
 pub fn live_dot(size: Pixels) -> Div {
@@ -28,7 +42,7 @@ pub fn live_dot(size: Pixels) -> Div {
 
 #[cfg(test)]
 mod tests {
-	use super::compact_count;
+	use super::{compact_count, grouped};
 
 	#[test]
 	fn counts_are_rounded_to_a_tenth_of_their_unit() {
@@ -43,6 +57,19 @@ mod tests {
 			(34_560_000, "34.6M"),
 		] {
 			assert_eq!(compact_count(count), shown);
+		}
+	}
+
+	#[test]
+	fn thousands_are_apart() {
+		for (number, shown) in [
+			(0, "0"),
+			(999, "999"),
+			(1_000, "1,000"),
+			(250_000, "250,000"),
+			(1_234_567, "1,234,567"),
+		] {
+			assert_eq!(grouped(number), shown);
 		}
 	}
 }
