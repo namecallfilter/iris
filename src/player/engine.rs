@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
-use gpui::native::{HostError, NativeView};
+use gpui::native::HostError;
 use gpui::prelude::*;
 use gpui::{Task, TaskExt};
 use gpui_native_video::{Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack};
@@ -127,8 +127,8 @@ impl Engine {
 		engine
 	}
 
-	pub(super) fn view(&self) -> NativeView {
-		self.player.view()
+	pub(super) const fn player(&self) -> Player {
+		self.player
 	}
 
 	/// What the player does, once it has told.

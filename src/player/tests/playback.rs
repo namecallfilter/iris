@@ -58,7 +58,7 @@ fn plays_a_live_stream() {
 	assert_eq!(player["id3_emsg_schemes"], json!(["urn:twitch:id3"]));
 	assert_eq!(player["buffering"]["max_millis"], 6_000);
 	assert_eq!(phone.state(), Some(PlayerState::Buffering));
-	assert!(phone.read(PlayerController::view).is_some());
+	assert!(phone.read(PlayerController::video).is_some());
 
 	phone.host.plays(&json!({}));
 	assert_eq!(phone.state(), Some(PlayerState::Playing));

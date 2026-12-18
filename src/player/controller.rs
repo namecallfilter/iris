@@ -1,12 +1,11 @@
 use std::time::Duration;
 
 use gpui::native::{
-	AppExt, ContextExt, MediaAction, MediaSession, NativeView, PlaybackState as SessionState,
-	WindowExt,
+	AppExt, ContextExt, MediaAction, MediaSession, PlaybackState as SessionState, WindowExt,
 };
 use gpui::prelude::*;
 use gpui::{App, Bounds, Entity, EventEmitter, ImageSource, Pixels, Subscription, Task, Window};
-use gpui_native_video::{Playback, PlaybackState};
+use gpui_native_video::{Playback, PlaybackState, Player};
 
 use super::engine::{Engine, Mode};
 use super::error::PlayerError;
@@ -323,10 +322,10 @@ impl PlayerController {
 		}
 	}
 
-	/// An element that shows the video, once the program has loaded.
+	/// The player on the host, whose view shows the video, once the program has loaded.
 	#[must_use]
-	pub fn view(&self, cx: &App) -> Option<NativeView> {
-		Some(self.engine(cx)?.view())
+	pub fn video(&self, cx: &App) -> Option<Player> {
+		Some(self.engine(cx)?.player())
 	}
 
 	/// Where a video is. While it plays this is told twice a second.
