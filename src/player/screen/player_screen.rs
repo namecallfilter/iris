@@ -7,8 +7,8 @@ use gpui::native::{
 };
 use gpui::prelude::*;
 use gpui::{
-	Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription, Window,
-	black, div, px,
+	App, Bounds, ClickEvent, Entity, EventEmitter, Pixels, Point, SharedString, Subscription,
+	Window, black, div, px,
 };
 
 use super::chat_drawer::ChatDrawer;
@@ -26,7 +26,7 @@ use crate::moderation::BlockFailed;
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::{color_scheme, radius, spacing};
+use crate::ui::{color_scheme, radius, show_system_bar_icons, spacing};
 
 /// A stream or a video with its controls and its chat, in the whole window or in a bar that its
 /// parent has room for at the bottom. Its parent starts where the window does.
@@ -374,6 +374,19 @@ impl PlayerScreen {
 		}
 	}
 
+	/// Has the window fullscreen while the player fills the screen, with the system bars' icons that
+	/// show over the video then.
+	fn fill_screen(&self, window: &mut Window, cx: &App) {
+		let fills_screen = self.is_expanded
+			&& is_landscape(window)
+			&& !self.is_covered
+			&& !self.shown.is_in_picture_in_picture;
+		if window.is_fullscreen() != fills_screen {
+			window.toggle_fullscreen();
+			show_system_bar_icons(window, cx);
+		}
+	}
+
 	fn close(&mut self, cx: &mut Context<Self>) {
 		self.player.update(cx, PlayerController::close);
 		self.chats.close(cx);
@@ -389,12 +402,9 @@ impl PlayerScreen {
 
 impl Render for PlayerScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		self.fill_screen(window, cx);
 		let is_landscape = is_landscape(window);
 		let is_alone = self.shown.is_in_picture_in_picture;
-		let fills_screen = self.is_expanded && is_landscape && !self.is_covered && !is_alone;
-		if window.is_fullscreen() != fills_screen {
-			window.toggle_fullscreen();
-		}
 		let root = div().id("player").flex();
 		let Some(watched) = &self.watched else {
 			return root.hidden();

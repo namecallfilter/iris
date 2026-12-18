@@ -37,7 +37,9 @@ pub use section_body::{EmptyMessage, ErrorBanner, LoadState, SectionBody, loadin
 pub use segmented_group::{SegmentedGroup, SegmentedItem};
 pub use skeleton::Skeleton;
 pub use stream::{StreamCard, StreamCardSkeleton, StreamChannel, StreamSort, StreamSortSelector};
-pub use theme::{ThemeMode, color_scheme, is_dark, live_red, set_theme, theme};
+pub use theme::{
+	ThemeMode, color_scheme, is_dark, live_red, set_theme, show_system_bar_icons, theme,
+};
 pub use tinted_icon::TintedIcon;
 pub use verified::verified_icon;
 pub use viewers::{compact_count, live_dot};

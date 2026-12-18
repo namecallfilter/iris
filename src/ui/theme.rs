@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui::components::{ColorScheme, Colors, MotionScheme, Shapes, Theme};
+use gpui::native::{SystemBarIcons, WindowExt};
 use gpui::{App, Hsla, ReadGlobal, Rgba, Window, rgb};
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +72,18 @@ pub fn color_scheme(window: &Window, cx: &App) -> Rc<ColorScheme> {
 #[must_use]
 pub fn is_dark(window: &Window, cx: &App) -> bool {
 	Hsla::from(color_scheme(window, cx).background).l < 0.5
+}
+
+/// Gives the system bars the icons that show on what is under them: the theme's background, or,
+/// while the window is fullscreen, the player's video, which is dark in both themes.
+pub fn show_system_bar_icons(window: &mut Window, cx: &App) {
+	let icons = if window.is_fullscreen() || is_dark(window, cx) {
+		SystemBarIcons::Light
+	} else {
+		SystemBarIcons::Dark
+	};
+	window.set_status_bar_icons(icons);
+	window.set_navigation_bar_icons(icons);
 }
 
 /// The red of everything that says a channel is live.

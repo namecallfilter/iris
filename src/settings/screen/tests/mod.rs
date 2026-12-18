@@ -147,7 +147,7 @@ fn a_setting_that_does_nothing_as_the_others_are_cannot_be_changed() {
 	}
 }
 
-/// Whether the text on the screen and the status bar's icons are those of the dark theme.
+/// Whether the text on the screen and the system bars' icons are those of the dark theme.
 fn is_dark(phone: &Phone) -> bool {
 	let title = phone.screen.only(|view| view.text == "Theme");
 	let is_dark = match phone.screen.view(title).text_color {
@@ -161,6 +161,7 @@ fn is_dark(phone: &Phone) -> bool {
 		SystemBarIcons::Dark
 	};
 	assert_eq!(phone.screen.status_bar_icons, Some(icons));
+	assert_eq!(phone.screen.navigation_bar_icons, Some(icons));
 	is_dark
 }
 
@@ -175,6 +176,12 @@ fn the_theme_is_the_one_chosen_or_as_the_system_is() {
 	phone.tap("Light");
 	assert!(phone.is_on("Light") && !phone.is_on("System"));
 	assert!(!is_dark(&phone));
+	phone.turn(WindowAppearance::Light);
+	phone.turn(WindowAppearance::Dark);
+	assert!(
+		!is_dark(&phone),
+		"the chosen theme stays as the system's changes"
+	);
 	phone.turn(WindowAppearance::Light);
 
 	phone.tap("Dark");
