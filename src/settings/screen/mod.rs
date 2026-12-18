@@ -265,7 +265,7 @@ impl SettingsScreen {
 		div().flex().justify_center().pt(spacing::LG).child(
 			Button::tonal("back-to-top", "Back to top")
 				.icon(ARROW_UPWARD.svg())
-				.on_click(move |_, _, cx| scroll.update(cx, ListScroll::scroll_to_top)),
+				.on_click(move |_, _, cx| scroll.read(cx).animate_to_top()),
 		)
 	}
 }

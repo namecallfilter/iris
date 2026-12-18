@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use gpui::android::ListStateExt;
 use gpui::{ListAlignment, ListState, px};
 
 use super::super::message::{
@@ -55,9 +56,10 @@ impl Timeline {
 		is_change
 	}
 
-	pub fn jump_to_latest(&mut self) {
-		self.list.scroll_to_end();
-		self.scrolled(/* is_away= */ false);
+	/// Scrolls down to the latest message a frame at a time. The user is away until the list
+	/// tells it is there.
+	pub fn jump_to_latest(&self) {
+		self.list.animate_scroll_to_end();
 	}
 
 	/// Shows `messages`, and keeps the rows of those that were shown already.

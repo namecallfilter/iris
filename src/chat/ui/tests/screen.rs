@@ -101,7 +101,7 @@ pub struct Screen {
 	pub app: TestApp,
 	views: HashMap<NodeId, View>,
 	root: Option<NodeId>,
-	/// How often a list was sent to its end.
+	/// How often a list was scrolled to its end, a frame at a time.
 	pub jumps: usize,
 }
 
@@ -179,7 +179,7 @@ impl Screen {
 					view.rows[at] = Some(row);
 				}
 			}
-			Op::ListScrollTo {
+			Op::ListAnimateScrollTo {
 				node, version, row, ..
 			} => {
 				let view = self.view_mut(node);

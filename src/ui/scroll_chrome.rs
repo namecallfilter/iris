@@ -141,7 +141,7 @@ fn top_button(scroll: Entity<ListScroll>, window: &Window, cx: &App) -> Div {
 			.font_weight(FontWeight::EXTRA_BOLD)
 			.text_color(scheme.on_surface)
 			.accessibility(|button| button.role(Role::Button).label("Scroll to top"))
-			.on_click(move |_, _, cx| scroll.update(cx, ListScroll::scroll_to_top))
+			.on_click(move |_, _, cx| scroll.read(cx).animate_to_top())
 			.child(
 				ARROW_UPWARD
 					.svg()

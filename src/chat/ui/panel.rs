@@ -93,8 +93,8 @@ impl ChatPanel {
 		let updates = follow(state.clone(), cx);
 		let live = Live {
 			state,
-			_composer: cx.subscribe(&composer, |panel, _, _: &MessageSent, cx| {
-				panel.jump_to_latest(cx);
+			_composer: cx.subscribe(&composer, |panel, _, _: &MessageSent, _| {
+				panel.timeline.jump_to_latest();
 			}),
 			composer,
 			pin: None,
@@ -246,11 +246,6 @@ impl ChatPanel {
 		blocked.is_some_and(|blocked| blocked.read(cx).hides(message))
 	}
 
-	fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-		self.timeline.jump_to_latest();
-		cx.notify();
-	}
-
 	fn look<'a>(&'a self, window: &Window, cx: &'a App) -> MessageLook<'a> {
 		MessageLook {
 			preferences: self.preferences.read(cx).preferences().chat,
@@ -350,7 +345,7 @@ impl ChatPanel {
 			.shadow_lg()
 			.child(ARROW_DOWNWARD.svg().size(px(18.)).text_color(color))
 			.child(label)
-			.on_click(cx.listener(|panel, _, _, cx| panel.jump_to_latest(cx)));
+			.on_click(cx.listener(|panel, _, _, _| panel.timeline.jump_to_latest()));
 		let place = div()
 			.absolute()
 			.bottom(spacing::SM)

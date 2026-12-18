@@ -64,7 +64,7 @@ fn only_what_comes_while_the_user_reads_back_is_unread() {
 	timeline.show(messages("b c d e"));
 	assert_eq!((timeline.is_away(), timeline.unread()), (true, 3));
 
-	timeline.jump_to_latest();
+	assert!(timeline.scrolled(/* is_away= */ false));
 	assert_eq!((timeline.is_away(), timeline.unread()), (false, 0));
 	timeline.show(messages("b c d e f"));
 	assert_eq!(timeline.unread(), 0);

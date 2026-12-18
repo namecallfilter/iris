@@ -463,10 +463,11 @@ fn list_screen(on_refresh: impl Fn(&mut App) -> Task<()> + 'static) -> (Screen, 
 
 fn scroll(screen: &mut Screen, first: u32) {
 	let rows = screen.only(|view| view.kind == Some(NodeKind::List));
+	let version = screen.view(rows).version;
 	if first == 0 {
-		screen.app.list_at_start(rows, 1, 0..8);
+		screen.app.list_at_start(rows, version, 0..8);
 	} else {
-		screen.app.list_scroll(rows, 1, first..first + 8, 0.);
+		screen.app.list_scroll(rows, version, first..first + 8, 0.);
 	}
 	screen.sync();
 }
@@ -487,6 +488,9 @@ fn a_list_far_from_its_top_has_a_button_back() {
 
 	scroll(&mut screen, 20);
 	screen.tap("Scroll to top");
+	assert_eq!(screen.view(screen.list()).animated_to, Some(0));
+	assert!(button(&screen), "it stays until the list is at its top");
+	scroll(&mut screen, 0);
 	assert!(!button(&screen));
 }
 
