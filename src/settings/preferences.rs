@@ -174,7 +174,7 @@ impl Default for ChatPreferences {
 			show_deleted_messages: false,
 			auto_sync: true,
 			manual_delay_seconds: 0.,
-			auto_claim_channel_points: false,
+			auto_claim_channel_points: true,
 			show_watch_streak_popups: true,
 			highlight_first_messages: true,
 			highlight_mentions: true,
