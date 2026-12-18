@@ -3,31 +3,12 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-use super::room::{Room, operation, wait};
+use super::room::{Room, chat_access, operation, wait};
 use super::screen::Screen;
-use crate::api::test_server::{Reply, Request};
+use crate::api::test_server::Reply;
 
 fn modes(tags: &str) -> String {
 	format!("@room-id=1;{tags} :tmi.twitch.tv ROOMSTATE #channel\r\n")
-}
-
-/// What Twitch says of the user in the room, who follows the channel as `follower` has it.
-fn access(request: &Request, follower: &Value) -> Option<Reply> {
-	(operation(request) == "ChatAccess").then(|| {
-		Reply::data(&json!({"user": {
-			"id": "1",
-			"displayName": "Channel",
-			"chatSettings": {"rules": []},
-			"self": {
-				"follower": follower,
-				"isModerator": false,
-				"isVIP": false,
-				"chatRestrictedReasons": null,
-				"lastRecentChatMessageAt": null,
-				"banStatus": null,
-			},
-		}}))
-	})
 }
 
 fn followed(ago: SignedDuration) -> Value {
@@ -45,7 +26,7 @@ fn the_room_modes_are_shown_apart_from_the_hint() {
 	let mut room = Room::open(
 		// is_signed_in=
 		true,
-		move |request| access(request, &since),
+		move |request| chat_access(request, &[], &since),
 	);
 	assert!(!room.screen.has("room-status"));
 
@@ -78,7 +59,7 @@ fn a_user_who_does_not_follow_is_told_so_and_can_follow() {
 			let data = json!({"followUser": {"follow": follow, "error": null}});
 			return Some(Reply::data(&data));
 		}
-		access(request, &Value::Null)
+		chat_access(request, &[], &Value::Null)
 	});
 	wait(room.irc.send(&modes("followers-only=0")));
 	room.screen
@@ -102,7 +83,7 @@ fn a_new_follower_is_told_how_long_until_they_can_write() {
 	let mut room = Room::open(
 		// is_signed_in=
 		true,
-		move |request| access(request, &since),
+		move |request| chat_access(request, &[], &since),
 	);
 	wait(room.irc.send(&modes("followers-only=1")));
 	room.screen.until(|screen| !can_write(screen));
@@ -124,7 +105,7 @@ fn only_subscribers_can_write_in_a_room_for_subscribers() {
 	let mut room = Room::open(
 		// is_signed_in=
 		true,
-		|request| access(request, &Value::Null),
+		|request| chat_access(request, &[], &Value::Null),
 	);
 	wait(room.irc.send(&modes("subs-only=1")));
 	room.screen.until(|screen| !can_write(screen));

@@ -19,8 +19,9 @@ use super::super::account::Channel;
 use super::super::assets::ChatAssets;
 use super::super::live::{AccountStatus, LiveChat, LiveChatState, RoomModes, SendError, Standing};
 use super::super::message::ChatMessage;
+use super::autocomplete::Autocomplete;
 use super::emote_picker::{EmotePicked, EmotePicker};
-use super::gate::{ChatGate, Gate};
+use super::gate::ChatGate;
 use super::handlers::{Handler, TextHandler};
 use super::notice_text::{DELETED_PARENT, sender_name};
 use crate::api::TwitchClient;
@@ -41,6 +42,7 @@ pub struct Composer {
 	error: Option<SharedString>,
 	picker: Entity<EmotePicker>,
 	is_picker_open: bool,
+	autocomplete: Entity<Autocomplete>,
 	gate: Entity<ChatGate>,
 	on_open_login: Option<Handler>,
 	on_open_options: Option<Handler>,
@@ -86,13 +88,18 @@ impl Room {
 impl EventEmitter<MessageSent> for Composer {}
 
 impl Composer {
+	/// The composer of `chat`, which `gate` keeps the user from writing in as long as it does.
 	pub fn new(
-		chat: Rc<LiveChat>, room: Room, client: TwitchClient, channel: Channel,
-		assets: Entity<ChatAssets>, cx: &mut Context<Self>,
+		chat: Rc<LiveChat>, room: Room, gate: Entity<ChatGate>, client: TwitchClient,
+		channel: Channel, assets: Entity<ChatAssets>, cx: &mut Context<Self>,
 	) -> Self {
 		let input = cx.new(TextInputState::new);
+		let autocomplete = {
+			let (input, state, assets) = (input.clone(), chat.state(), assets.clone());
+			let login = channel.login;
+			cx.new(|cx| Autocomplete::new(input, state, assets, client, login, cx))
+		};
 		let picker = cx.new(|cx| EmotePicker::new(assets, cx));
-		let gate = cx.new(|cx| ChatGate::new(client, channel, room, cx));
 		Self {
 			chat,
 			room,
@@ -111,6 +118,7 @@ impl Composer {
 			error: None,
 			picker,
 			is_picker_open: false,
+			autocomplete,
 			on_open_login: None,
 			on_open_options: None,
 		}
@@ -153,14 +161,26 @@ impl Composer {
 		&mut self, message: Arc<ChatMessage>, window: &mut Window, cx: &mut Context<Self>,
 	) {
 		self.reply_to = Some(message);
-		let focus = self.input.read(cx).focus_handle().clone();
-		window.focus(&focus, cx);
+		if !self.opens_gate(cx) {
+			let focus = self.input.read(cx).focus_handle().clone();
+			window.focus(&focus, cx);
+		}
 		cx.notify();
+	}
+
+	/// Shows what keeps the user from writing, and returns whether something does.
+	fn opens_gate(&self, cx: &mut Context<Self>) -> bool {
+		let Some(gate) = self.gate.read(cx).blocks(Timestamp::now(), cx) else {
+			return false;
+		};
+		self.gate
+			.update(cx, |chat_gate, cx| chat_gate.open(gate, cx));
+		true
 	}
 
 	fn send(&mut self, cx: &mut Context<Self>) {
 		let text = self.input.read(cx).text().clone();
-		if !self.can_send(&text) {
+		if !self.can_send(&text) || self.opens_gate(cx) {
 			return;
 		}
 		// Twitch doesn't say which words of the user are emotes, and they can be of any channel.
@@ -231,9 +251,7 @@ impl Composer {
 
 	fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let opens = !self.shows_picker(window);
-		if opens && let Some(gate) = self.gate.read(cx).blocks(Timestamp::now()) {
-			self.gate
-				.update(cx, |chat_gate, cx| chat_gate.open(gate, cx));
+		if opens && self.opens_gate(cx) {
 			return;
 		}
 		self.is_picker_open = opens;
@@ -355,7 +373,7 @@ impl Composer {
 	fn input_row(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
 		let scheme = color_scheme(window, cx);
 		let text = self.input.read(cx).text();
-		let gate = self.gate.read(cx).blocks(Timestamp::now());
+		let gate = self.gate.read(cx).blocks(Timestamp::now(), cx);
 		let label = if self.shows_picker(window) {
 			"Hide the emotes"
 		} else {
@@ -373,7 +391,7 @@ impl Composer {
 			.rounded(radius::PILL)
 			.bg(scheme.surface_container_high);
 		let field = match gate {
-			Some(gate) => self.gated_field(field, gate, window, cx),
+			Some(_) => self.gated_field(field, window, cx),
 			None => field.child(
 				text_input(&self.input)
 					.test_tag("composer")
@@ -408,14 +426,12 @@ impl Composer {
 		action_row(field).children(action).into_any_element()
 	}
 
-	/// The field in place of the input while `gate` keeps the user from writing, which tells them
-	/// why once they tap it.
-	fn gated_field(&self, field: Div, gate: Gate, window: &Window, cx: &Context<Self>) -> Div {
+	/// The field in place of the input while something keeps the user from writing, which tells
+	/// them why once they tap it.
+	fn gated_field(&self, field: Div, window: &Window, cx: &Context<Self>) -> Div {
 		let scheme = color_scheme(window, cx);
-		let open = cx.listener(move |composer: &mut Self, _: &_, _, cx| {
-			composer
-				.gate
-				.update(cx, |chat_gate, cx| chat_gate.open(gate, cx));
+		let open = cx.listener(|composer: &mut Self, _: &_, _, cx| {
+			composer.opens_gate(cx);
 		});
 		field.child(
 			div()
@@ -468,6 +484,8 @@ impl Render for Composer {
 				cx,
 			)),
 			AccountStatus::SignedIn => {
+				let is_gated = self.gate.read(cx).blocks(Timestamp::now(), cx).is_some();
+				let suggestions = !shows_picker && !is_gated;
 				let picker = shows_picker.then(|| {
 					let close = cx.listener(|composer: &mut Self, _: &_, _, cx| {
 						composer.is_picker_open = false;
@@ -483,6 +501,7 @@ impl Render for Composer {
 				composer
 					.children(self.reply_banner(window, cx))
 					.children(self.error_line(window, cx))
+					.children(suggestions.then(|| self.autocomplete.clone()))
 					.child(self.input_row(window, cx))
 					.children(picker)
 					.child(self.gate.clone())

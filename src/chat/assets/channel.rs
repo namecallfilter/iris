@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use super::super::message::Badge;
+use super::super::message::{Badge, Chatter};
 use super::emote::ChatEmote;
 use crate::api::ChannelChatAssets;
 
@@ -12,6 +12,8 @@ const MAX_EMOTES: usize = 20_000;
 #[derive(Debug)]
 pub struct ChannelAssets {
 	badges: HashMap<Badge, BadgeImage>,
+	/// Whose channel it is.
+	pub broadcaster: Chatter,
 	pub global_emotes: EmoteSet,
 	pub channel_emotes: EmoteSet,
 }
@@ -50,8 +52,14 @@ impl From<ChannelChatAssets> for ChannelAssets {
 		});
 		let emotes =
 			|emotes: Vec<_>| EmoteSet::new(emotes.into_iter().map(ChatEmote::twitch).collect());
+		let broadcaster = assets.broadcaster;
 		Self {
 			badges: badges.collect(),
+			broadcaster: Chatter {
+				id: broadcaster.id,
+				login: broadcaster.login,
+				display_name: broadcaster.display_name,
+			},
 			global_emotes: emotes(assets.global_emotes),
 			channel_emotes: emotes(assets.channel_emotes),
 		}

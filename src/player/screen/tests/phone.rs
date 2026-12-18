@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient, User};
-use crate::auth::AuthStore;
+use crate::auth::{AuthStore, SavedSession};
 use crate::chat::ChatConnector;
 use crate::chat::mock_twitch::{MockSocket, MockTwitch};
 use crate::chat::test_room::{operation, quiet_channel, wait};
@@ -60,8 +60,29 @@ impl Phone {
 	}
 
 	/// The same, with a Twitch that answers as `answer` does, and otherwise as [`answer`].
-	pub fn with_twitch(
+	pub fn with_twitch(special: impl FnMut(&Request) -> Option<Reply> + Send + 'static) -> Self {
+		Self::with_session(special, None)
+	}
+
+	/// The same, with the user Viewer signed in to chat.
+	pub fn chatting(special: impl FnMut(&Request) -> Option<Reply> + Send + 'static) -> Self {
+		let saved = json!({
+			"oauth_token": "oauth-token",
+			"web": {"token": "web-token", "device_id": null, "integrity": null},
+			"user": {
+				"id": "id-viewer",
+				"login": "viewer",
+				"displayName": "Viewer",
+				"isPartner": false,
+				"profileImageURL": null,
+			},
+		});
+		Self::with_session(special, Some(serde_json::from_value(saved).unwrap()))
+	}
+
+	fn with_session(
 		mut special: impl FnMut(&Request) -> Option<Reply> + Send + 'static,
+		saved: Option<SavedSession>,
 	) -> Self {
 		let twitch = Server::start(move |request| {
 			special(request)
@@ -81,7 +102,7 @@ impl Phone {
 			set_theme(ThemeMode::Dark, cx);
 			let preferences = cx.new(|_| PreferencesStore::default());
 			let account = cx.new(|_| None);
-			let auth = cx.new(|cx| AuthStore::new(client.clone(), None, cx));
+			let auth = cx.new(|cx| AuthStore::new(client.clone(), saved, cx));
 			let mut player = None;
 			let changes: Entity<Option<Change>> = cx.new(|_| None);
 			let observed = changes.clone();

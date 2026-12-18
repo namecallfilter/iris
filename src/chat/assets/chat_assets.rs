@@ -200,6 +200,12 @@ impl ChatAssets {
 		self.load_badge_batches(cx);
 	}
 
+	/// The broadcaster of the channel, once Twitch has said.
+	pub fn broadcaster(&self) -> Option<&Chatter> {
+		let shared = self.shared.value.as_deref()?;
+		Some(&shared.broadcaster)
+	}
+
 	pub fn badge(&self, badge: &Badge) -> Option<&BadgeImage> {
 		self.shared.value.as_ref()?.badge(badge)
 	}

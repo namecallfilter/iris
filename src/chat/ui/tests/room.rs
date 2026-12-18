@@ -21,7 +21,7 @@ use super::super::delay::ChatVideo;
 use super::screen::Screen;
 use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient};
-use crate::settings::{ChatPreferences, PreferencesStore};
+use crate::settings::{ChatPreferences, Preferences, PreferencesStore};
 use crate::ui::{ThemeMode, set_theme};
 
 pub fn wait<T>(future: impl Future<Output = T>) -> T {
@@ -99,13 +99,22 @@ impl Room {
 	}
 
 	pub fn prefer(&mut self, change: impl FnOnce(&mut ChatPreferences)) {
+		self.remember(|preferences| change(&mut preferences.chat));
+	}
+
+	/// Changes what the app keeps for the user, as another of its screens would.
+	pub fn remember(&mut self, change: impl FnOnce(&mut Preferences)) {
 		let preferences = &self.shown.preferences;
 		self.screen.app.update(|cx| {
-			preferences.update(cx, |store, cx| {
-				store.update(|preferences| change(&mut preferences.chat), cx);
-			});
+			preferences.update(cx, |store, cx| store.update(change, cx));
 		});
 		self.screen.sync();
+	}
+
+	/// What the app keeps for the user.
+	pub fn preferences(&mut self) -> Preferences {
+		let preferences = &self.shown.preferences;
+		(self.screen.app).update(|cx| preferences.read(cx).preferences().clone())
 	}
 
 	/// Plays `video` along with the chat.
@@ -201,12 +210,34 @@ pub fn client(server: &Server, is_signed_in: bool) -> TwitchClient {
 	client
 }
 
-/// Answers as `answer` does, and otherwise as a channel with a few emotes and no messages.
+/// Answers as `answer` does, and otherwise as a channel with a few emotes, no messages and no rules,
+/// which the user does not follow.
 pub fn serve(mut answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static) -> Server {
 	Server::start(move |request| {
 		answer(request)
 			.or_else(|| quiet_channel(request))
+			.or_else(|| chat_access(request, &[], &Value::Null))
 			.unwrap_or_else(|| panic!("the panel has no use for {request:?}"))
+	})
+}
+
+/// What Twitch says of the room, which has `rules`, and of the user in it, who follows the channel
+/// as `follower` has it, if `request` asks.
+pub fn chat_access(request: &Request, rules: &[&str], follower: &Value) -> Option<Reply> {
+	(operation(request) == "ChatAccess").then(|| {
+		Reply::data(&json!({"user": {
+			"id": "1",
+			"displayName": "Channel",
+			"chatSettings": {"rules": rules},
+			"self": {
+				"follower": follower,
+				"isModerator": false,
+				"isVIP": false,
+				"chatRestrictedReasons": null,
+				"lastRecentChatMessageAt": null,
+				"banStatus": null,
+			},
+		}}))
 	})
 }
 

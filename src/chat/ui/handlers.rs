@@ -13,4 +13,6 @@ pub struct Handlers {
 	pub tap_username: Option<TextHandler>,
 	/// Is given an HTTP or HTTPS address.
 	pub open_url: Option<TextHandler>,
+	/// Is given the ID of a reply, whose quote leads to its thread.
+	pub open_thread: Option<TextHandler>,
 }

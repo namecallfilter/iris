@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role};
 use gpui::components::{ModalBottomSheet, SheetState, Theme, TypeStyleExt};
-use gpui::material_symbols::{CACHED, CHAT, GROUP, MONITOR, REFRESH, SETTINGS, Symbol};
+use gpui::material_symbols::{CACHED, CHAT, GROUP, MONITOR, REFRESH, RULE, SETTINGS, Symbol};
 use gpui::prelude::*;
 use gpui::{App, Entity, Hsla, ReadGlobal, Window, div, px};
 
@@ -18,6 +18,7 @@ pub(super) enum ChatOption {
 	RefreshAssets,
 	Reconnect,
 	Chatters,
+	Rules,
 	Settings,
 }
 
@@ -45,6 +46,8 @@ pub(super) struct LiveOptions {
 	pub chips: Vec<StatusChip>,
 	/// Whether the chat can connect anew, as it is available.
 	pub can_reconnect: bool,
+	/// Whether the chat has rules to read again.
+	pub has_rules: bool,
 }
 
 /// An option as the sheet shows it.
@@ -79,6 +82,9 @@ impl ChatOptions {
 				live.can_reconnect,
 			));
 			rows.push(row(ChatOption::Chatters, "Chatters", GROUP, true));
+			if live.has_rules {
+				rows.push(row(ChatOption::Rules, "Chat rules", RULE, true));
+			}
 		}
 		rows.push(row(ChatOption::Settings, "Settings", SETTINGS, true));
 		rows
