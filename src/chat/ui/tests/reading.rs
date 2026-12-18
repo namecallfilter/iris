@@ -207,7 +207,7 @@ fn badges_that_did_not_load_are_loaded_again() {
 
 #[test]
 fn a_chat_without_messages_says_why() {
-	let (mut screen, mut twitch, _taps, _preferences, _server) =
+	let (mut screen, mut twitch, _taps, _shown, _server) =
 		enter(/* is_signed_in= */ true, |_| None);
 	assert!(screen.says("Connecting to chat"));
 	let mut irc = wait(twitch.join());

@@ -110,9 +110,19 @@ impl ChatSide {
 	) -> Self {
 		let chat = Rc::new(chat);
 		let joined = Rc::clone(&chat);
-		let preferences = chats.preferences.clone();
+		let (client, preferences) = (chats.client.clone(), chats.preferences.clone());
 		let panel = Self::panel(
-			|cx| ChatPanel::live(joined, channel, account, &chats.assets, preferences, cx),
+			|cx| {
+				ChatPanel::live(
+					joined,
+					channel,
+					account,
+					client,
+					&chats.assets,
+					preferences,
+					cx,
+				)
+			},
 			chats,
 			cx,
 		);
@@ -163,7 +173,7 @@ impl ChatSide {
 			make(cx)
 				.without_blocked(blocked, cx)
 				.on_tap_username(open_user)
-				.on_open_url(|url, _, cx| cx.open_custom_tab(url))
+				.on_open_url(|url, _, cx| cx.open_custom_tab(url), cx)
 				.on_open_login(open_login, cx)
 		})
 	}

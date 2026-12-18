@@ -2,28 +2,33 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::android::{
-	Accessibility, AccessibleElement, BackHandlingElement, ImeAction, LiveRegion, StyledExt,
+	Accessibility, AccessibleElement, BackHandlingElement, ImeAction, LiveRegion, Role, StyledExt,
 	TextInputEvent, TextInputState, WindowExt, text_input,
 };
-use gpui::components::{Button, IconButton, Theme, TypeStyleExt};
-use gpui::material_symbols::{CLOSE, MOOD, REPLY, SEND};
+use gpui::components::{Button, ButtonSize, IconButton, Theme, TypeStyleExt};
+use gpui::material_symbols::{CLOSE, MOOD, MORE_VERT, REPLY, SEND};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Subscription, Task, Window,
-	div, px,
+	AnyElement, Div, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Subscription, Task,
+	Window, div, px,
 };
+use jiff::Timestamp;
 
 use super::super::ChatStatus;
+use super::super::account::Channel;
 use super::super::assets::ChatAssets;
-use super::super::live::{AccountStatus, LiveChat, LiveChatState, RoomModes, SendError};
+use super::super::live::{AccountStatus, LiveChat, LiveChatState, RoomModes, SendError, Standing};
 use super::super::message::ChatMessage;
 use super::emote_picker::{EmotePicked, EmotePicker};
-use super::handlers::Handler;
-use super::notice_text::{DELETED_PARENT, duration_text, sender_name};
+use super::gate::{ChatGate, Gate};
+use super::handlers::{Handler, TextHandler};
+use super::notice_text::{DELETED_PARENT, sender_name};
+use crate::api::TwitchClient;
 use crate::ui::{color_scheme, radius, spacing, typography};
 
 const PICKER_HEIGHT: Pixels = px(280.);
-const FIELD_HEIGHT: Pixels = px(52.);
+/// As tall as a medium button, which the button beside the field is.
+const FIELD_HEIGHT: Pixels = px(56.);
 
 /// Where the user writes messages, or is asked to sign in.
 pub struct Composer {
@@ -36,9 +41,12 @@ pub struct Composer {
 	error: Option<SharedString>,
 	picker: Entity<EmotePicker>,
 	is_picker_open: bool,
+	gate: Entity<ChatGate>,
 	on_open_login: Option<Handler>,
+	on_open_options: Option<Handler>,
 	_input: Subscription,
 	_picker: Subscription,
+	_gate: Subscription,
 }
 
 /// Twitch received a message from the user.
@@ -50,6 +58,7 @@ pub struct Room {
 	pub status: ChatStatus,
 	pub account: AccountStatus,
 	pub modes: RoomModes,
+	pub standing: Standing,
 }
 
 impl From<&LiveChatState> for Room {
@@ -58,39 +67,19 @@ impl From<&LiveChatState> for Room {
 			status: state.status,
 			account: state.account,
 			modes: state.modes,
+			standing: state.standing,
 		}
 	}
 }
 
 impl Room {
-	fn hint(&self) -> String {
+	const fn hint(&self) -> &'static str {
 		match self.status {
-			ChatStatus::Connecting => return "Connecting to chat…".to_owned(),
-			ChatStatus::Reconnecting => return "Reconnecting to chat…".to_owned(),
-			ChatStatus::Unavailable => return "Chat is not available".to_owned(),
-			ChatStatus::Connected => {}
+			ChatStatus::Connecting => "Connecting to chat…",
+			ChatStatus::Reconnecting => "Reconnecting to chat…",
+			ChatStatus::Unavailable => "Chat is not available",
+			ChatStatus::Connected => "Send a message",
 		}
-		let RoomModes {
-			is_emote_only,
-			is_subscribers_only,
-			followers_only,
-			slow,
-		} = self.modes;
-		let mut hint = "Send a message".to_owned();
-		if is_emote_only {
-			hint.push_str(" · Emotes only");
-		}
-		if is_subscribers_only {
-			hint.push_str(" · Subs only");
-		}
-		if followers_only.is_some() {
-			hint.push_str(" · Followers only");
-		}
-		if let Some(pause) = slow {
-			hint.push_str(" · One every ");
-			hint.push_str(&duration_text(pause));
-		}
-		hint
 	}
 }
 
@@ -98,13 +87,17 @@ impl EventEmitter<MessageSent> for Composer {}
 
 impl Composer {
 	pub fn new(
-		chat: Rc<LiveChat>, room: Room, assets: Entity<ChatAssets>, cx: &mut Context<Self>,
+		chat: Rc<LiveChat>, room: Room, client: TwitchClient, channel: Channel,
+		assets: Entity<ChatAssets>, cx: &mut Context<Self>,
 	) -> Self {
 		let input = cx.new(TextInputState::new);
 		let picker = cx.new(|cx| EmotePicker::new(assets, cx));
+		let gate = cx.new(|cx| ChatGate::new(client, channel, room, cx));
 		Self {
 			chat,
 			room,
+			_gate: cx.observe(&gate, |_, _, cx| cx.notify()),
+			gate,
 			_input: cx.subscribe(&input, |composer, _, event, cx| match event {
 				TextInputEvent::Submit { .. } => composer.send(cx),
 				_ => cx.notify(),
@@ -119,6 +112,7 @@ impl Composer {
 			picker,
 			is_picker_open: false,
 			on_open_login: None,
+			on_open_options: None,
 		}
 	}
 
@@ -127,11 +121,22 @@ impl Composer {
 		cx.notify();
 	}
 
+	pub fn set_on_open_options(&mut self, handler: Handler, cx: &mut Context<Self>) {
+		self.on_open_options = Some(handler);
+		cx.notify();
+	}
+
+	pub fn set_on_open_url(&self, handler: TextHandler, cx: &mut Context<Self>) {
+		self.gate
+			.update(cx, |gate, _| gate.set_on_open_url(handler));
+	}
+
 	/// Takes in what the chat says now.
 	pub fn refresh(&mut self, state: &LiveChatState, cx: &mut Context<Self>) {
 		let room = Room::from(state);
 		if self.room != room {
 			self.room = room;
+			self.gate.update(cx, |gate, cx| gate.refresh(room, cx));
 			cx.notify();
 		}
 		if let Some(parent) = &mut self.reply_to
@@ -225,6 +230,11 @@ impl Composer {
 	}
 
 	fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(gate) = self.gate.read(cx).blocks(Timestamp::now()) {
+			self.gate
+				.update(cx, |chat_gate, cx| chat_gate.open(gate, cx));
+			return;
+		}
 		self.is_picker_open = !self.shows_picker(window);
 		if self.is_picker_open {
 			// The picker takes the place of the keyboard.
@@ -241,11 +251,12 @@ impl Composer {
 		let button = self.on_open_login.clone().map(|open_login| {
 			Button::filled("sign-in", action).on_click(move |_, window, cx| open_login(window, cx))
 		});
-		div()
+		let prompt = div()
 			.flex()
+			.flex_1()
+			.min_w(px(0.))
 			.items_center()
 			.gap(spacing::MD)
-			.mx(spacing::MD)
 			.min_h(FIELD_HEIGHT)
 			.py(spacing::SM)
 			.pl(spacing::XL)
@@ -260,8 +271,19 @@ impl Composer {
 					.text_color(scheme.on_surface_variant)
 					.child(message),
 			)
-			.children(button)
+			.children(button);
+		action_row(prompt)
+			.children(self.options_button())
 			.into_any_element()
+	}
+
+	/// The button that opens the options of the chat, if anything does.
+	fn options_button(&self) -> Option<IconButton> {
+		let open_options = self.on_open_options.clone()?;
+		let button = IconButton::standard("composer-action", "Chat options", MORE_VERT.svg())
+			.button_size(ButtonSize::Medium)
+			.on_click(move |_, window, cx| open_options(window, cx));
+		Some(button)
 	}
 
 	fn reply_banner(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -332,13 +354,14 @@ impl Composer {
 	fn input_row(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
 		let scheme = color_scheme(window, cx);
 		let text = self.input.read(cx).text();
-		let mood = MOOD.svg();
+		let gate = self.gate.read(cx).blocks(Timestamp::now());
 		let label = if self.shows_picker(window) {
 			"Hide the emotes"
 		} else {
 			"Show emotes"
 		};
 		let field = div()
+			.test_tag("composer-field")
 			.flex()
 			.flex_1()
 			.min_w(px(0.))
@@ -347,8 +370,10 @@ impl Composer {
 			.pl(spacing::XL)
 			.pr(spacing::XS)
 			.rounded(radius::PILL)
-			.bg(scheme.surface_container_high)
-			.child(
+			.bg(scheme.surface_container_high);
+		let field = match gate {
+			Some(gate) => self.gated_field(field, gate, window, cx),
+			None => field.child(
 				text_input(&self.input)
 					.test_tag("composer")
 					.hint(self.room.hint())
@@ -360,24 +385,64 @@ impl Composer {
 					.min_w(px(0.))
 					.type_style(Theme::global(cx).typography.body_large)
 					.text_color(scheme.on_surface),
-			)
-			.child(IconButton::standard("emotes", label, mood).on_click(
+			),
+		};
+		let field =
+			field.child(IconButton::standard("emotes", label, MOOD.svg()).on_click(
 				cx.listener(|composer, _, window, cx| composer.toggle_picker(window, cx)),
 			));
-		div()
-			.flex()
-			.items_center()
-			.gap(spacing::XS)
-			.pl(spacing::MD)
-			.pr(spacing::XS)
-			.child(field)
-			.child(
-				IconButton::filled("send", "Send", SEND.svg().auto_mirrored())
-					.disabled(!self.can_send(text))
-					.on_click(cx.listener(|composer, _, _, cx| composer.send(cx))),
+		let action = if text.trim().is_empty() {
+			self.options_button()
+		} else {
+			let send = IconButton::filled(
+				"composer-action",
+				"Send message",
+				SEND.svg().auto_mirrored(),
 			)
-			.into_any_element()
+			.button_size(ButtonSize::Medium)
+			.disabled(!self.can_send(text))
+			.on_click(cx.listener(|composer, _, _, cx| composer.send(cx)));
+			Some(send)
+		};
+		action_row(field).children(action).into_any_element()
 	}
+
+	/// The field in place of the input while `gate` keeps the user from writing, which tells them
+	/// why once they tap it.
+	fn gated_field(&self, field: Div, gate: Gate, window: &Window, cx: &Context<Self>) -> Div {
+		let scheme = color_scheme(window, cx);
+		let open = cx.listener(move |composer: &mut Self, _: &_, _, cx| {
+			composer
+				.gate
+				.update(cx, |chat_gate, cx| chat_gate.open(gate, cx));
+		});
+		field.child(
+			div()
+				.id("gated-composer")
+				.test_tag("composer")
+				.flex()
+				.flex_1()
+				.min_w(px(0.))
+				.self_stretch()
+				.items_center()
+				.accessibility(|field| field.role(Role::Button).label(self.room.hint()))
+				.type_style(Theme::global(cx).typography.body_large)
+				.text_color(scheme.on_surface_variant)
+				.child(self.room.hint())
+				.on_click(open),
+		)
+	}
+}
+
+/// A row of what takes most of its width, and the button at its end.
+fn action_row(main: Div) -> Div {
+	div()
+		.flex()
+		.items_center()
+		.gap(spacing::XS)
+		.pl(spacing::MD)
+		.pr(spacing::XS)
+		.child(main)
 }
 
 impl Render for Composer {
@@ -419,6 +484,7 @@ impl Render for Composer {
 					.children(self.error_line(window, cx))
 					.child(self.input_row(window, cx))
 					.children(picker)
+					.child(self.gate.clone())
 			}
 		}
 	}

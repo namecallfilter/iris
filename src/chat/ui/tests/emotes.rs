@@ -19,7 +19,7 @@ fn a_picked_emote_goes_where_the_cursor_is() {
 	assert_eq!(room.screen.composer().text, "hello chanHi ");
 	room.screen.tap("chanHi");
 	assert_eq!(room.screen.composer().text, "hello chanHi chanHi ");
-	assert!(!room.screen.is_disabled("Send"));
+	assert!(!room.screen.is_disabled("Send message"));
 }
 
 #[test]

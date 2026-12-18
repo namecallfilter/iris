@@ -62,6 +62,15 @@ impl Timeline {
 		self.list.animate_scroll_to_end();
 	}
 
+	/// Has the next list that shows the messages start at the latest one, and follow the messages
+	/// that come from there. Where the user had a list in one place is not where they are in a list
+	/// in another, and what a host told of a list while it laid it out for another place is not
+	/// where the user scrolled.
+	pub fn start_at_latest(&mut self) {
+		self.list.scroll_to_end();
+		self.scrolled(/* is_away= */ false);
+	}
+
 	/// Shows `messages`, and keeps the rows of those that were shown already.
 	pub fn show(&mut self, messages: Vec<Arc<ChatMessage>>) {
 		let ids: Option<HashSet<&str>> = (!self.continues_in(&messages))

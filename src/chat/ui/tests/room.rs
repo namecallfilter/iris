@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::android::TestApp;
 use gpui::prelude::*;
@@ -17,6 +18,7 @@ use super::super::super::live::LiveChat;
 use super::super::super::mock_twitch::{MockSocket, MockTwitch};
 use super::super::super::worker;
 use super::super::ChatPanel;
+use super::super::delay::ChatVideo;
 use super::screen::Screen;
 use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient};
@@ -37,8 +39,14 @@ pub struct Room {
 	pub twitch: MockTwitch,
 	pub irc: MockSocket,
 	pub taps: Taps,
-	preferences: Entity<PreferencesStore>,
+	shown: Shown,
 	_server: Server,
+}
+
+/// The panel in a window, and the preferences of its user.
+pub struct Shown {
+	panel: Entity<ChatPanel>,
+	preferences: Entity<PreferencesStore>,
 }
 
 impl Room {
@@ -46,14 +54,14 @@ impl Room {
 	pub fn open(
 		is_signed_in: bool, answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static,
 	) -> Self {
-		let (screen, mut twitch, taps, preferences, server) = enter(is_signed_in, answer);
+		let (screen, mut twitch, taps, shown, server) = enter(is_signed_in, answer);
 		let irc = wait(twitch.join());
 		let mut room = Self {
 			screen,
 			twitch,
 			irc,
 			taps,
-			preferences,
+			shown,
 			_server: server,
 		};
 		room.screen
@@ -92,10 +100,21 @@ impl Room {
 	}
 
 	pub fn prefer(&mut self, change: impl FnOnce(&mut ChatPreferences)) {
-		let preferences = self.preferences.clone();
+		let preferences = &self.shown.preferences;
 		self.screen.app.update(|cx| {
 			preferences.update(cx, |store, cx| {
 				store.update(|preferences| change(&mut preferences.chat), cx);
+			});
+		});
+		self.screen.sync();
+	}
+
+	/// Plays the stream along with the chat, `latency` behind the broadcast if that is known.
+	pub fn play(&mut self, latency: Option<Duration>) {
+		let panel = &self.shown.panel;
+		self.screen.app.update(|cx| {
+			panel.update(cx, |panel, cx| {
+				panel.set_video(ChatVideo::Playing { latency }, cx);
 			});
 		});
 		self.screen.sync();
@@ -105,7 +124,7 @@ impl Room {
 /// Opens a chat that has yet to be joined.
 pub fn enter(
 	is_signed_in: bool, answer: impl FnMut(&Request) -> Option<Reply> + Send + 'static,
-) -> (Screen, MockTwitch, Taps, Entity<PreferencesStore>, Server) {
+) -> (Screen, MockTwitch, Taps, Shown, Server) {
 	let server = serve(answer);
 	let client = client(&server, is_signed_in);
 	let account = is_signed_in.then(|| {
@@ -118,44 +137,58 @@ pub fn enter(
 	worker::spawn("test-chat", work).unwrap();
 	let taps = Taps::default();
 	let told = Rc::clone(&taps);
-	let (app, preferences) = open_window(move |preferences, cx| {
-		let assets = ChatAssetStore::new(client, providers);
+	let (app, shown) = open_window(move |preferences, cx| {
+		let assets = ChatAssetStore::new(client.clone(), providers);
 		let panel = ChatPanel::live(
 			Rc::new(chat),
 			channel(),
 			account.as_ref(),
+			client,
 			&assets,
 			preferences,
 			cx,
 		);
-		let [users, urls, logins] = [&told, &told, &told].map(Rc::clone);
+		let [users, urls, logins, options] = [&told; 4].map(Rc::clone);
 		panel
 			.on_tap_username(move |login, _, _| users.borrow_mut().push(format!("user {login}")))
-			.on_open_url(move |url, _, _| urls.borrow_mut().push(format!("open {url}")))
+			.on_open_url(
+				move |url, _, _| urls.borrow_mut().push(format!("open {url}")),
+				cx,
+			)
 			.on_open_login(
 				move |_, _| logins.borrow_mut().push("sign in".to_owned()),
 				cx,
 			)
+			.on_open_options(
+				move |_, _| options.borrow_mut().push("options".to_owned()),
+				cx,
+			)
 	});
-	(Screen::new(app), twitch, taps, preferences, server)
+	(Screen::new(app), twitch, taps, shown, server)
 }
 
 /// Opens a window with the panel that `make` makes, for a user who has the default preferences.
 pub fn open_window(
 	make: impl FnOnce(Entity<PreferencesStore>, &mut Context<ChatPanel>) -> ChatPanel + 'static,
-) -> (TestApp, Entity<PreferencesStore>) {
+) -> (TestApp, Shown) {
 	let mut app = TestApp::new();
-	let preferences = app.update(|cx| {
+	let shown = app.update(|cx| {
 		set_theme(ThemeMode::System, cx);
 		let preferences = cx.new(|_| PreferencesStore::default());
-		let shown = preferences.clone();
+		let given = preferences.clone();
+		let mut panel = None;
 		cx.open_window(WindowOptions::default(), |_, cx| {
-			cx.new(|cx| make(shown, cx))
+			let view = cx.new(|cx| make(given, cx));
+			panel = Some(view.clone());
+			view
 		})
 		.unwrap();
-		preferences
+		Shown {
+			panel: panel.expect("the window shows the panel"),
+			preferences,
+		}
 	});
-	(app, preferences)
+	(app, shown)
 }
 
 pub fn channel() -> Channel {
