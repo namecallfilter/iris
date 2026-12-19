@@ -107,9 +107,11 @@ fn the_system_bars_have_light_icons_over_the_video_that_fills_the_screen() {
 #[test]
 fn the_screen_is_not_rendered_again_as_the_video_plays_on() {
 	let (answer, answered) = mpsc::channel::<()>();
+	let (ask, asked) = mpsc::channel::<()>();
 	let mut phone = Phone::with_twitch(move |request| {
 		if operation(request) == "VodChat" && request.body["variables"]["offsetSeconds"] == 60 {
 			// The chat loads anew for where the video plays, once the test lets it.
+			let _ = ask.send(());
 			let _ = answered.recv();
 		}
 		None
@@ -117,6 +119,9 @@ fn the_screen_is_not_rendered_again_as_the_video_plays_on() {
 	phone.watch(video());
 	phone.plays();
 	// The chat renders once it has loaded, so it is done before the frame that the test looks at.
+	phone.until("the chat asks for where the video plays", |_| {
+		asked.try_recv().is_ok()
+	});
 	phone.until("the chat's loading anew", |phone| {
 		phone.has("Connecting to chat")
 	});
