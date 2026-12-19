@@ -114,7 +114,11 @@ impl SettingsScreen {
 			_proxies_changed: cx.observe(preferences, |this, preferences, cx| {
 				let proxies = proxy_count(&preferences, cx);
 				if proxies != this.proxies {
-					this.list.splice(this.proxy_items(), proxies);
+					// Only items at the end come or go, so the others keep their views where they are.
+					let shown = this.proxy_items();
+					let kept = shown.start + proxies.min(this.proxies);
+					this.list
+						.splice(kept..shown.end, shown.start + proxies - kept);
 					this.proxies = proxies;
 				}
 			}),
