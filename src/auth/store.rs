@@ -1,11 +1,11 @@
 use std::fmt::{self, Debug, Formatter};
 
 use gpui::android::{AppExt, ToastDuration};
-use gpui::{Context, Entity, EventEmitter, Subscription, Task, TaskExt};
+use gpui::{Context, EventEmitter, Subscription, Task, TaskExt};
 use gpui_android_webview::clear_browsing_data;
 
 use super::integrity::Integrity;
-use super::{IntegrityGranted, IntegrityPage, SavedSession};
+use super::{IntegrityGranted, SavedSession};
 use crate::api::{CurrentUser, Session, TwitchClient, User};
 use crate::chat::ChatAccount;
 
@@ -18,7 +18,7 @@ pub struct AuthStore {
 
 struct SignedIn {
 	saved: SavedSession,
-	integrity: Integrity,
+	_integrity: Integrity,
 	_granted: Subscription,
 	_rejected: Task<()>,
 }
@@ -73,14 +73,6 @@ impl AuthStore {
 			.ok()
 	}
 
-	/// The page that renews the session's integrity grant, which the window is to have
-	/// [behind](IntegrityPage::behind) the app.
-	#[must_use]
-	pub fn integrity_page(&self) -> Option<Entity<IntegrityPage>> {
-		let signed_in = self.signed_in.as_ref();
-		signed_in.map(|signed_in| signed_in.integrity.page.clone())
-	}
-
 	pub(super) const fn twitch(&self) -> &TwitchClient {
 		&self.twitch
 	}
@@ -122,7 +114,7 @@ impl AuthStore {
 					saved.keep(cx);
 				}
 			}),
-			integrity,
+			_integrity: integrity,
 			_rejected: cx.spawn(async move |this, cx| {
 				rejected.await;
 				// A store that is gone has nobody to sign out.

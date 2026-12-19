@@ -9,7 +9,7 @@ mod store;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use integrity::{IntegrityGranted, IntegrityPage};
+use integrity::IntegrityGranted;
 pub use login_screen::{LoginClosed, LoginScreen};
 pub use saved_session::SavedSession;
 pub use store::{AccountChanged, AuthStore};

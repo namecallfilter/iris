@@ -528,13 +528,14 @@ impl Screen {
 		self.sync();
 	}
 
-	/// Presses the view that says `text` or is labelled so for as long as a long press takes. The
-	/// view that takes a long press takes taps too.
+	/// Presses the view that says `text` or is labelled so for as long as a long press takes, which
+	/// the innermost view around it that takes long presses takes.
 	pub fn long_press(&mut self, text: &str) {
-		let pressed = self.taps(text);
-		let pressed = pressed.filter(|node| self.views[node].is(PropId::LongPressable));
-		self.app
-			.long_press(pressed.expect("the view takes long presses"), 0., 0.);
+		let mut pressed = self.only(|view| view.text == text || view.label == text);
+		while !self.views[&pressed].is(PropId::LongPressable) {
+			pressed = self.parent(pressed);
+		}
+		self.app.long_press(pressed, 0., 0.);
 		self.sync();
 	}
 

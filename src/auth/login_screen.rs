@@ -10,17 +10,17 @@ use gpui::components::{
 use gpui::material_symbols::REFRESH;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, AsyncApp, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Task, WeakEntity,
-	Window, div, px,
+	AnyElement, AsyncApp, Entity, EventEmitter, Hsla, Pixels, ReadGlobal, SharedString, Task,
+	WeakEntity, Window, div, px,
 };
-use gpui_android_webview::{PageEvent, WebPage, WebPageOptions, cookies};
+use gpui_android_webview::{PageEvent, PageTheme, WebPage, WebPageOptions, cookies};
 use thiserror::Error;
 
 use super::oauth::{ANSWERS, Authorization, OAuthError};
 use super::saved_session::WebSession;
-use super::{AuthStore, IntegrityPage, SavedSession};
+use super::{AuthStore, SavedSession};
 use crate::api::{ApiError, CurrentUser, InvalidCredential, Secret};
-use crate::ui::{ErrorBanner, PageHeader, color_scheme, spacing};
+use crate::ui::{ErrorBanner, PageHeader, color_scheme, is_dark, spacing};
 
 /// How tall the wavy indicator over the page is, which the page leaves room for whether it shows or
 /// not.
@@ -46,15 +46,18 @@ pub struct LoginScreen {
 pub struct LoginClosed;
 
 enum Stage {
+	/// Twitch's page opens as the screen is first drawn, in the app's theme in the window.
+	Opening,
 	/// The user is on Twitch's website.
 	Page {
 		page: WebPage,
+		/// The app's theme, which the page was last given.
+		theme: PageTheme,
 		is_loading: bool,
 		can_go_back: bool,
 	},
-	/// The user let the app in, and Twitch is asked who they are. The page is there if that needs
-	/// an integrity grant.
-	Confirming(Option<Entity<IntegrityPage>>),
+	/// The user let the app in, and Twitch is asked who they are.
+	Confirming,
 	Failed(SharedString),
 }
 
@@ -109,19 +112,42 @@ impl Debug for LoginScreen {
 }
 
 impl LoginScreen {
-	/// The screen, which opens Twitch's page at once.
-	pub fn new(auth: Entity<AuthStore>, cx: &mut Context<Self>) -> Self {
+	/// The screen, which opens Twitch's page as it is first drawn.
+	#[must_use]
+	pub const fn new(auth: Entity<AuthStore>) -> Self {
+		Self {
+			auth,
+			stage: Stage::Opening,
+			signing_in: None,
+		}
+	}
+
+	/// Gives the sign-in up, as the user left the screen, which can take a while to move out.
+	pub fn give_up(&mut self) {
+		drop(self.signing_in.take());
+	}
+
+	fn retry(&mut self, cx: &mut Context<Self>) {
+		*self = Self::new(self.auth.clone());
+		cx.notify();
+	}
+
+	/// Opens Twitch's page in `theme`, which shows `background` until it draws, and signs in from
+	/// it.
+	fn open(&mut self, theme: PageTheme, background: Hsla, cx: &mut Context<Self>) -> WebPage {
 		let authorization = Authorization::new();
 		let (page, events) = WebPage::open(cx, &WebPageOptions {
 			url: &authorization.url(),
 			user_agent: Some(USER_AGENT),
 			dom_storage: true,
 			block_urls: &ANSWERS,
+			theme,
+			background_color: Some(background),
 			..WebPageOptions::default()
 		});
-		let store = auth.clone();
-		let signing_in = cx.spawn(async move |this, cx| {
-			let signed_in = sign_in(&this, &store, page, events, &authorization, cx).await;
+		let auth = self.auth.clone();
+		self.signing_in = Some(cx.spawn(async move |this, cx| {
+			let signed_in = sign_in(&this, &auth, events, &authorization, cx).await;
 			// The task ends with the screen, so the screen is there.
 			let _ = this.update(cx, |this, cx| {
 				match signed_in {
@@ -133,26 +159,14 @@ impl LoginScreen {
 				}
 				cx.notify();
 			});
-		});
-		Self {
-			auth,
-			stage: Stage::Page {
-				page,
-				is_loading: true,
-				can_go_back: false,
-			},
-			signing_in: Some(signing_in),
-		}
-	}
-
-	/// Gives the sign-in up, as the user left the screen, which can take a while to move out.
-	pub fn give_up(&mut self) {
-		drop(self.signing_in.take());
-	}
-
-	fn retry(&mut self, cx: &mut Context<Self>) {
-		*self = Self::new(self.auth.clone(), cx);
-		cx.notify();
+		}));
+		self.stage = Stage::Page {
+			page,
+			theme,
+			is_loading: true,
+			can_go_back: false,
+		};
+		page
 	}
 
 	fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
@@ -170,24 +184,21 @@ impl LoginScreen {
 	}
 }
 
-/// Signs `auth` in as the user who answers `authorization` on `page`, which is closed once they do.
+/// Signs `auth` in as the user who answers `authorization` on the page of `events`, which is closed
+/// once they do.
 async fn sign_in(
-	this: &WeakEntity<LoginScreen>, auth: &Entity<AuthStore>, page: WebPage,
-	events: HostItems<PageEvent>, authorization: &Authorization, cx: &mut AsyncApp,
+	this: &WeakEntity<LoginScreen>, auth: &Entity<AuthStore>, events: HostItems<PageEvent>,
+	authorization: &Authorization, cx: &mut AsyncApp,
 ) -> Result<(), LoginError> {
-	let oauth_token = answer(this, page, events, authorization, cx).await?;
-	let confirming = |integrity: Option<Entity<IntegrityPage>>, cx: &mut AsyncApp| {
-		// The screen has not gone, as the task goes with it.
-		let _ = this.update(cx, |this, cx| {
-			this.stage = Stage::Confirming(integrity);
-			cx.notify();
-		});
-	};
-	confirming(None, cx);
+	let oauth_token = answer(this, events, authorization, cx).await?;
+	// The screen has not gone, as the task goes with it.
+	let _ = this.update(cx, |this, cx| {
+		this.stage = Stage::Confirming;
+		cx.notify();
+	});
 	let cookies = cx.update(|cx| cookies(cx, WEBSITE)).await?;
 	let mut web = WebSession::from_cookies(&cookies).ok_or(LoginError::NoWebSession)?;
 	let (session, integrity) = cx.update(|cx| web.connect(cx))?;
-	confirming(Some(integrity.page.clone()), cx);
 
 	let twitch = auth.read_with(cx, |auth, _| auth.twitch().clone());
 	let user = twitch.send_with(session.clone(), CurrentUser).await?;
@@ -198,15 +209,13 @@ async fn sign_in(
 		web,
 		user,
 	};
-	// The window shows the integrity page from here on, while this screen is still leaving.
-	confirming(None, cx);
 	auth.update(cx, |auth, cx| auth.sign_in(saved, session, integrity, cx));
 	Ok(())
 }
 
 /// Waits for Twitch's answer, and has the screen show how the page is doing meanwhile.
 async fn answer(
-	this: &WeakEntity<LoginScreen>, page: WebPage, mut events: HostItems<PageEvent>,
+	this: &WeakEntity<LoginScreen>, mut events: HostItems<PageEvent>,
 	authorization: &Authorization, cx: &mut AsyncApp,
 ) -> Result<Secret, LoginError> {
 	while let Some(event) = events.next().await {
@@ -218,9 +227,8 @@ async fn answer(
 		let _ = match event {
 			PageEvent::Started { .. } => this.update(cx, |this, cx| this.set_loading(true, cx)),
 			PageEvent::Finished { .. } => this.update(cx, |this, cx| this.set_loading(false, cx)),
-			PageEvent::Visited { .. } => {
-				let can = cx.update(|cx| page.can_go_back(cx)).await?;
-				this.update(cx, |this, cx| this.set_can_go_back(can, cx))
+			PageEvent::Visited { can_go_back, .. } => {
+				this.update(cx, |this, cx| this.set_can_go_back(can_go_back, cx))
 			}
 			PageEvent::Failed { .. } | PageEvent::HttpError { status: 500.., .. } => {
 				return Err(LoginError::NotLoaded);
@@ -241,7 +249,7 @@ fn main_url(event: &PageEvent) -> Option<&str> {
 			main_frame: true,
 		}
 		| PageEvent::Started { url }
-		| PageEvent::Visited { url }
+		| PageEvent::Visited { url, .. }
 		| PageEvent::Failed { url, .. }
 		| PageEvent::HttpError { url, .. } => Some(url),
 		_ => None,
@@ -251,34 +259,39 @@ fn main_url(event: &PageEvent) -> Option<&str> {
 impl Render for LoginScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
+		let theme = if is_dark(window, cx) {
+			PageTheme::Dark
+		} else {
+			PageTheme::Light
+		};
 		let close = cx.listener(|_, _, _, cx| cx.emit(LoginClosed));
 		let header = div()
 			.test_tag("login-title")
 			.child(PageHeader::new("Sign in").on_back(close));
 		let mut went_back = None;
-		let content: AnyElement = match &self.stage {
-			&Stage::Page {
+		let content: AnyElement = match &mut self.stage {
+			Stage::Opening => {
+				let page = self.open(theme, scheme.background.into(), cx);
+				page_view(page, /* is_loading= */ true)
+			}
+			Stage::Page {
 				page,
+				theme: shown,
 				is_loading,
 				can_go_back,
 			} => {
-				went_back = can_go_back.then_some(page);
-				let progress = is_loading.then(|| {
-					LinearWavyProgressIndicator::indeterminate("loading", "Loading")
-						.w_full()
-						.h(PROGRESS_HEIGHT)
-				});
-				div()
-					.flex()
-					.flex_col()
-					.size_full()
-					.child(div().h(PROGRESS_HEIGHT).px(spacing::LG).children(progress))
-					.child(div().flex_1().min_h(px(0.)).child(page.view().size_full()))
-					.into_any_element()
+				if *shown != theme {
+					*shown = theme;
+					(cx.foreground_executor())
+						.spawn(page.set_theme(cx, theme))
+						.detach_and_log_err(cx);
+				}
+				went_back = can_go_back.then_some(*page);
+				page_view(*page, *is_loading)
 			}
-			Stage::Confirming(integrity) => {
+			Stage::Confirming => {
 				let type_style = Theme::global(cx).typography.body_large;
-				let progress = div()
+				div()
 					.flex()
 					.flex_col()
 					.size_full()
@@ -293,8 +306,8 @@ impl Render for LoginScreen {
 							.text_color(scheme.on_surface_variant)
 							.accessibility(|text| text.live_region(LiveRegion::Polite))
 							.child("Signing you in…"),
-					);
-				IntegrityPage::behind(integrity.clone(), progress).into_any_element()
+					)
+					.into_any_element()
 			}
 			Stage::Failed(message) => div()
 				.flex()
@@ -338,4 +351,20 @@ impl Render for LoginScreen {
 			.child(header)
 			.child(div().flex_1().min_h(px(0.)).child(content))
 	}
+}
+
+/// Twitch's `page`, under a wavy indicator while it `is_loading`.
+fn page_view(page: WebPage, is_loading: bool) -> AnyElement {
+	let progress = is_loading.then(|| {
+		LinearWavyProgressIndicator::indeterminate("loading", "Loading")
+			.w_full()
+			.h(PROGRESS_HEIGHT)
+	});
+	div()
+		.flex()
+		.flex_col()
+		.size_full()
+		.child(div().h(PROGRESS_HEIGHT).px(spacing::LG).children(progress))
+		.child(div().flex_1().min_h(px(0.)).child(page.view().size_full()))
+		.into_any_element()
 }

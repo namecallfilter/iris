@@ -1,7 +1,9 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::android::{HostError, HostEvent, HostRequest, NodeId, RequestId, TestApp};
+use gpui::WindowAppearance;
+use gpui::android::{Environment, HostError, HostEvent, HostRequest, NodeId, RequestId, TestApp};
+use gpui_android_wire::NodeKind;
 use reqwest::Url;
 use serde_json::{Value, json};
 
@@ -13,6 +15,7 @@ use crate::channel::tests::operation;
 use crate::following::tests as following;
 use crate::open;
 use crate::ui::tests::screen::Screen;
+use crate::ui::{ThemeMode, set_theme};
 
 const WEBVIEW: &str = "io.github.namecallfilter.gpui.webview.";
 const OFFER: &str = "Welcome to Iris";
@@ -34,8 +37,11 @@ struct Device {
 	session: Option<String>,
 	/// The cookies of Twitch's website.
 	cookies: Option<String>,
-	can_go_back: bool,
-	/// The pages that are open, each with its options.
+	/// What the app keeps of the user's preferences.
+	preferences: Option<String>,
+	/// Whether the system is in dark mode.
+	appearance: WindowAppearance,
+	/// The pages that are open, each with its options, which follow what the app changes of them.
 	pages: Vec<(RequestId, Value)>,
 	/// What the app had the device do, such as `go_back`, in order.
 	done: Vec<&'static str>,
@@ -97,6 +103,7 @@ impl Device {
 		let is_session = arguments["key"] == "twitch_session";
 		match name.strip_prefix(WEBVIEW).unwrap_or(name) {
 			"gpui.read_secret" if is_session => return json!(self.session),
+			"gpui.read_preference" => return json!(self.preferences),
 			"gpui.write_secret" if is_session => {
 				self.session = arguments["value"].as_str().map(str::to_owned);
 				self.done.push(if self.session.is_some() {
@@ -110,7 +117,6 @@ impl Device {
 				assert_eq!(arguments["url"], "https://www.twitch.tv/");
 				return json!(self.cookies);
 			}
-			"can_go_back" => return json!(self.can_go_back),
 			"clear_browsing_data" => {
 				self.cookies = None;
 				self.done.push("clear");
@@ -120,6 +126,13 @@ impl Device {
 				return json!("1");
 			}
 			"go_back" => self.done.push("go_back"),
+			"set_theme" => {
+				let (_, page) = (self.pages.iter_mut())
+					.find(|(_, page)| page["page"] == arguments["page"])
+					.expect("the app sets the theme of an open page");
+				page["theme"] = arguments["theme"].clone();
+				self.done.push("theme");
+			}
 			_ => {}
 		}
 		Value::Null
@@ -132,6 +145,10 @@ impl Phone {
 		let server = Server::start(reply);
 		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
 		let mut app = TestApp::new();
+		app.environment_changed(Environment {
+			appearance: device.appearance,
+			..Environment::default()
+		});
 		let opened = app.update(|cx| open(twitch.clone(), cx));
 		device.serve(&mut app);
 		app.block_on(opened).expect("the app has no window yet");
@@ -245,6 +262,21 @@ impl Phone {
 		self.screen.app.back(handler, false);
 		self.sync();
 	}
+
+	/// Has the system go into dark mode, or out of it.
+	fn turn(&mut self, appearance: WindowAppearance) {
+		self.device.appearance = appearance;
+		self.screen.app.environment_changed(Environment {
+			appearance,
+			..Environment::default()
+		});
+		self.sync();
+	}
+
+	/// Whether the window shows a view of the host's own, such as a web page.
+	fn shows_native_view(&self) -> bool {
+		(self.screen).has(|view| view.kind == Some(NodeKind::NativeView))
+	}
 }
 
 /// A device on which `login` signed in to the app.
@@ -324,6 +356,8 @@ fn the_user_signs_in_on_twitchs_page_and_stays_so_once_the_app_starts_again() {
 			.starts_with("https://id.twitch.tv/oauth2/authorize?")
 	);
 	assert_eq!(phone.page()["dom_storage"], true);
+	assert_eq!(phone.page()["headless"], false);
+	assert!(phone.shows_native_view());
 	assert!(phone.screen.has_label("Loading"));
 	phone.tell(&json!({"event": "finished", "url": "https://www.twitch.tv/login?client_id=1"}));
 	assert!(!phone.screen.has_label("Loading"));
@@ -490,7 +524,7 @@ fn the_users_new_name_is_shown_and_kept() {
 }
 
 #[test]
-fn a_page_behind_the_app_renews_the_integrity_grant_that_the_session_keeps() {
+fn a_headless_page_renews_the_integrity_grant_that_the_session_keeps() {
 	let mut phone = Phone::signed_in("ann", guarded);
 	phone.until("the integrity page", |phone| !phone.device.pages.is_empty());
 	let page = phone.page();
@@ -499,6 +533,8 @@ fn a_page_behind_the_app_renews_the_integrity_grant_that_the_session_keeps() {
 		page["observe_requests"],
 		json!([{"endpoint": "https://gql.twitch.tv/gql"}])
 	);
+	assert_eq!(page["headless"], true);
+	assert!(!phone.shows_native_view());
 
 	let mut anonymous = web_headers("ann");
 	anonymous.as_object_mut().unwrap().remove("Authorization");
@@ -554,6 +590,9 @@ fn a_grant_that_the_sign_in_needed_is_the_sessions_first() {
 	phone.device.log_in("ann");
 	phone.authorize();
 	phone.until("the integrity page", |phone| !phone.device.pages.is_empty());
+	assert_eq!(phone.page()["headless"], true);
+	assert!(phone.screen.says("Signing you in…"));
+	assert!(!phone.shows_native_view());
 	phone.tell(&requested(&web_headers("ann")));
 	phone.until_says("Title1");
 	assert_eq!(phone.device.done, ["close", "close", "keep"]);
@@ -648,19 +687,69 @@ fn a_host_without_web_pages_says_so() {
 fn back_goes_through_the_pages_of_the_website_and_then_gives_the_sign_in_up() {
 	let mut phone = Phone::launch(Device::default(), answer);
 	phone.open_login();
-	phone.device.can_go_back = true;
-	phone.tell(&json!({"event": "visited", "url": "https://www.twitch.tv/signup"}));
+	let url = "https://www.twitch.tv/signup";
+	phone.tell(&json!({"event": "visited", "url": url, "can_go_back": true}));
 	phone.back();
 	assert_eq!(phone.device.done, ["go_back"]);
 	assert!(phone.screen.says("Sign in"));
 
-	phone.device.can_go_back = false;
-	phone.tell(&json!({"event": "visited", "url": "https://www.twitch.tv/login"}));
+	let url = "https://www.twitch.tv/login";
+	phone.tell(&json!({"event": "visited", "url": url, "can_go_back": false}));
 	phone.back();
 	phone.until("the end of the page", |phone| phone.device.pages.is_empty());
 	assert_eq!(phone.device.done, ["go_back", "close"]);
 	assert!(phone.screen.says(OFFER));
 	assert_eq!(phone.back_handler(), None);
+}
+
+#[test]
+fn twitchs_page_opens_in_the_apps_theme_on_the_apps_background() {
+	const LIGHT: &str = "#f8f8f8ff";
+	const DARK: &str = "#000000ff";
+	for (chosen, appearance, theme, background) in [
+		("light", WindowAppearance::Dark, "light", LIGHT),
+		("dark", WindowAppearance::Light, "dark", DARK),
+		("system", WindowAppearance::Light, "light", LIGHT),
+		("system", WindowAppearance::Dark, "dark", DARK),
+	] {
+		let device = Device {
+			preferences: Some(json!({"theme": chosen}).to_string()),
+			appearance,
+			..Device::default()
+		};
+		let mut phone = Phone::launch(device, answer);
+		phone.open_login();
+		let case = format!("{chosen} in {appearance:?}");
+		assert_eq!(phone.page()["theme"], theme, "{case}");
+		assert_eq!(phone.page()["background_color"], background, "{case}");
+		assert_eq!(phone.device.done, [""; 0], "{case}");
+	}
+}
+
+#[test]
+fn twitchs_page_follows_the_system_and_the_theme_that_the_user_chooses() {
+	let mut phone = Phone::launch(Device::default(), answer);
+	phone.open_login();
+	assert_eq!(phone.page()["theme"], "light");
+	phone.turn(WindowAppearance::Dark);
+	assert_eq!(phone.page()["theme"], "dark");
+
+	phone
+		.screen
+		.app
+		.update(|cx| set_theme(ThemeMode::Light, cx));
+	phone.sync();
+	assert_eq!(phone.page()["theme"], "light");
+	phone.turn(WindowAppearance::Light);
+	assert_eq!(phone.device.done, ["theme", "theme"]);
+
+	let url = "https://www.twitch.tv/login";
+	phone.tell(&json!({"event": "failed", "url": url, "code": -2, "description": "net::ERR"}));
+	phone.screen.app.update(|cx| set_theme(ThemeMode::Dark, cx));
+	phone.sync();
+	phone.tap("Try again");
+	assert_eq!(phone.page()["theme"], "dark");
+	assert_eq!(phone.page()["background_color"], "#000000ff");
 }
 
 #[test]

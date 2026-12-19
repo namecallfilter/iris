@@ -22,7 +22,7 @@ use gpui::{
 };
 
 use crate::api::TwitchClient;
-use crate::auth::{AuthStore, IntegrityPage, SavedSession};
+use crate::auth::{AuthStore, SavedSession};
 use crate::chat::ChatConnector;
 use crate::navigation::Shell;
 use crate::settings::PreferencesStore;
@@ -51,9 +51,8 @@ fn twitch_client() -> io::Result<TwitchClient> {
 /// Root view of the Iris application.
 #[derive(Debug)]
 pub struct IrisApp {
-	auth: Entity<AuthStore>,
 	shell: Entity<Shell>,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 2],
 }
 
 impl IrisApp {
@@ -67,17 +66,9 @@ impl IrisApp {
 		Self {
 			shell: cx.new(|cx| {
 				let connector = ChatConnector::new(twitch.clone());
-				Shell::new(
-					twitch,
-					auth.clone(),
-					preferences.clone(),
-					connector,
-					window,
-					cx,
-				)
+				Shell::new(twitch, auth, preferences.clone(), connector, window, cx)
 			}),
 			_subscriptions: [
-				cx.observe(&auth, |_, _, cx| cx.notify()),
 				cx.observe_window_appearance(window, |_, window, cx| {
 					ui::show_system_bar_icons(window, cx);
 				}),
@@ -90,14 +81,13 @@ impl IrisApp {
 					}
 				}),
 			],
-			auth,
 		}
 	}
 }
 
 impl Render for IrisApp {
-	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		IntegrityPage::behind(self.auth.read(cx).integrity_page(), self.shell.clone())
+	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+		self.shell.clone()
 	}
 }
 

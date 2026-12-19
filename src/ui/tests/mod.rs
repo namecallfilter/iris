@@ -7,7 +7,7 @@ use std::task::{Poll, Waker};
 use std::time::SystemTime;
 use std::{convert, future};
 
-use gpui::android::{Environment, ImageLoad, Role};
+use gpui::android::{Environment, ImageLoad, NodeId, Role};
 use gpui::components::IconButton;
 use gpui::material_symbols::ACCOUNT_CIRCLE;
 use gpui::prelude::*;
@@ -186,8 +186,13 @@ fn a_stream_card_says_who_streams_what_to_how_many() {
 	assert!(screen.has(|view| view.label == "Ann Lee, 12345 viewers"));
 	assert_eq!(
 		screen.all(|view| view.is(PropId::Clickable)),
-		screen.all(|view| view.is(PropId::LongPressable)),
-		"nothing to open, only the title to hold"
+		[] as [NodeId; 0],
+		"nothing to open"
+	);
+	assert_eq!(
+		screen.all(|view| view.is(PropId::LongPressable)).len(),
+		1,
+		"only the title to hold"
 	);
 
 	let screen = Screen::new(|_, _| StreamCard::new(channel()).without_category());
@@ -234,17 +239,18 @@ fn each_part_of_a_stream_card_opens_its_own_screen() {
 		Some(screen.parent(badge)),
 		"the badge opens the channel with its name"
 	);
-	for part in ["12.3K", "Ann Lee", "AL", "Food", "Cooking with fire"] {
+	for part in ["12.3K", "Ann Lee", "AL", "Food"] {
 		screen.tap(part);
 	}
+	assert_eq!(*log.borrow(), [
+		"stream ann_lee",
+		"channel ann_lee",
+		"channel ann_lee",
+		"category ann_lee",
+	]);
 	assert_eq!(
-		*log.borrow(),
-		[
-			"stream ann_lee",
-			"channel ann_lee",
-			"channel ann_lee",
-			"category ann_lee",
-		],
+		screen.taps("Cooking with fire"),
+		None,
 		"the title opens nothing"
 	);
 }
