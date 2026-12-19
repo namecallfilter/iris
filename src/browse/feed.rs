@@ -18,8 +18,8 @@ use crate::ui::{ListScroll, LoadState, StreamSort};
 
 /// The rows of a feed's [`ListState`] above and below those of its items.
 const FRAME_ROWS: usize = 2;
-/// How many rows before the end of the list comes into sight the next page starts to load.
-const ROWS_AHEAD: usize = 5;
+/// How many lines of the list before its end comes into sight the next page starts to load.
+const LINES_AHEAD: usize = 5;
 
 /// A list on Twitch that comes in pages.
 pub(super) trait Listing: 'static {
@@ -30,8 +30,8 @@ pub(super) trait Listing: 'static {
 	/// What the app shows of an entry.
 	type Item: 'static;
 
-	/// How many items share a row.
-	const COLUMNS: usize = 1;
+	/// How many lanes the items fill side by side, a line of them at a time.
+	const LANES: u16 = 1;
 
 	/// The request for the first page, or for the one that `cursor` leads to.
 	fn page(&self, cursor: Option<String>) -> Self::Operation;
@@ -161,10 +161,9 @@ impl<L: Listing> Feed<L> {
 		self.loading.is_some()
 	}
 
-	/// The items that share the row `row` of those of the items.
-	pub fn row(&self, row: usize) -> &[L::Item] {
-		let start = row * L::COLUMNS;
-		&self.items[start..self.items.len().min(start + L::COLUMNS)]
+	/// The item that the row `row` of those of the items shows.
+	pub fn item(&self, row: usize) -> &L::Item {
+		&self.items[row]
 	}
 
 	/// Puts `listing`, which has yet to [load](Self::load), in place of what the feed shows and of
@@ -205,7 +204,8 @@ impl<L: Listing> Feed<L> {
 
 	/// Loads the next page if the user is near the end of the items and nothing is in the way.
 	fn load_more(&mut self, cx: &mut Context<Self>) {
-		let is_near_end = self.sight_end + ROWS_AHEAD >= self.list.item_count();
+		let ahead = LINES_AHEAD * usize::from(L::LANES);
+		let is_near_end = self.sight_end + ahead >= self.list.item_count();
 		let has_failed = matches!(self.failed, Some((Part::Next, _)));
 		if is_near_end && !has_failed && !self.is_loading() && self.next_cursor.is_some() {
 			self.request(Part::Next, Source::Cache, Duration::ZERO, cx);
@@ -268,9 +268,9 @@ impl<L: Listing> Feed<L> {
 		self.load_more(cx);
 	}
 
-	/// Gives the list as many rows as the items need.
+	/// Gives the list a row for each item.
 	fn update_rows(&self) {
-		let rows = self.items.len().div_ceil(L::COLUMNS);
+		let rows = self.items.len();
 		let shown = self.list.item_count() - FRAME_ROWS;
 		let kept = rows.min(shown);
 		self.list.splice(1 + kept..1 + shown, rows - kept);

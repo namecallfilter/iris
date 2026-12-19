@@ -38,7 +38,7 @@ impl Listing for Categories {
 	type Item = BrowseCategory;
 	type Operation = TopGames;
 
-	const COLUMNS: usize = 3;
+	const LANES: u16 = 3;
 
 	fn page(&self, cursor: Option<String>) -> TopGames {
 		TopGames {

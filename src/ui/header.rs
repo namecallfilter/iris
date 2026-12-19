@@ -15,8 +15,6 @@ use gpui::{AnyElement, App, ClickEvent, ElementId, Pixels, SharedString, Window,
 use super::{color_scheme, spacing, typography};
 
 const TOGGLE: Duration = Duration::from_millis(180);
-/// The space above and below a [`PageHeader`]'s title.
-const VERTICAL_PADDING: Pixels = spacing::MD;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -77,7 +75,7 @@ impl RenderOnce for PageHeader {
 			.items_center()
 			.gap(spacing::XS)
 			.px(spacing::LG)
-			.py(VERTICAL_PADDING)
+			.py(spacing::MD)
 			.when_some(self.on_back, |header, on_back| {
 				let icon = ARROW_BACK.svg().auto_mirrored();
 				header.child(
@@ -98,15 +96,11 @@ impl RenderOnce for PageHeader {
 					.child(self.title),
 			)
 			.children(self.trailing.map(|trailing| {
-				// gpui-android cuts a touch target where its element's parent ends, so this reaches
-				// into the header's padding to leave a button room, and takes only the title's
-				// height in the layout.
 				div()
 					.flex()
 					.flex_none()
 					.items_center()
-					.h(typography::PAGE_TITLE.line_height + VERTICAL_PADDING * 2.)
-					.my(-VERTICAL_PADDING)
+					.h(typography::PAGE_TITLE.line_height)
 					.child(trailing)
 			}))
 	}
@@ -200,13 +194,7 @@ impl RenderOnce for SectionHeader {
 				.text_color(scheme.primary)
 				.on_click(on_click)
 				.child(label)
-				.child(
-					CHEVRON_RIGHT
-						.svg()
-						.auto_mirrored()
-						.size(px(18.))
-						.text_color(scheme.primary),
-				)
+				.child(CHEVRON_RIGHT.svg().auto_mirrored().size(px(18.)))
 				.into_any_element(),
 		});
 		div()

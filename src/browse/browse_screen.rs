@@ -10,7 +10,7 @@ use gpui::{AnyElement, App, Div, Entity, Pixels, ReadGlobal, WeakEntity, Window,
 use super::BrowseCallbacks;
 use super::feed::{Feed, Listing, SortedListing};
 use super::feed_list::{
-	PulledFeed, card_row, feed_list, sort_selector, stream_card, stream_skeletons,
+	LANE_GAP, PulledFeed, card_row, feed_list, sort_selector, stream_card, stream_skeletons,
 };
 use super::listings::{Categories, LiveStreams};
 use crate::api::TwitchClient;
@@ -21,7 +21,6 @@ use crate::ui::{
 };
 
 const SEARCH_FIELD_HEIGHT: Pixels = px(56.);
-const GRID_GAP: Pixels = px(10.);
 /// About as many rows of categories as fill a phone's screen.
 const GRID_SKELETON_ROWS: usize = 4;
 
@@ -176,7 +175,7 @@ impl Render for BrowseScreen {
 					self.top(self.section, categories, cx),
 					grid_skeleton,
 					"No categories found.",
-					move |categories| category_row(categories, &callbacks).into_any_element(),
+					move |category| category_tile(category, &callbacks).into_any_element(),
 					cx,
 				);
 				categories.screen(header, rows, window, cx)
@@ -188,15 +187,13 @@ impl Render for BrowseScreen {
 					self.top(self.section, channels, cx),
 					|| stream_skeletons(StreamCardSkeleton::new),
 					"No live channels found.",
-					move |channels| {
-						let cards = channels.iter().map(|channel| {
-							let callbacks = callbacks.clone();
-							let card = stream_card(channel, &callbacks);
-							card_row(card.on_open_category(move |channel, window, cx| {
-								callbacks.open_category_of(channel, window, cx);
-							}))
-						});
-						div().children(cards).into_any_element()
+					move |channel| {
+						let callbacks = callbacks.clone();
+						let card = stream_card(channel, &callbacks);
+						card_row(card.on_open_category(move |channel, window, cx| {
+							callbacks.open_category_of(channel, window, cx);
+						}))
+						.into_any_element()
 					},
 					cx,
 				);
@@ -206,32 +203,26 @@ impl Render for BrowseScreen {
 	}
 }
 
-/// A row of the grid, which has room for [`Categories::COLUMNS`] tiles.
-fn category_row(categories: &[BrowseCategory], callbacks: &BrowseCallbacks) -> Div {
-	let tiles = categories.iter().map(|category| {
-		let on_open_category = Rc::clone(&callbacks.on_open_category);
-		let opened = category.clone();
-		CategoryCard::new(category.clone(), move |_, window, cx| {
-			on_open_category(&opened, window, cx);
-		})
-		.into_any_element()
-	});
-	grid_row(tiles)
-}
-
-fn grid_row(tiles: impl Iterator<Item = AnyElement>) -> Div {
-	let tiles = tiles.map(Some).chain(iter::repeat_with(|| None));
-	div().flex().gap(GRID_GAP).pb(spacing::MD).children(
-		tiles
-			.take(Categories::COLUMNS)
-			.map(|tile| div().flex_1().min_w_0().children(tile)),
-	)
-}
-
-fn grid_skeleton() -> AnyElement {
-	let tiles = || iter::repeat_with(|| CategoryCardSkeleton.into_any_element());
+/// The tile of `category` in its lane of the grid.
+fn category_tile(category: &BrowseCategory, callbacks: &BrowseCallbacks) -> Div {
+	let on_open_category = Rc::clone(&callbacks.on_open_category);
+	let opened = category.clone();
 	div()
-		.children((0..GRID_SKELETON_ROWS).map(|_| grid_row(tiles())))
+		.pb(spacing::MD)
+		.child(CategoryCard::new(category.clone(), move |_, window, cx| {
+			on_open_category(&opened, window, cx);
+		}))
+}
+
+/// The placeholders of the first lines of the grid, which line up with its tiles.
+fn grid_skeleton() -> AnyElement {
+	let line = || {
+		let tiles = iter::repeat_with(|| div().flex_1().min_w_0().child(CategoryCardSkeleton));
+		let tiles = tiles.take(usize::from(Categories::LANES));
+		div().flex().gap(LANE_GAP).pb(spacing::MD).children(tiles)
+	};
+	div()
+		.children((0..GRID_SKELETON_ROWS).map(|_| line()))
 		.into_any_element()
 }
 

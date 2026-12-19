@@ -78,11 +78,8 @@ impl Render for CategoryStreamsScreen {
 			},
 			|| stream_skeletons(|| StreamCardSkeleton::new().without_category()),
 			format!("No live channels streaming {name}."),
-			move |channels| {
-				let cards = channels
-					.iter()
-					.map(|channel| card_row(stream_card(channel, &callbacks).without_category()));
-				div().children(cards).into_any_element()
+			move |channel| {
+				card_row(stream_card(channel, &callbacks).without_category()).into_any_element()
 			},
 			cx,
 		);

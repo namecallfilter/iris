@@ -5,18 +5,19 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::android::Role;
+use gpui::android::{Environment, Role};
 use gpui::prelude::*;
-use gpui::{App, Entity, WindowAppearance};
+use gpui::{App, Entity, WindowAppearance, px, size};
 use gpui_android_wire::{Batch, NodeKind, Op, PropId};
 use serde_json::{Value, json};
 
 use self::twitch::{Request, Twitch};
+use super::feed_list::LANE_GAP;
 use super::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
 use crate::api::TwitchClient;
 use crate::settings::{BrowsePreferences, Preferences, PreferencesStore};
 use crate::ui::tests::screen::Screen;
-use crate::ui::{BrowseCategory, StreamSort};
+use crate::ui::{BrowseCategory, StreamSort, spacing};
 
 /// Stands for the version of a list after its last splice.
 const LATEST: u32 = u32::MAX;
@@ -307,20 +308,72 @@ fn pages_of_recommended_categories_that_overlap_show_each_category_once() {
 	assert_eq!(first.variables["after"], Value::Null);
 	first.answer(&json!({"games": page(&categories(1..13), true)}));
 	phone.wait_for("1");
-	assert!(!phone.is_loading());
+	phone.look_at(0..14);
 
-	phone.look_at(0..6);
-	let list = phone.screen.list();
-	phone.screen.app.list_at_start(list, LATEST, 0..4);
+	// Four lines of tiles end within the lines that the next page loads ahead of.
 	let second = phone.request("TopGames");
 	assert_eq!(second.variables["after"], "8");
 	second.answer(&json!({"games": page(&categories(9..21), false)}));
 	phone.wait_for("13");
-	phone.look_at(0..9);
+	phone.look_at(0..22);
 
 	let names: Vec<_> = (1..21).map(|id| id.to_string()).collect();
 	let names: Vec<_> = names.iter().map(String::as_str).collect();
 	assert_eq!(phone.shown_of(&names), names);
+}
+
+#[test]
+fn the_categories_fill_three_lanes_under_what_spans_them() {
+	let mut phone = Phone::browse();
+	phone
+		.request("TopGames")
+		.answer(&json!({"games": page(&categories(1..6), false)}));
+	phone.wait_for("1");
+	phone.look_at(0..7);
+	let names = ["1", "2", "3", "4", "5"];
+	assert_eq!(phone.shown_of(&names), names);
+	let grid = phone.screen.view(phone.screen.list());
+	assert_eq!(grid.lanes, Some(3));
+	assert_eq!(grid.full_span_rows, [0, 6]);
+}
+
+#[test]
+fn the_tiles_of_a_grid_are_as_wide_as_each_other_and_line_up_with_what_spans_its_lanes() {
+	let mut phone = Phone::browse();
+	phone
+		.request("TopGames")
+		.answer(&json!({"games": page(&categories(1..4), false)}));
+	phone.wait_for("1");
+	phone.look_at(0..5);
+	let width = 412.;
+	let screen = Environment {
+		viewport_size: size(px(width), px(915.)),
+		..Environment::default()
+	};
+	let tiles = ["1", "2", "3"].map(|name| {
+		let tile = phone.screen.taps(name).unwrap();
+		phone.screen.area(&screen, tile)
+	});
+	// A frame is rounded to whole dp.
+	let near = |a: f32, b: f32| (a - b).abs() <= 1.;
+	let widths = tiles.map(|tile| tile.right - tile.left);
+	assert!(
+		widths.iter().all(|&tile| near(tile, widths[0])),
+		"{widths:?}"
+	);
+	let gaps = [
+		tiles[1].left - tiles[0].right,
+		tiles[2].left - tiles[1].right,
+	];
+	assert!(
+		gaps.iter().all(|&gap| near(gap, f32::from(LANE_GAP))),
+		"{gaps:?}"
+	);
+	let sides = [tiles[0].left, width - tiles[2].right];
+	assert!(
+		sides.iter().all(|&side| near(side, f32::from(spacing::LG))),
+		"{sides:?}"
+	);
 }
 
 #[test]
@@ -707,6 +760,23 @@ fn a_recent_search_is_searched_for_again_until_the_user_clears_them() {
 	phone.screen.tap("Clear");
 	assert!(phone.shows("Find channels and categories on Twitch."));
 	assert_eq!(phone.kept().recent_searches.queries(), [""; 0]);
+}
+
+#[test]
+fn what_is_under_the_search_bar_starts_as_far_below_it_as_its_text_makes_it_tall() {
+	let mut phone = Phone::search();
+	let header = phone.screen.only(|view| view.is(PropId::TrackedFrame));
+	let hint = (phone.screen).only(|view| view.text == "Find channels and categories on Twitch.");
+	let gaps = [1., 2.].map(|font_scale| {
+		let screen = Environment {
+			viewport_size: size(px(412.), px(915.)),
+			font_scale,
+			..Environment::default()
+		};
+		let header = phone.screen.area(&screen, header);
+		phone.screen.area(&screen, hint).top - header.bottom
+	});
+	assert_eq!(gaps[0], gaps[1]);
 }
 
 #[test]

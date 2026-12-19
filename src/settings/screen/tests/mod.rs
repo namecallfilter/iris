@@ -304,12 +304,18 @@ fn the_password_of_a_proxy_is_kept_as_a_secret_and_shown_only_to_edit_it() {
 fn the_menu_of_timestamp_formats_tells_which_is_chosen_and_closes_without_a_choice() {
 	let mut phone = unfolded();
 	phone.tap("Timestamps");
+	let selected = |phone: &Phone| {
+		(phone.screen).all(|view| view.is(PropId::Selected) && view.role == Some(Role::RadioButton))
+	};
 	for (chosen, other) in [("24-hour", "12-hour"), ("12-hour", "24-hour")] {
+		let outside = selected(&phone);
 		phone.tap("Timestamp format");
-		let selected = phone
-			.screen
-			.only(|view| view.is(PropId::Selected) && view.role == Some(Role::Button));
-		assert_ne!(phone.screen.taps(other), Some(selected), "{chosen}");
+		let in_menu: Vec<_> = selected(&phone)
+			.into_iter()
+			.filter(|node| !outside.contains(node))
+			.collect();
+		assert_eq!(in_menu.len(), 1, "{chosen}");
+		assert_ne!(in_menu[0], phone.screen.taps(other).unwrap(), "{chosen}");
 
 		let menu = phone
 			.screen

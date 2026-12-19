@@ -6,12 +6,16 @@ use gpui::android::{Bound, DrivenElement, FrameElement, SafeAreaElement, Sides};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Div, Entity, Hsla, Pixels, Window, div, linear_color_stop, linear_gradient,
-	px, relative, rgb,
+	px, rgb,
 };
 
-use super::list_scroll::HEADER_TRAVEL;
 use super::theme::is_dark;
 use super::{ListScroll, color_scheme};
+
+/// More dp than a header is ever tall. The header is drawn up by as much as it is
+/// [out of sight](ListScroll::header), which is never more than its height, so one for one up to
+/// here.
+const TALLEST_HEADER: f32 = 10_000.;
 
 /// A screen's list with the screen's header over it.
 ///
@@ -60,21 +64,29 @@ impl RenderOnce for ScrollChrome {
 		});
 		let scroll = self.scroll.read(cx);
 		let frame = scroll.header_frame();
-		let hidden = Bound::translate_y([(0., relative(0.)), (HEADER_TRAVEL, relative(-1.))]);
+		let hidden = Bound::translate_y([(0., px(0.)), (TALLEST_HEADER, px(-TALLEST_HEADER))]);
 
 		let under_header = div().w_full().h(px(22.)).bg(linear_gradient(
 			180.,
 			linear_color_stop(veil, 0.),
 			linear_color_stop(veil.alpha(0.), 1.),
 		));
+		// A padding follows a frame only in an element that is absolutely positioned or in one, so
+		// what is under the header can start below it with `pt_frame`.
 		div()
 			.relative()
 			.size_full()
-			.child(div().size_full().children(self.children))
+			.child(
+				div()
+					.absolute()
+					.top_0()
+					.left_0()
+					.size_full()
+					.children(self.children),
+			)
 			.child(
 				over_top().safe_area_padding_at(Sides::TOP).child(
 					div()
-						.translate_y_relative_to(frame.height())
 						.bind(scroll.header(), hidden)
 						.child(div().bg(veil).track_frame(&frame).child(self.header))
 						.child(under_header),
