@@ -10,10 +10,8 @@ use jiff::SignedDuration;
 
 use super::engine::{Engine, Mode};
 use super::error::PlayerError;
-use super::hls::{AdProgress, HlsSession, Quality, QualitySelection, SupportedCodecs};
-use super::host::{
-	self, AudioPlayback, DecoderMimeTypes, Presentation, Presenter, follow, log_end,
-};
+use super::hls::{AdProgress, HlsSession, Quality, QualitySelection};
+use super::host::{self, AudioPlayback, Presentation, Presenter, follow, log_end};
 use super::program::{Access, Program, ProgramSource};
 use super::watch_time::WatchTime;
 use crate::api::TwitchClient;
@@ -407,16 +405,13 @@ impl PlayerController {
 		let preferences = self.preferences.read(cx).preferences();
 		let low_latency = preferences.playback.low_latency;
 		let (client, ad_proxy) = (self.client.clone(), preferences.ad_proxy.clone());
-		let (source, mime_types) = (program.source.clone(), cx.call_host(&DecoderMimeTypes));
+		let (source, codecs) = (program.source.clone(), host::supported_codecs(cx));
 		let load = cx.spawn(async move |this, cx| {
 			let opened = async {
-				let mime_types = mime_types.await?;
 				let access = Access {
 					position,
 					client,
-					codecs: SupportedCodecs::from_decoder_mime_types(
-						mime_types.iter().map(String::as_str),
-					),
+					codecs: codecs.await?,
 					low_latency,
 					ad_proxy,
 				};

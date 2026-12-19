@@ -1,13 +1,13 @@
 use std::time::Duration;
 
 use gpui::android::{
-	AccessibleElement, Bound, CubicBezier, Drag, DragEnded, DrivenElement, DrivenValue,
-	MeasuredElement, RangeAction, Role, Timing,
+	AccessibleElement, Bound, Drag, DragEnded, DrivenElement, DrivenValue, MeasuredElement,
+	RangeAction, Role,
 };
 use gpui::components::TypeStyleExt;
 use gpui::prelude::*;
 use gpui::{
-	Axis, Bounds, Div, Entity, Hsla, Pixels, Size, Subscription, Task, Window, black, div, px,
+	App, Axis, Bounds, Div, Entity, Hsla, Pixels, Size, Subscription, Task, Window, black, div, px,
 	relative, size, white,
 };
 
@@ -30,11 +30,6 @@ pub(super) struct SeekBar {
 	player: Entity<PlayerController>,
 	/// How many seconds into the video the thumb is, which the finger moves.
 	thumb: Entity<DrivenValue>,
-	press: Entity<DrivenValue>,
-	/// The number that the thumb was last put at or that its drag last told.
-	told: f32,
-	/// Where the finger has dragged the thumb to.
-	seeking: Option<Duration>,
 	/// Where the video goes, until it is there.
 	target: Option<Target>,
 	/// How long the video is, which the player does not know while it loads the video again.
@@ -68,11 +63,7 @@ impl SeekBar {
 		cx: &mut Context<Self>,
 	) -> Self {
 		let thumb = cx.new(|cx| DrivenValue::free(0., cx));
-		let at_once = Timing::tween(Duration::ZERO, CubicBezier::LINEAR);
 		let mut this = Self {
-			press: cx.new(|cx| DrivenValue::pressed(at_once, at_once, cx)),
-			told: 0.,
-			seeking: None,
 			target: None,
 			duration: None,
 			muted: Vec::new(),
@@ -81,21 +72,10 @@ impl SeekBar {
 			_metadata: load_metadata(client, video_id, cx),
 			_subscriptions: [
 				cx.observe(&player, |this, _, cx| this.player_changed(cx)),
-				cx.observe(&thumb, |this, thumb, cx| {
-					let number = thumb.read(cx).number();
-					if number.total_cmp(&this.told).is_ne() {
-						this.told = number;
-						this.seeking = Some(seconds(number));
-						cx.notify();
-					}
-				}),
-				cx.subscribe(&thumb, |this, _, ended: &DragEnded, cx| {
-					this.seeking = None;
-					this.told = ended.number();
-					match ended {
-						DragEnded::Settled { number, .. } => this.go_to(seconds(*number), cx),
-						DragEnded::Cancelled(_) => this.follow(cx),
-					}
+				cx.observe(&thumb, |_, _, cx| cx.notify()),
+				cx.subscribe(&thumb, |this, _, ended: &DragEnded, cx| match ended {
+					DragEnded::Settled { number, .. } => this.go_to(seconds(*number), cx),
+					DragEnded::Cancelled(_) => this.follow(cx),
 				}),
 			],
 			player,
@@ -106,8 +86,14 @@ impl SeekBar {
 	}
 
 	/// Whether the user is looking for a place in the video.
-	pub const fn is_seeking(&self) -> bool {
-		self.seeking.is_some()
+	pub fn is_seeking(&self, cx: &App) -> bool {
+		self.thumb.read(cx).is_dragging()
+	}
+
+	/// Where the finger has dragged the thumb to, while it has it.
+	fn seeking(&self, cx: &App) -> Option<Duration> {
+		let thumb = self.thumb.read(cx);
+		thumb.is_dragging().then(|| seconds(thumb.number()))
 	}
 
 	/// Where the video goes, until it is there. That can take seconds, as a video with ads in it is
@@ -164,11 +150,9 @@ impl SeekBar {
 
 	/// Puts the thumb where the video is, unless the finger has it.
 	fn follow(&mut self, cx: &mut Context<Self>) {
-		let is_held = self.is_seeking() || self.press.read(cx).number() > 0.;
-		if !is_held {
-			self.told = (self.position(cx).as_secs_f32()).min(self.end());
-			let told = self.told;
-			self.thumb.update(cx, |thumb, cx| thumb.set(told, cx));
+		if !self.is_seeking(cx) {
+			let number = (self.position(cx).as_secs_f32()).min(self.end());
+			self.thumb.update(cx, |thumb, cx| thumb.set(number, cx));
 		}
 		cx.notify();
 	}
@@ -245,8 +229,8 @@ impl SeekBar {
 	}
 
 	/// The time and the picture of where the finger is.
-	fn preview(&self) -> Option<Div> {
-		let position = self.seeking?;
+	fn preview(&self, cx: &App) -> Option<Div> {
+		let position = self.seeking(cx)?;
 		let picture = self.storyboard.as_ref();
 		let picture = picture.map(|storyboard| storyboard.picture(position, PREVIEW_WIDTH));
 		let middle = self.width * self.part(position);
@@ -303,7 +287,7 @@ impl Render for SeekBar {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		// The overlay is dark in both themes, so the bar keeps the purple that reads on it.
 		let played = Hsla::from(color_scheme(window, cx).primary_fixed_dim);
-		let shown = self.seeking.unwrap_or_else(|| self.position(cx));
+		let shown = self.seeking(cx).unwrap_or_else(|| self.position(cx));
 		let length = self.duration.map_or_else(|| "--:--".to_owned(), clock);
 		let end = self.end();
 		let measured = cx.listener(|this: &mut Self, bounds: &Bounds<Pixels>, _, cx| {
@@ -334,10 +318,7 @@ impl Render for SeekBar {
 			.child(self.thumb(played))
 			.when(self.duration.is_some(), |track| {
 				let drag = Drag::position(Axis::Horizontal, &self.thumb);
-				track
-					.presses(&self.press)
-					.drag(drag.bounds(0.0..=end).presses(&self.press))
-					.on_range_action(asked)
+				track.drag(drag.bounds(0.0..=end)).on_range_action(asked)
 			})
 			.accessibility(|track| {
 				track
@@ -347,7 +328,7 @@ impl Render for SeekBar {
 					.state_description(format!("{} of {length}", clock(shown)))
 					.disabled(self.duration.is_none())
 			})
-			.children(self.preview());
+			.children(self.preview(cx));
 		let time = |text: String| {
 			div()
 				.flex_none()

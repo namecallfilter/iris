@@ -1,7 +1,6 @@
 package io.github.namecallfilter.iris
 
 import android.content.Context
-import android.media.MediaCodecList
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -14,8 +13,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import io.github.namecallfilter.gpui.GpuiHost
 import io.github.namecallfilter.gpui.GpuiPlugin
 import io.github.namecallfilter.gpui.video.VideoPlugin
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Sets up what `src/player/` needs of Media3 and Android. */
 @OptIn(UnstableApi::class)
@@ -24,9 +21,6 @@ class PlayerPlugin : GpuiPlugin {
 		Log.setLogger(RedactingLogger)
 		VideoPlugin.playerBuilder = ::playerBuilder
 		VideoPlugin.dataSourceFactory = { ResolvingDataSource.Factory(DefaultDataSource.Factory(context), ::withoutPrefetchMark) }
-		GpuiHost.registerMethod("io.github.namecallfilter.iris.decoder_mime_types") {
-			withContext(Dispatchers.Default) { decoderMimeTypes() }
-		}
 		GpuiHost.registerStream("io.github.namecallfilter.iris.audio_playback") {
 			AudioPlaybackService.run(context, checkNotNull(GpuiHost.mediaSessionToken) { "the app has no media session" })
 		}
@@ -34,17 +28,12 @@ class PlayerPlugin : GpuiPlugin {
 
 	private fun playerBuilder(context: Context): ExoPlayer.Builder {
 		val audio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+		// VideoPlugin takes the audio focus as the player's `Media::audio` says, whatever the builder has.
 		return ExoPlayer.Builder(context)
-			.setAudioAttributes(audio, /* handleAudioFocus= */ true)
-			.setHandleAudioBecomingNoisy(true)
+			.setAudioAttributes(audio, /* handleAudioFocus= */ false)
 			.setWakeMode(C.WAKE_MODE_NETWORK)
 	}
 }
-
-internal fun decoderMimeTypes(): List<String> = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-	.filterNot { it.isEncoder }
-	.flatMap { it.supportedTypes.asList() }
-	.distinct()
 
 /**
  * Keeps the segments that Twitch is still receiving out of the estimate of the bandwidth, since they load no faster than

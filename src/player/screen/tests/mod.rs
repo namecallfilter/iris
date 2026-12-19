@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use std::{any, thread};
 
 use gpui::android::{AppExt, DragEnded, RangeAction, SystemBarIcons};
-use gpui::{Bounds, Edges, Pixels, point, px, size};
+use gpui::{Bounds, Corners, Edges, Pixels, point, px, size};
 use gpui_android_wire::{DefiniteLength, NodeKind, PropId};
 use serde_json::{Value, json};
 
@@ -106,7 +106,27 @@ fn the_system_bars_have_light_icons_over_the_video_that_fills_the_screen() {
 
 #[test]
 fn the_screen_is_not_rendered_again_as_the_video_plays_on() {
-	let mut phone = Phone::watching_video();
+	let (answer, answered) = mpsc::channel::<()>();
+	let (ask, asked) = mpsc::channel::<()>();
+	let mut phone = Phone::with_twitch(move |request| {
+		if operation(request) == "VodChat" && request.body["variables"]["offsetSeconds"] == 60 {
+			// The chat loads anew for where the video plays, once the test lets it.
+			let _ = ask.send(());
+			let _ = answered.recv();
+		}
+		None
+	});
+	phone.watch(video());
+	phone.plays();
+	// The chat renders once it has loaded, so it is done before the frame that the test looks at.
+	phone.until("the chat asks for where the video plays", |_| {
+		asked.try_recv().is_ok()
+	});
+	phone.until("the chat's loading anew", |phone| {
+		phone.has("Connecting to chat")
+	});
+	drop(answer);
+	phone.until_says("No messages yet.");
 	phone.player_tells(&json!({"position_millis": 61_000}));
 	let rendered: Vec<&str> = phone.screen().app.update(|cx| {
 		let renders = cx.last_renders().iter();
@@ -308,7 +328,7 @@ fn holding_the_title_shows_it_whole_and_opens_no_channel() {
 fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
 	let mut phone = Phone::watching_stream();
 	for (cutout, from_sides) in [
-		(Edges::default(), 20.),
+		(Edges::default(), 12.),
 		(
 			Edges {
 				left: px(48.),
@@ -324,7 +344,10 @@ fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
 			52.,
 		),
 	] {
-		phone.change(|environment| environment.safe_area = cutout);
+		phone.change(|environment| {
+			environment.safe_area = cutout;
+			environment.stable_safe_area = cutout;
+		});
 		phone.turn(true);
 		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
 		let quality = phone.host.app.only(|view| view.label == "Video quality");
@@ -337,6 +360,45 @@ fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
 		);
 		phone.turn(false);
 	}
+}
+
+#[test]
+fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_hidden_bars() {
+	let mut phone = Phone::watching_stream();
+	let corners = |phone: &mut Phone| {
+		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
+		let rotate = phone.host.app.only(|view| view.label == "Exit landscape");
+		let (minimize, rotate) = (phone.area(minimize), phone.area(rotate));
+		// How far in the top left one's top left corner and the bottom right one's bottom right are.
+		[
+			(minimize.left, minimize.top),
+			(800. - (rotate.left + 48.), 400. - rotate.bottom),
+		]
+	};
+
+	phone.change(|environment| environment.display_corner_radii = Corners::all(px(64.)));
+	phone.turn(true);
+	for (x, y) in corners(&mut phone) {
+		let (from_x, from_y) = ((64. - x).max(0.), (64. - y).max(0.));
+		assert!(from_x.hypot(from_y) <= 64., "({x}, {y}) is off the screen");
+	}
+	phone.turn(false);
+
+	// The system bars are hidden over the video until a swipe shows them over it.
+	phone.change(|environment| {
+		environment.display_corner_radii = Corners::default();
+		environment.stable_safe_area = Edges {
+			top: px(24.),
+			bottom: px(16.),
+			..Edges::default()
+		};
+	});
+	phone.turn(true);
+	let [(_, top), (_, bottom)] = corners(&mut phone);
+	assert!(
+		top >= 24. && bottom >= 16.,
+		"{top} from the top, {bottom} from the bottom"
+	);
 }
 
 #[test]
@@ -372,11 +434,14 @@ fn the_seek_bar_shows_where_the_finger_is_and_moves_the_video_there() {
 	let bar = phone.tagged("seek-bar").unwrap();
 	let value = phone.host.app.view(bar).drags.expect("the bar drags");
 
+	phone.screen().app.drag_started(value);
 	phone.screen().app.value_changed(value, 600.);
-	phone.host.playback["position_millis"] = json!(600_000);
 	phone.sync();
 	assert!(phone.tagged("seek-preview").is_some());
 	assert!(phone.says("10:00"));
+	phone.player_tells(&json!({"position_millis": 61_000}));
+	assert!(phone.says("10:00"), "the thumb stays under the finger");
+	phone.host.playback["position_millis"] = json!(600_000);
 	phone.host.take_calls();
 	let ended = DragEnded::Settled {
 		snap: None,

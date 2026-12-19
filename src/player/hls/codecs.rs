@@ -8,17 +8,6 @@ pub struct SupportedCodecs {
 }
 
 impl SupportedCodecs {
-	/// Reads the MIME types of the device's decoders, as Android's `MediaCodecList` names them.
-	#[must_use]
-	pub fn from_decoder_mime_types<'a>(mime_types: impl IntoIterator<Item = &'a str>) -> Self {
-		let mut codecs = Self::default();
-		for mime_type in mime_types {
-			codecs.hevc |= mime_type.eq_ignore_ascii_case("video/hevc");
-			codecs.av1 |= mime_type.eq_ignore_ascii_case("video/av01");
-		}
-		codecs
-	}
-
 	/// The value of Usher's `supported_codecs` parameter.
 	pub(super) fn usher_parameter(self) -> &'static str {
 		match (self.hevc, self.av1) {
@@ -47,16 +36,15 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn reads_decoder_mime_types() {
-		let cases: [(&[&str], &str); 4] = [
-			(&["video/avc", "audio/mp4a-latm"], "h264"),
-			(&["VIDEO/HEVC"], "h264,h265"),
-			(&["video/av01"], "h264,av1"),
-			(&["video/hevc", "video/av01"], "h264,h265,av1"),
-		];
-		for (mime_types, parameter) in cases {
-			let codecs = SupportedCodecs::from_decoder_mime_types(mime_types.iter().copied());
-			assert_eq!(codecs.usher_parameter(), parameter);
+	fn usher_is_told_each_codec_that_the_device_decodes() {
+		for (hevc, av1, parameter) in [
+			(false, false, "h264"),
+			(true, false, "h264,h265"),
+			(false, true, "h264,av1"),
+			(true, true, "h264,h265,av1"),
+		] {
+			let codecs = SupportedCodecs { hevc, av1 };
+			assert_eq!(codecs.usher_parameter(), parameter, "{codecs:?}");
 		}
 	}
 
