@@ -10,8 +10,13 @@ use super::source::{Source, SourceEmotes};
 use super::step::Step;
 use super::user_badges::UserBadges;
 use super::{ProviderError, https_url};
+use crate::chat::parse_color;
 
 const COMMANDS: [&str; 3] = ["add_emote", "remove_emote", "follow_sets"];
+/// The flag of a modifier emote that FrankerFaceZ draws nothing of, as it only changes the emote
+/// before it.
+// https://github.com/FrankerFaceZ/FrankerFaceZ/blob/HEAD/src/modules/chat/emotes.js
+const HIDDEN: u64 = 1;
 
 /// The addresses of a picture at each scale that FrankerFaceZ has it at.
 type Scales = HashMap<String, Option<String>>;
@@ -36,6 +41,11 @@ struct Emote {
 	height: Option<u64>,
 	urls: Option<Scales>,
 	animated: Option<Scales>,
+	/// Whether it is drawn over the emote before it.
+	#[serde(default)]
+	modifier: bool,
+	#[serde(default)]
+	modifier_flags: u64,
 }
 
 /// Reads emote sets: those that every chat has if `is_global`, or else all of those of a room.
@@ -61,7 +71,9 @@ pub fn read_sets(body: &str, is_global: bool) -> Result<SourceEmotes, ProviderEr
 			};
 			let size = emote.width.zip(emote.height);
 			let size = size.and_then(|(width, height)| PictureSize::new(width, height));
-			emotes.push(ChatEmote::hosted(Provider::Ffz, token, url, size));
+			let is_zero_width = emote.modifier && emote.modifier_flags & HIDDEN == 0;
+			let emote = ChatEmote::hosted(Provider::Ffz, token, url, size);
+			emotes.push(emote.zero_width(is_zero_width));
 		}
 	}
 	Ok(SourceEmotes::new(EmoteSet::new(emotes)))
@@ -88,6 +100,7 @@ struct Badge {
 	title: Option<String>,
 	image: Option<String>,
 	urls: Option<Scales>,
+	color: Option<String>,
 }
 
 pub fn read_badges(body: &str) -> Result<UserBadges, ProviderError> {
@@ -104,7 +117,12 @@ pub fn read_badges(body: &str) -> Result<UserBadges, ProviderError> {
 		let title = badge
 			.title
 			.unwrap_or_else(|| "FrankerFaceZ badge".to_owned());
-		let place = worn.add(BadgeImage { title, url });
+		let background = badge.color.as_deref().and_then(parse_color);
+		let place = worn.add(BadgeImage {
+			title,
+			url,
+			background,
+		});
 		for login in logins {
 			worn.give(&login, place);
 		}
@@ -149,7 +167,8 @@ pub fn received(text: &str, channel_id: &str) -> Step {
 
 #[cfg(test)]
 mod tests {
-	use gpui::{px, size};
+	use gpui::android::InlineImage;
+	use gpui::{SharedUri, px, size};
 	use serde_json::{Value, json};
 
 	use super::*;
@@ -191,7 +210,9 @@ mod tests {
 		]);
 		let wide = read.emotes.find("LilZ").unwrap();
 		assert_eq!(wide.provider, Provider::Ffz);
-		assert_eq!(wide.size_at(px(20.)), size(px(40.), px(20.)));
+		let url = SharedUri::from("https://cdn.frankerfacez.com/emote/LilZ/2");
+		let image = InlineImage::new(url, size(px(40.), px(20.)));
+		assert_eq!(wide.image(px(20.), true), image);
 		assert!(
 			read_sets("{\"default_sets\": [3]}", true).is_err(),
 			"sets are needed"
@@ -219,6 +240,27 @@ mod tests {
 	}
 
 	#[test]
+	fn modifiers_are_drawn_over_the_emote_before_them_unless_they_are_hidden() {
+		let modifier = |name: &str, flags: u64| {
+			let mut emote = emote(name, 32, 32);
+			emote["modifier"] = json!(true);
+			emote["modifier_flags"] = json!(flags);
+			emote
+		};
+		let body = json!({"sets": {"9": {"emoticons": [
+			emote("face", 32, 32), modifier("hat", 0), modifier("ffzHyper", 12_289),
+		]}}});
+		let read = read_sets(&body.to_string(), /* is_global= */ false).unwrap();
+		let is_zero_width = |token| read.emotes.find(token).unwrap().is_zero_width;
+		assert!(!is_zero_width("face"));
+		assert!(is_zero_width("hat"));
+		assert!(
+			!is_zero_width("ffzHyper"),
+			"a hidden one only changes the emote"
+		);
+	}
+
+	#[test]
 	fn badges_are_kept_by_the_login_of_their_users() {
 		let body = json!({
 			"badges": [
@@ -239,6 +281,8 @@ mod tests {
 			"https://cdn.frankerfacez.com/badge/1/2",
 			"https://cdn.frankerfacez.com/badge/2/1"
 		]);
+		let backgrounds = badges.of("sirstendec").map(|badge| badge.background);
+		assert_eq!(backgrounds.collect::<Vec<_>>(), [Some(0xfa_af19), None]);
 		assert_eq!(badges.of("nightbot").next().unwrap().title, "Bot");
 		assert!(
 			read_badges("{\"badges\": []}").is_err(),

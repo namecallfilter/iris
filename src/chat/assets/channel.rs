@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use gpui::android::InlineImage;
+use gpui::{Pixels, SharedUri, rgb, size};
+
 use super::super::message::{Badge, Chatter};
 use super::emote::ChatEmote;
 use crate::api::ChannelChatAssets;
@@ -22,6 +25,19 @@ pub struct ChannelAssets {
 pub struct BadgeImage {
 	pub title: String,
 	pub url: String,
+	/// The color that it is drawn on, as `0xRRGGBB`, as FrankerFaceZ draws its badges.
+	pub background: Option<u32>,
+}
+
+impl BadgeImage {
+	/// Its picture on a line, `side` wide and high.
+	pub fn image(&self, side: Pixels) -> InlineImage {
+		let image = InlineImage::new(SharedUri::from(self.url.clone()), size(side, side));
+		match self.background {
+			Some(color) => image.background(rgb(color)),
+			None => image,
+		}
+	}
 }
 
 impl ChannelAssets {
@@ -47,6 +63,7 @@ impl From<ChannelChatAssets> for ChannelAssets {
 			let image = BadgeImage {
 				title: badge.title,
 				url: badge.image_url,
+				background: None,
 			};
 			(badge.key.into(), image)
 		});

@@ -11,13 +11,25 @@ use serde_json::json;
 use super::super::channel::{BadgeImage, EmoteSet};
 use super::super::emote::{ChatEmote, PictureSize, Provider};
 use super::client::Origins;
+use super::paint::Paint;
 use super::source::{Source, SourceEmotes};
 use super::step::{Closing, Step};
 use super::{ProviderError, at, https_url};
 
 // https://github.com/SevenTV/SevenTV/blob/main/apps/website/schema.graphql
-const BADGE_QUERY: &str = "query($id: String!) { users { userByConnection(platform: TWITCH, \
-	platformId: $id) { style { activeBadge { id name images { url mime scale frameCount } } } } } }";
+const STYLE_QUERY: &str = "query($id: String!) { users { userByConnection(platform: TWITCH, \
+	platformId: $id) { style { activeBadge { id name images { url mime scale frameCount } } \
+	activePaint { data { layers { ty { __typename \
+	... on PaintLayerTypeSingleColor { color { r g b a } } \
+	... on PaintLayerTypeLinearGradient { angle repeating stops { at color { r g b a } } } \
+	... on PaintLayerTypeImage { images { url mime scale frameCount } } } } \
+	shadows { color { r g b a } offsetX offsetY blur } } } } } } }";
+/// The flag of an emote of a set that is drawn over the emote before it.
+// https://github.com/SevenTV/API/blob/HEAD/data/model/emote-set.model.go
+const ACTIVE_ZERO_WIDTH: u64 = 1;
+/// The flag of an emote that is drawn over the emote before it in every set.
+// https://github.com/SevenTV/Extension/blob/HEAD/src/types/app.d.ts
+const ZERO_WIDTH: u64 = 1 << 8;
 /// What [`Closing`] the codes of a closed connection call for, which 7TV gives with its last
 /// message. Those that are not here call for another as soon as usual.
 const CLOSINGS: [(u32, Closing); 10] = [
@@ -61,12 +73,16 @@ struct EmoteSetJson {
 #[derive(Deserialize)]
 struct ActiveEmote {
 	name: Option<String>,
+	#[serde(default)]
+	flags: u64,
 	data: Option<EmoteData>,
 }
 
 #[derive(Deserialize)]
 struct EmoteData {
 	host: Option<Host>,
+	#[serde(default)]
+	flags: u64,
 }
 
 #[derive(Deserialize)]
@@ -113,7 +129,9 @@ fn emotes(set: EmoteSetJson, owner: Option<Account>) -> SourceEmotes {
 	let emotes = set.emotes.unwrap_or_default().into_iter();
 	let emotes = emotes.filter_map(|emote| {
 		let token = emote.name.filter(|name| !name.is_empty())?;
-		let host = emote.data?.host?;
+		let data = emote.data?;
+		let is_zero_width = emote.flags & ACTIVE_ZERO_WIDTH != 0 || data.flags & ZERO_WIDTH != 0;
+		let host = data.host?;
 		let base = https_url(host.url.as_deref()?)?;
 		let is_drawable = |file: &&File| {
 			let name = file.name.to_ascii_lowercase();
@@ -125,7 +143,8 @@ fn emotes(set: EmoteSetJson, owner: Option<Account>) -> SourceEmotes {
 			.or_else(|| host.files.iter().find(is_drawable))?;
 		let size = PictureSize::new(file.width?, file.height?);
 		let url = format!("{base}/{}", file.name);
-		Some(ChatEmote::hosted(Provider::SevenTv, token, url, size))
+		let emote = ChatEmote::hosted(Provider::SevenTv, token, url, size);
+		Some(emote.zero_width(is_zero_width))
 	});
 	let topics = set.id.map(Topic::EmoteSet).into_iter();
 	let topics = topics.chain(owner.map(|owner| Topic::User(owner.id)));
@@ -135,15 +154,22 @@ fn emotes(set: EmoteSetJson, owner: Option<Account>) -> SourceEmotes {
 	}
 }
 
-pub fn badge_url(origins: &Origins) -> Url {
+/// What 7TV has a user wear.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cosmetics {
+	pub badge: Option<BadgeImage>,
+	pub paint: Option<Paint>,
+}
+
+pub fn cosmetics_url(origins: &Origins) -> Url {
 	at(&origins.seven_tv, &["v4", "gql"])
 }
 
-/// Asks for the badges of the Twitch users `user_ids` in one request.
-pub fn badge_request(user_ids: &[String]) -> String {
+/// Asks for the cosmetics of the Twitch users `user_ids` in one request.
+pub fn cosmetics_request(user_ids: &[String]) -> String {
 	let queries = user_ids
 		.iter()
-		.map(|id| json!({"query": BADGE_QUERY, "variables": {"id": id}}));
+		.map(|id| json!({"query": STYLE_QUERY, "variables": {"id": id}}));
 	serde_json::Value::from_iter(queries).to_string()
 }
 
@@ -173,6 +199,8 @@ struct StyledUser {
 struct Style {
 	#[serde(rename = "activeBadge")]
 	active_badge: Option<Badge>,
+	#[serde(rename = "activePaint")]
+	active_paint: Option<Paint>,
 }
 
 #[derive(Deserialize)]
@@ -191,9 +219,9 @@ struct BadgeFile {
 	frame_count: Option<u32>,
 }
 
-/// Reads the answer to [`badge_request`] for `count` users: the badge of each that has one, in the
-/// order that they were asked for.
-pub fn read_badges(body: &str, count: usize) -> Result<Vec<Option<BadgeImage>>, ProviderError> {
+/// Reads the answer to [`cosmetics_request`] for `count` users: the cosmetics of each, in the order
+/// that they were asked for.
+pub fn read_cosmetics(body: &str, count: usize) -> Result<Vec<Cosmetics>, ProviderError> {
 	let answers: Vec<BadgeAnswer> = serde_json::from_str(body)?;
 	if answers.len() != count {
 		return Err(ProviderError::Incomplete);
@@ -203,8 +231,11 @@ pub fn read_badges(body: &str, count: usize) -> Result<Vec<Option<BadgeImage>>, 
 		.map(|answer| {
 			let data = answer.data.filter(|_| answer.errors.is_none());
 			let user = data.ok_or(ProviderError::Incomplete)?.users.user;
-			let badge = user.and_then(|user| user.style?.active_badge);
-			Ok(badge.and_then(badge_image))
+			let style = user.and_then(|user| user.style);
+			Ok(style.map_or_else(Cosmetics::default, |style| Cosmetics {
+				badge: style.active_badge.and_then(badge_image),
+				paint: style.active_paint,
+			}))
 		})
 		.collect()
 }
@@ -227,6 +258,7 @@ fn badge_image(badge: Badge) -> Option<BadgeImage> {
 	Some(BadgeImage {
 		title: badge.name.unwrap_or_else(|| "7TV badge".to_owned()),
 		url: https_url(&file.url)?,
+		background: None,
 	})
 }
 
@@ -322,6 +354,8 @@ fn jitter() -> Duration {
 
 #[cfg(test)]
 mod tests {
+	use gpui::android::InlineImage;
+	use gpui::{SharedUri, px, size};
 	use serde_json::Value;
 
 	use super::*;
@@ -363,11 +397,24 @@ mod tests {
 		]);
 		let wide = read.emotes.find("wideHi").unwrap();
 		assert_eq!(wide.provider, Provider::SevenTv);
-		assert_eq!(
-			wide.size_at(gpui::px(32.)),
-			gpui::size(gpui::px(112.), gpui::px(32.))
-		);
+		let url = SharedUri::from("https://cdn.7tv.app/emote/w/2x.webp");
+		let image = InlineImage::new(url, size(px(112.), px(32.)));
+		assert_eq!(wide.image(px(32.), true), image);
 		assert_eq!(read.topics, [Topic::EmoteSet("global-set".to_owned())]);
+	}
+
+	#[test]
+	fn an_emote_that_7tv_flags_as_zero_width_is_drawn_over_the_one_before_it() {
+		let files = [file("2x.webp", 32, 32)];
+		let mut in_set = emote("inSet", "s", &files);
+		in_set["flags"] = json!(ACTIVE_ZERO_WIDTH);
+		let mut always = emote("always", "a", &files);
+		always["data"]["flags"] = json!(ZERO_WIDTH);
+		let set = json!({"id": "set", "emotes": [in_set, always, emote("face", "f", &files)]});
+		let read = read_global(&set.to_string()).unwrap();
+		let is_zero_width = |token| read.emotes.find(token).unwrap().is_zero_width;
+		assert!(is_zero_width("inSet") && is_zero_width("always"));
+		assert!(!is_zero_width("face"));
 	}
 
 	#[test]
@@ -398,16 +445,21 @@ mod tests {
 		json!({"url": format!("//cdn.7tv.app/badge/{mime}/{scale}/{frames}"), "mime": mime, "scale": scale, "frameCount": frames})
 	}
 
+	fn style_answer(style: &Value) -> Value {
+		json!({"data": {"users": {"userByConnection": {"style": style}}}})
+	}
+
 	fn badge_answer(images: &[Value]) -> Value {
 		let badge = json!({"id": "b", "name": "Subscriber", "images": images});
-		json!({"data": {"users": {"userByConnection": {"style": {"activeBadge": badge}}}}})
+		style_answer(&json!({"activeBadge": badge, "activePaint": null}))
 	}
 
 	#[test]
 	fn a_badge_is_animated_and_twice_as_large_where_it_can_be() {
 		let url = |images: &[Value]| {
 			let body = Value::from(vec![badge_answer(images)]).to_string();
-			read_badges(&body, 1).unwrap()[0].clone().unwrap().url
+			let cosmetics = read_cosmetics(&body, 1).unwrap().remove(0);
+			cosmetics.badge.unwrap().url
 		};
 		let webp = |scale, frames| image("image/webp", scale, frames);
 		let gif = |scale, frames| image("image/gif", scale, frames);
@@ -427,29 +479,39 @@ mod tests {
 	}
 
 	#[test]
-	fn the_badges_of_users_come_in_the_order_they_were_asked_for() {
-		let request: Value =
-			serde_json::from_str(&badge_request(&["1".to_owned(), "2".to_owned()])).unwrap();
+	fn the_cosmetics_of_users_come_in_the_order_they_were_asked_for() {
+		let request = cosmetics_request(&["1".to_owned(), "2".to_owned()]);
+		let request: Value = serde_json::from_str(&request).unwrap();
 		assert_eq!(request[1]["variables"]["id"], "2");
-		assert!(
-			request[0]["query"]
-				.as_str()
-				.unwrap()
-				.contains("activeBadge")
-		);
+		let query = request[0]["query"].as_str().unwrap();
+		assert!(query.contains("activeBadge") && query.contains("activePaint"));
 
 		let without_account = json!({"data": {"users": {"userByConnection": null}}});
-		let body = json!([badge_answer(&[image("image/webp", 2, 1)]), without_account]);
-		let badges = read_badges(&body.to_string(), 2).unwrap();
-		assert_eq!(badges[0].as_ref().unwrap().title, "Subscriber");
-		assert_eq!(badges[1], None);
+		let stop = |at: f32| json!({"at": at, "color": {"r": 255, "g": 0, "b": 0, "a": 255}});
+		let gradient = json!({
+			"__typename": "PaintLayerTypeLinearGradient", "angle": 45, "repeating": false,
+			"stops": [stop(0.), stop(1.)],
+		});
+		let paint = json!({"data": {"layers": [{"ty": gradient}], "shadows": []}});
+		let painted = style_answer(&json!({"activeBadge": null, "activePaint": paint}));
+		let body = json!([
+			badge_answer(&[image("image/webp", 2, 1)]),
+			without_account,
+			painted
+		]);
+		let cosmetics = read_cosmetics(&body.to_string(), 3).unwrap();
+		assert_eq!(cosmetics[0].badge.as_ref().unwrap().title, "Subscriber");
+		assert_eq!(cosmetics[0].paint, None);
+		assert_eq!(cosmetics[1], Cosmetics::default());
+		assert_eq!(cosmetics[2].badge, None);
+		assert!(cosmetics[2].paint.is_some());
 
 		assert!(matches!(
-			read_badges(&body.to_string(), 3),
+			read_cosmetics(&body.to_string(), 4),
 			Err(ProviderError::Incomplete)
 		));
 		let failed = json!([{"data": null, "errors": [{"message": "rate limited"}]}]);
-		assert!(read_badges(&failed.to_string(), 1).is_err());
+		assert!(read_cosmetics(&failed.to_string(), 1).is_err());
 	}
 
 	fn subscriptions() -> Vec<Subscription> {

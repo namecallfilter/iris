@@ -5,6 +5,7 @@ mod bttv;
 mod client;
 mod ffz;
 mod live;
+mod paint;
 mod seven_tv;
 mod source;
 mod step;
@@ -13,8 +14,9 @@ mod user_badges;
 pub use client::Providers;
 pub(super) use client::{ProviderClient, ProviderError};
 pub(super) use live::LiveServer;
+pub(super) use paint::Paint;
 use reqwest::Url;
-pub(super) use seven_tv::Subscription;
+pub(super) use seven_tv::{Cosmetics, Subscription};
 pub(super) use source::{Source, SourceEmotes};
 pub(super) use user_badges::{BadgeList, UserBadges};
 

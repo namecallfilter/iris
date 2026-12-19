@@ -1,15 +1,18 @@
-//! The emotes and badges of 7TV, BetterTTV and FrankerFaceZ.
+//! The emotes, badges and paints of 7TV, BetterTTV and FrankerFaceZ.
 
+use gpui_android_wire::TextPaintKind;
 use serde_json::{Value, json};
 
 use super::room::{Room, wait};
-use super::screen::{Screen, View};
+use super::screen::{Painted, Screen, View};
 use crate::api::test_server::{Reply, Request};
 
 const WIDE: &str = "https://cdn.7tv.app/emote/w1/2x.webp";
 const CAT: &str = "https://cdn.betterttv.net/emote/b1/2x";
 const LIL_Z: &str = "https://cdn.frankerfacez.com/emote/1/2";
 const KAPPA: &str = "https://static-cdn.jtvnw.net/emoticons/v2/25/default/light/2.0";
+const PAINT: &str = "https://cdn.7tv.app/paint/p/2x.webp";
+const PLAYING_PAINT: &str = "https://cdn.7tv.app/paint/p/2x_animated.webp";
 
 fn seven_tv_emote(name: &str, id: &str, width: u32, height: u32) -> Value {
 	let file = json!({"name": "2x.webp", "width": width, "height": height});
@@ -22,16 +25,26 @@ fn ffz_emote(name: &str, id: u32, width: u32, height: u32) -> Value {
 	json!({"id": id, "name": name, "width": width, "height": height, "urls": {"2": url}})
 }
 
-/// The badge of 7TV that the Twitch user `id` wears, if any.
-fn seven_tv_badge(id: &Value) -> Value {
-	let badge = (id == "5").then(|| {
-		let image = json!({
-			"url": "https://cdn.7tv.app/badge/s/2x.webp", "mime": "image/webp", "scale": 2,
-			"frameCount": 1,
-		});
-		json!({"activeBadge": {"id": "s", "name": "7TV Subscriber", "images": [image]}})
+/// What 7TV has the Twitch user `id` wear: Bob has a badge, and a paint that plays and casts a
+/// shadow.
+fn seven_tv_style(id: &Value) -> Value {
+	let style = (id == "5").then(|| {
+		let picture = |url: &str, frames: u32| {
+			json!({"url": url, "mime": "image/webp", "scale": 2, "frameCount": frames})
+		};
+		let badge = picture("https://cdn.7tv.app/badge/s/2x.webp", 1);
+		let layer = json!({"ty": {
+			"__typename": "PaintLayerTypeImage",
+			"images": [picture(PAINT, 1), picture(PLAYING_PAINT, 24)],
+		}});
+		let black = json!({"r": 0, "g": 0, "b": 0, "a": 255});
+		let shadow = json!({"color": black, "offsetX": 0, "offsetY": 1, "blur": 2});
+		json!({
+			"activeBadge": {"id": "s", "name": "7TV Subscriber", "images": [badge]},
+			"activePaint": {"data": {"layers": [layer], "shadows": [shadow]}},
+		})
 	});
-	let user = badge.map(|style| json!({"style": style}));
+	let user = style.map(|style| json!({"style": style}));
 	json!({"data": {"users": {"userByConnection": user}}})
 }
 
@@ -43,17 +56,23 @@ fn providers(request: &Request) -> Option<Reply> {
 			"emote_set": {"id": "seven-set", "emotes": [
 				seven_tv_emote("wideEmote", "w1", 112, 32),
 				seven_tv_emote("dup", "d7", 32, 32),
+				zero_width(seven_tv_emote("sevenHat", "h7", 32, 16), "flags", 1),
 			]},
 		}),
 		"/7tv/v3/emote-sets/global" => {
 			json!({"id": "global", "emotes": [seven_tv_emote("globalSeven", "g7", 32, 32)]})
 		}
-		"/bttv/3/cached/emotes/global" => {
-			json!([{"id": "b1", "code": "catJAM"}, {"id": "b2", "code": "dup"}])
-		}
+		"/bttv/3/cached/emotes/global" => json!([
+			{"id": "b1", "code": "catJAM"},
+			{"id": "b2", "code": "dup"},
+			{"id": "b3", "code": "cvMask"},
+		]),
 		"/ffz/v1/set/global" => json!({
 			"default_sets": [3],
-			"sets": {"3": {"emoticons": [ffz_emote("LilZ", 1, 64, 32)]}},
+			"sets": {"3": {"emoticons": [
+				ffz_emote("LilZ", 1, 64, 32),
+				zero_width(ffz_emote("ffzHat", 4, 32, 32), "modifier", true),
+			]}},
 		}),
 		"/ffz/v1/room/channel" => {
 			json!({"sets": {"9": {"emoticons": [ffz_emote("dup", 9, 32, 32)]}}})
@@ -63,18 +82,24 @@ fn providers(request: &Request) -> Option<Reply> {
 			"badge": {"description": "BetterTTV Pro", "svg": "https://cdn.betterttv.net/badges/pro.svg"},
 		}]),
 		"/ffz/v1/badges" => json!({
-			"badges": [{"id": 2, "title": "FFZ Supporter", "image": "https://cdn.frankerfacez.com/badge/2/1"}],
+			"badges": [{"id": 2, "title": "FFZ Supporter", "color": "#755000", "image": "https://cdn.frankerfacez.com/badge/2/1"}],
 			"users": {"2": ["bob"]},
 		}),
 		"/7tv/v4/gql" => {
 			let queries = request.body.as_array()?.iter();
 			queries
-				.map(|query| seven_tv_badge(&query["variables"]["id"]))
+				.map(|query| seven_tv_style(&query["variables"]["id"]))
 				.collect()
 		}
 		_ => return None,
 	};
 	Some(Reply::Body(body.to_string()))
+}
+
+/// `emote` with `flag` set to `value`, which has its provider draw it over the emote before it.
+fn zero_width(mut emote: Value, flag: &str, value: impl Into<Value>) -> Value {
+	emote[flag] = value.into();
+	emote
 }
 
 /// The line of the message of Bob that says `text`, after his badges.
@@ -91,12 +116,12 @@ fn opened() -> Room {
 }
 
 /// Has Bob write `text`, with Kappa where `tags` say, and waits until its `count` images are
-/// drawn.
+/// drawn after his three badges.
 fn receive(room: &mut Room, tags: &str, text: &str, count: usize) {
 	room.send_line("1", &format!("display-name=Bob;{tags}"), text);
 	room.screen.until(|screen| {
 		let images = line(screen, text).map(|line| line.images().len());
-		images == Some(count + 2)
+		images == Some(count + 3)
 	});
 }
 
@@ -106,15 +131,42 @@ fn emotes_of_every_provider_keep_their_shape_beside_those_of_twitch() {
 	let text = "wideEmote catJAM LilZ Kappa";
 	receive(&mut room, "emotes=25:22-26", text, 4);
 	let line = line(&room.screen, text).unwrap();
-	assert_eq!(line.images()[2..], [
+	assert_eq!(line.images()[3..], [
 		("wideEmote".to_owned(), WIDE),
 		("catJAM".to_owned(), CAT),
 		("LilZ".to_owned(), LIL_Z),
 		("Kappa".to_owned(), KAPPA),
 	]);
-	let sizes = line.image_sizes().into_iter().skip(2);
-	let ratios: Vec<f32> = sizes.map(|[width, height]| width / height).collect();
-	assert_eq!(ratios, [3.5, 1., 2., 1.]);
+	let images = line.text_images().into_iter().skip(3);
+	let ratios: Vec<_> =
+		(images.map(|(_, image)| image.width.map(|width| width / image.height))).collect();
+	assert_eq!(
+		ratios,
+		[Some(3.5), None, Some(2.), Some(1.)],
+		"BetterTTV doesn't say how wide its emotes are, so they are as wide as their pictures"
+	);
+}
+
+#[test]
+fn zero_width_emotes_of_each_provider_are_drawn_over_the_emote_before_them() {
+	let mut room = opened();
+	let text = "catJAM sevenHat  cvMask ffzHat LilZ hi cvMask";
+	receive(&mut room, "", text, 6);
+	let line = line(&room.screen, text).unwrap();
+	let images = line.text_images().into_iter().skip(3);
+	let drawn: Vec<_> = (images.map(|(part, image)| (part, image.overlay))).collect();
+	assert_eq!(drawn, [
+		("catJAM".to_owned(), false),
+		(" sevenHat".to_owned(), true),
+		("  cvMask".to_owned(), true),
+		(" ffzHat".to_owned(), true),
+		("LilZ".to_owned(), false),
+		("cvMask".to_owned(), true),
+	]);
+	assert!(
+		line.text.ends_with("LilZ hi cvMask"),
+		"one that follows no emote keeps the space before it"
+	);
 }
 
 #[test]
@@ -150,10 +202,10 @@ fn the_emote_of_the_closest_provider_wins_and_each_can_be_turned_off() {
 }
 
 #[test]
-fn badges_of_other_providers_follow_those_of_twitch_unless_they_are_svg() {
+fn badges_of_other_providers_follow_those_of_twitch() {
 	let mut room = opened();
 	room.send_line("1", "display-name=Bob;badges=vip/1", "hi");
-	let text = "VIP 7TV Subscriber FFZ Supporter Bob: hi";
+	let text = "VIP 7TV Subscriber BetterTTV Pro FFZ Supporter Bob: hi";
 	room.screen.until(|screen| screen.says(text));
 	let row = room.screen.view_that_says(text).unwrap();
 	assert_eq!(row.images(), [
@@ -163,19 +215,57 @@ fn badges_of_other_providers_follow_those_of_twitch_unless_they_are_svg() {
 			"https://cdn.7tv.app/badge/s/2x.webp"
 		),
 		(
+			"BetterTTV Pro".to_owned(),
+			"https://cdn.betterttv.net/badges/pro.svg"
+		),
+		(
 			"FFZ Supporter".to_owned(),
 			"https://cdn.frankerfacez.com/badge/2/1"
 		),
 	]);
+	let backgrounds: Vec<_> = (row.text_images().into_iter())
+		.map(|(_, image)| image.background)
+		.collect();
+	assert_eq!(
+		backgrounds,
+		[None, None, None, Some(0x7550_00ff)],
+		"FrankerFaceZ draws its badges on their color"
+	);
 
 	room.prefer(|chat| chat.seven_tv_badges = false);
-	assert!(room.screen.says("VIP FFZ Supporter Bob: hi"));
+	assert!(room.screen.says("VIP BetterTTV Pro FFZ Supporter Bob: hi"));
 	room.prefer(|chat| {
 		chat.seven_tv_badges = true;
+		chat.bttv_badges = false;
 		chat.ffz_badges = false;
 		chat.twitch_badges = false;
 	});
 	assert!(room.screen.says("7TV Subscriber Bob: hi"));
+}
+
+#[test]
+fn the_name_of_a_user_who_wears_a_7tv_paint_is_filled_with_it() {
+	let mut room = opened();
+	receive(&mut room, "", "hi", 0);
+	let painted = |room: &Room| {
+		let line = line(&room.screen, "hi").unwrap();
+		let painted = line.painted().into_iter();
+		painted
+			.map(|(part, painted)| (part, painted.clone()))
+			.collect::<Vec<_>>()
+	};
+	let name = |source: &str| {
+		vec![("Bob".to_owned(), Painted {
+			paint: Some(TextPaintKind::Image),
+			source: source.to_owned(),
+			shadows: 1,
+		})]
+	};
+	assert_eq!(painted(&room), name(PLAYING_PAINT));
+	room.prefer(|chat| chat.animated_paints = false);
+	assert_eq!(painted(&room), name(PAINT), "the paint stands still");
+	room.prefer(|chat| chat.seven_tv_paints = false);
+	assert_eq!(painted(&room), []);
 }
 
 #[test]

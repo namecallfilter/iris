@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::android::{InlineImage, StyledTextExt};
-use gpui::{ElementId, HighlightStyle, InteractiveText, Pixels, SharedUri, Size, StyledText};
+use gpui::{ElementId, HighlightStyle, InteractiveText, StyledText};
 
 use super::handlers::Handlers;
 
@@ -42,13 +42,18 @@ impl RichText {
 		self.targets.push((start..self.text.len(), target));
 	}
 
-	/// Adds the picture at `url`, which a screen reader reads as `description`.
-	pub fn push_image(&mut self, description: &str, url: String, size: Size<Pixels>) {
+	/// Adds `image`, which a screen reader reads as `description`.
+	pub fn push_image(&mut self, description: &str, image: InlineImage) {
 		let range = self.append(description);
 		if !range.is_empty() {
-			let image = InlineImage::new(SharedUri::from(url), size);
 			self.images.push((range, image));
 		}
+	}
+
+	/// Whether a picture is the last thing in the text.
+	pub fn ends_with_image(&self) -> bool {
+		let last = self.images.last();
+		last.is_some_and(|(range, _)| range.end == self.text.len())
 	}
 
 	fn append(&mut self, text: &str) -> Range<usize> {

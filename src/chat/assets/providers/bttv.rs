@@ -13,6 +13,18 @@ use super::user_badges::UserBadges;
 use super::{ProviderError, https_url};
 
 const EVENTS: [&str; 3] = ["emote_create", "emote_update", "emote_delete"];
+/// The emotes that are drawn over the emote before them. BetterTTV doesn't say which they are.
+// https://github.com/Chatterino/chatterino2/blob/HEAD/src/providers/bttv/BttvEmotes.cpp
+const ZERO_WIDTH: [&str; 8] = [
+	"SoSnowy",
+	"IceCold",
+	"SantaHat",
+	"TopHat",
+	"ReinDeer",
+	"CandyCane",
+	"cvMask",
+	"cvHazmat",
+];
 
 #[derive(Deserialize)]
 struct Emote {
@@ -49,7 +61,8 @@ fn emote_set(emotes: impl IntoIterator<Item = Emote>) -> SourceEmotes {
 	let emotes = emotes.into_iter().map(|emote| {
 		// BetterTTV doesn't say how large its emotes are.
 		let url = format!("https://cdn.betterttv.net/emote/{}/2x", emote.id);
-		ChatEmote::hosted(Provider::Bttv, emote.code, url, None)
+		let is_zero_width = ZERO_WIDTH.contains(&emote.code.as_str());
+		ChatEmote::hosted(Provider::Bttv, emote.code, url, None).zero_width(is_zero_width)
 	});
 	SourceEmotes::new(EmoteSet::new(emotes.collect()))
 }
@@ -79,9 +92,13 @@ pub fn read_badges(body: &str) -> Result<UserBadges, ProviderError> {
 		};
 		let title = badge.description;
 		let title = title.unwrap_or_else(|| "BetterTTV badge".to_owned());
-		let place = *places
-			.entry(url.clone())
-			.or_insert_with(|| badges.add(BadgeImage { title, url }));
+		let place = *places.entry(url.clone()).or_insert_with(|| {
+			badges.add(BadgeImage {
+				title,
+				url,
+				background: None,
+			})
+		});
 		badges.give(&user.name, place);
 	}
 	Ok(badges)
@@ -147,6 +164,19 @@ mod tests {
 	}
 
 	#[test]
+	fn the_masks_and_hats_are_drawn_over_the_emote_before_them() {
+		let body = json!([
+			emote("m", "cvMask"),
+			emote("k", "KEKW"),
+			emote("h", "TopHat")
+		]);
+		let read = read_global(&body.to_string()).unwrap();
+		let is_zero_width = |token| read.emotes.find(token).unwrap().is_zero_width;
+		assert!(is_zero_width("cvMask") && is_zero_width("TopHat"));
+		assert!(!is_zero_width("KEKW"));
+	}
+
+	#[test]
 	fn a_channel_has_its_own_emotes_and_those_it_shares() {
 		let body = json!({
 			"id": "x", "bots": [],
@@ -182,6 +212,7 @@ mod tests {
 		assert_eq!(night, [&BadgeImage {
 			title: "BetterTTV Developer".to_owned(),
 			url: "https://cdn.betterttv.net/badges/developer.svg".to_owned(),
+			background: None,
 		}]);
 		assert_eq!(badges.of("day").count(), 1);
 		assert_eq!(badges.of("noon").count(), 0);
