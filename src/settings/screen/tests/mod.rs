@@ -1,3 +1,4 @@
+mod ad_proxy;
 mod phone;
 
 use std::cell::RefCell;
@@ -292,59 +293,11 @@ fn the_password_of_a_proxy_is_kept_as_a_secret_and_shown_only_to_edit_it() {
 	};
 	assert!(!shown(&phone));
 
-	phone.tap("Main proxy options");
-	phone.tap("Edit");
+	phone.tap("Edit Main proxy");
 	assert!(phone.has(urls[0]));
 	phone.tap("Cancel");
 	assert!(!phone.is_covered());
 	assert!(!shown(&phone));
-}
-
-#[test]
-fn the_proxies_are_edited_moved_and_removed() {
-	let mut phone = Phone::new();
-	for url in ["http://a.example", "http://b.example", "http://c.example"] {
-		add(&mut phone, url);
-	}
-
-	phone.tap("Main proxy options");
-	assert!(phone.screen.taps("Move up").is_none());
-	phone.tap("Move down");
-	assert_eq!(proxies(&phone), ["b.example", "a.example", "c.example"]);
-
-	phone.tap("Fallback 2 proxy options");
-	assert!(phone.screen.taps("Move down").is_none());
-	phone.tap("Move up");
-	assert_eq!(proxies(&phone), ["b.example", "c.example", "a.example"]);
-
-	phone.tap("Fallback 1 proxy options");
-	phone.tap("Edit");
-	phone.type_text("http://a.example");
-	phone.tap("Save");
-	assert!(phone.has(DUPLICATE));
-	phone.type_text("http://d.example:3128");
-	phone.tap("Save");
-	assert_eq!(proxies(&phone), [
-		"b.example",
-		"d.example:3128",
-		"a.example"
-	]);
-
-	phone.tap("Main proxy options");
-	phone.tap("Remove");
-	let mut phone = phone.restart();
-	assert_eq!(proxies(&phone), ["d.example:3128", "a.example"]);
-
-	phone.tap("Main proxy options");
-	phone.tap("Edit");
-	phone.tap("Save");
-	assert!(!phone.is_covered(), "a proxy is no duplicate of itself");
-	for _ in 0..2 {
-		phone.tap("Main proxy options");
-		phone.tap("Remove");
-	}
-	assert!(phone.has(NO_PROXIES));
-	assert_eq!(phone.kept_secret()["urls"], json!([]));
 }
 
 #[test]

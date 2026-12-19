@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -285,16 +286,19 @@ class AppTest {
 			scroll(Direction.DOWN)
 			assertEquals(listOf("one.example:8080", "two.example:8080"), proxies())
 
-			click(By.desc("Fallback 1 proxy options"))
-			click(By.text("Move up"))
-			awaitGone(By.text("Move up"))
-			assertEquals(listOf("two.example:8080", "one.example:8080"), proxies())
+			// The handle lifts its row as the finger goes down on it, so a swipe from it, with no long press as
+			// `UiDevice.drag` makes, moves the row rather than scrolling the list.
+			val delete = await(By.desc("Delete Fallback 1 proxy")).visibleBounds
+			val handle = delete.right + (24 * instrumentation.targetContext.resources.displayMetrics.density).toInt()
+			device.swipe(handle, delete.centerY(), handle, await(By.text("Main")).visibleBounds.top, 50)
+			awaitProxies("two.example:8080", "one.example:8080")
 
-			repeat(2) {
-				click(By.desc("Main proxy options"))
-				click(By.text("Remove"))
-				awaitGone(By.text("Remove"))
-			}
+			moveWithAccessibility("two.example:8080", "Move down")
+			awaitProxies("one.example:8080", "two.example:8080")
+
+			click(By.desc("Delete Main proxy"))
+			awaitProxies("two.example:8080")
+			click(By.desc("Delete Main proxy"))
 			await(By.text("Add at least one HTTP proxy."))
 			scroll(Direction.UP)
 			selectTab("Live")
@@ -449,6 +453,25 @@ class AppTest {
 
 	/** The addresses in the list of proxies, from the top. */
 	private fun proxies() = device.findObjects(By.text(Pattern.compile("\\w+\\.example:8080"))).sortedBy { it.visibleBounds.top }.map { it.text }
+
+	private fun awaitProxies(vararg addresses: String) =
+		assertTrue("the proxies are ${addresses.toList()}", device.wait({ proxies() == addresses.toList() }, TIMEOUT))
+
+	/** Moves the proxy at `address` with the action labelled `move` of the view around it that accessibility services are offered it on. */
+	private fun moveWithAccessibility(address: String, move: String) {
+		device.waitForIdle()
+		val root = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow) { "a window is active" }
+		val shown = checkNotNull(saying(root, address)) { "$address is shown" }
+		val (view, action) = checkNotNull(
+			generateSequence(shown, AccessibilityNodeInfo::getParent)
+				.firstNotNullOfOrNull { view -> view.actionList.firstOrNull { it.label == move }?.let { view to it } },
+		) { "accessibility services are offered to $move $address" }
+		assertTrue("$move $address", view.performAction(action.id))
+	}
+
+	// `findAccessibilityNodeInfosByText` finds only views that match `View.findViewsWithText`, which the host's do not.
+	private fun saying(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? =
+		if (node.text?.toString() == text) node else (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let { saying(it, text) } }
 
 	private fun link(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 		.addCategory(Intent.CATEGORY_BROWSABLE)
