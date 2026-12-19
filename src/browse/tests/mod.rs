@@ -12,7 +12,7 @@ use gpui_android_wire::{Batch, NodeKind, Op, PropId};
 use serde_json::{Value, json};
 
 use self::twitch::{Request, Twitch};
-use super::feed_list::{LANE_GAP, lane_sides};
+use super::feed_list::LANE_GAP;
 use super::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
 use crate::api::TwitchClient;
 use crate::settings::{BrowsePreferences, Preferences, PreferencesStore};
@@ -339,25 +339,41 @@ fn the_categories_fill_three_lanes_under_what_spans_them() {
 
 #[test]
 fn the_tiles_of_a_grid_are_as_wide_as_each_other_and_line_up_with_what_spans_its_lanes() {
-	let near = |a: f32, b: f32| (a - b).abs() < 0.001;
-	let list = 412.;
-	let sides = [0, 1, 2].map(|lane| {
-		let (left, right) = lane_sides(lane, 3);
-		(f32::from(left), f32::from(right))
+	let mut phone = Phone::browse();
+	phone
+		.request("TopGames")
+		.answer(&json!({"games": page(&categories(1..4), false)}));
+	phone.wait_for("1");
+	phone.look_at(0..5);
+	let width = 412.;
+	let screen = Environment {
+		viewport_size: size(px(width), px(915.)),
+		..Environment::default()
+	};
+	let tiles = ["1", "2", "3"].map(|name| {
+		let tile = phone.screen.taps(name).unwrap();
+		phone.screen.area(&screen, tile)
 	});
-	let widths = sides.map(|(left, right)| list / 3. - left - right);
+	// A frame is rounded to whole dp.
+	let near = |a: f32, b: f32| (a - b).abs() <= 1.;
+	let widths = tiles.map(|tile| tile.right - tile.left);
 	assert!(
-		widths.iter().all(|&width| near(width, widths[0])),
+		widths.iter().all(|&tile| near(tile, widths[0])),
 		"{widths:?}"
 	);
-	assert!(near(sides[0].0, f32::from(spacing::LG)) && near(sides[2].1, f32::from(spacing::LG)));
-	for pair in sides.windows(2) {
-		assert!(
-			near(pair[0].1 + pair[1].0, f32::from(LANE_GAP)),
-			"{sides:?}"
-		);
-	}
-	assert_eq!(lane_sides(0, 1), (spacing::LG, spacing::LG));
+	let gaps = [
+		tiles[1].left - tiles[0].right,
+		tiles[2].left - tiles[1].right,
+	];
+	assert!(
+		gaps.iter().all(|&gap| near(gap, f32::from(LANE_GAP))),
+		"{gaps:?}"
+	);
+	let sides = [tiles[0].left, width - tiles[2].right];
+	assert!(
+		sides.iter().all(|&side| near(side, f32::from(spacing::LG))),
+		"{sides:?}"
+	);
 }
 
 #[test]

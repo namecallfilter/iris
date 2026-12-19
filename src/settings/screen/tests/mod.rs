@@ -351,15 +351,18 @@ fn the_proxies_are_edited_moved_and_removed() {
 fn the_menu_of_timestamp_formats_tells_which_is_chosen_and_closes_without_a_choice() {
 	let mut phone = unfolded();
 	phone.tap("Timestamps");
+	let selected = |phone: &Phone| {
+		(phone.screen).all(|view| view.is(PropId::Selected) && view.role == Some(Role::RadioButton))
+	};
 	for (chosen, other) in [("24-hour", "12-hour"), ("12-hour", "24-hour")] {
+		let outside = selected(&phone);
 		phone.tap("Timestamp format");
-		let selected = phone
-			.screen
-			.all(|view| view.is(PropId::Selected) && view.role == Some(Role::RadioButton));
-		assert!(
-			!selected.contains(&phone.screen.taps(other).unwrap()),
-			"{chosen}"
-		);
+		let in_menu: Vec<_> = selected(&phone)
+			.into_iter()
+			.filter(|node| !outside.contains(node))
+			.collect();
+		assert_eq!(in_menu.len(), 1, "{chosen}");
+		assert_ne!(in_menu[0], phone.screen.taps(other).unwrap(), "{chosen}");
 
 		let menu = phone
 			.screen

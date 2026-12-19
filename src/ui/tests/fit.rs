@@ -157,7 +157,7 @@ pub(crate) fn overlaps(texts: &[Placement<'_>]) -> Vec<String> {
 pub(crate) struct Area {
 	pub left: f32,
 	pub top: f32,
-	right: f32,
+	pub right: f32,
 	pub bottom: f32,
 }
 

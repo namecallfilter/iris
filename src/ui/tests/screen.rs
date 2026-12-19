@@ -72,6 +72,52 @@ pub(crate) struct View {
 }
 
 impl View {
+	/// The rows of the list that the host has a view for, each with where the host lays it out in
+	/// `area`, given `lay_out_row`, which lays a row out as wide as it is given, or as tall if the
+	/// list is horizontal, and tells how long the row is.
+	fn lay_out_rows(
+		&self, area: Area, mut lay_out_row: impl FnMut(NodeId, f32) -> f32,
+	) -> Vec<(NodeId, (f32, f32))> {
+		let lanes = self.lanes.unwrap_or(1);
+		let breadth = if self.horizontal {
+			area.bottom - area.top
+		} else {
+			area.right - area.left
+		};
+		// Where the line of lanes that the next row goes in starts, how long its longest row is so
+		// far, and the lane of it that the row goes in.
+		let (mut along, mut longest, mut lane) = (0., 0_f32, 0);
+		let mut rows = Vec::new();
+		for (index, &row) in self.rows.iter().enumerate() {
+			let spans = lanes == 1 || self.full_span_rows.contains(&u32::try_from(index).unwrap());
+			if spans && lane > 0 {
+				along += longest;
+				(longest, lane) = (0., 0);
+			}
+			let across = if spans {
+				breadth
+			} else {
+				breadth / f32::from(lanes)
+			};
+			let into = across * f32::from(lane);
+			if let Some(row) = row {
+				longest = longest.max(lay_out_row(row, across));
+				let origin = if self.horizontal {
+					(area.left + along, area.top + into)
+				} else {
+					(area.left + into, area.top + along)
+				};
+				rows.push((row, origin));
+			}
+			lane += 1;
+			if spans || lane == lanes {
+				along += longest;
+				(longest, lane) = (0., 0);
+			}
+		}
+		rows
+	}
+
 	/// Whether `prop`, such as `Clickable`, is set to something else than off.
 	pub fn is(&self, prop: PropId) -> bool {
 		self.on.contains(&prop)
@@ -704,22 +750,17 @@ impl Screen {
 			};
 			let children = view.children.iter().rev();
 			waiting.extend(children.map(|&node| Placed { node, ..inside }));
-			let mut along = 0.;
-			for &row in view.rows.iter().flatten() {
-				let (across, origin) = if view.horizontal {
-					(frame.height, (area.left + along, area.top))
-				} else {
-					(frame.width, (area.left, area.top + along))
-				};
-				along += layout.compute_row(row, across, &mut measure);
+			let rows = view.lay_out_rows(area, |row, across| {
+				let length = layout.compute_row(row, across, &mut measure);
 				frames.extend(layout.frames());
-				waiting.push(Placed {
-					node: row,
-					origin,
-					bounds: None,
-					..inside
-				});
-			}
+				length
+			});
+			waiting.extend(rows.into_iter().map(|(node, origin)| Placed {
+				node,
+				origin,
+				bounds: None,
+				..inside
+			}));
 		}
 		LaidOut {
 			misfits,

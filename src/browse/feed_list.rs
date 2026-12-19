@@ -125,7 +125,7 @@ pub(super) fn feed_list<L: Listing>(
 /// The room at the left and the right of an item in `lane` of `lanes`, which share the list's width
 /// evenly, so that the items are as wide as each other, [`LANE_GAP`] apart, and as far from the
 /// sides of the list as a line across the lanes is.
-pub(super) fn lane_sides(lane: u16, lanes: u16) -> (Pixels, Pixels) {
+fn lane_sides(lane: u16, lanes: u16) -> (Pixels, Pixels) {
 	let step = (spacing::LG * 2. - LANE_GAP) / f32::from(lanes);
 	let side = |lanes_beyond: u16| spacing::LG - step * f32::from(lanes_beyond);
 	(side(lane), side(lanes - 1 - lane))
