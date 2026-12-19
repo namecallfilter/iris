@@ -2,6 +2,7 @@ package io.github.namecallfilter.iris
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
@@ -25,7 +26,13 @@ class PlayerPlugin : GpuiPlugin {
 		}
 	}
 
-	private fun playerBuilder(context: Context): ExoPlayer.Builder = ExoPlayer.Builder(context).setWakeMode(C.WAKE_MODE_NETWORK)
+	private fun playerBuilder(context: Context): ExoPlayer.Builder {
+		val audio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+		// VideoPlugin takes the audio focus as the player's `Media::audio` says, whatever the builder has.
+		return ExoPlayer.Builder(context)
+			.setAudioAttributes(audio, /* handleAudioFocus= */ false)
+			.setWakeMode(C.WAKE_MODE_NETWORK)
+	}
 }
 
 /**
