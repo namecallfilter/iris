@@ -371,6 +371,15 @@ fn the_tiles_of_a_grid_are_as_wide_as_each_other_and_line_up_with_what_spans_its
 		sides.iter().all(|&side| near(side, f32::from(spacing::LG))),
 		"{sides:?}"
 	);
+	let [first, last] = ["Categories", "Live Channels"].map(|section| {
+		let tab = phone.screen.taps(section).unwrap();
+		phone.screen.area(&screen, tab)
+	});
+	let edges = [first.left, last.right];
+	assert!(
+		near(edges[0], tiles[0].left) && near(edges[1], tiles[2].right),
+		"{edges:?}"
+	);
 }
 
 #[test]
