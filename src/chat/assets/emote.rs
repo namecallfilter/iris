@@ -1,4 +1,5 @@
-use gpui::{Pixels, Size, size};
+use gpui::android::InlineImage;
+use gpui::{Pixels, SharedUri, size};
 
 use super::channel::emote_url;
 use crate::api;
@@ -40,6 +41,8 @@ impl Provider {
 pub struct ChatEmote {
 	pub token: String,
 	pub provider: Provider,
+	/// Whether it is drawn over the emote before it, as a hat on a face, and takes no room.
+	pub is_zero_width: bool,
 	picture: Picture,
 }
 
@@ -74,6 +77,7 @@ impl ChatEmote {
 		Self {
 			token: emote.token,
 			provider: Provider::Twitch,
+			is_zero_width: false,
 			picture: Picture::Twitch { id: emote.id },
 		}
 	}
@@ -86,8 +90,16 @@ impl ChatEmote {
 		Self {
 			token,
 			provider,
+			is_zero_width: false,
 			picture: Picture::Hosted { url, size },
 		}
+	}
+
+	/// The emote, drawn over the one before it if `is_zero_width`.
+	#[must_use]
+	pub const fn zero_width(mut self, is_zero_width: bool) -> Self {
+		self.is_zero_width = is_zero_width;
+		self
 	}
 
 	/// The address of its picture, for a dark background if `is_dark`.
@@ -98,17 +110,27 @@ impl ChatEmote {
 		}
 	}
 
-	/// How large it is drawn at `height`, which keeps the ratio of its picture. One whose size is
-	/// not known is square.
-	pub fn size_at(&self, height: Pixels) -> Size<Pixels> {
-		let ratio = match &self.picture {
+	/// Its picture on a line where it is `height` high, which keeps the ratio of the picture, and
+	/// is for a dark background if `is_dark`. One whose size its provider doesn't say is as wide as
+	/// its picture makes it once that loads.
+	pub fn image(&self, height: Pixels, is_dark: bool) -> InlineImage {
+		let source = SharedUri::from(self.url(is_dark));
+		let image = match &self.picture {
 			Picture::Hosted {
 				size: Some(picture),
 				..
-			} => f32::from(picture.width) / f32::from(picture.height),
-			Picture::Hosted { size: None, .. } | Picture::Twitch { .. } => 1.,
+			} => {
+				let ratio = f32::from(picture.width) / f32::from(picture.height);
+				InlineImage::new(source, size(height * ratio, height))
+			}
+			Picture::Hosted { size: None, .. } => InlineImage::with_height(source, height),
+			Picture::Twitch { .. } => InlineImage::new(source, size(height, height)),
 		};
-		size(height * ratio, height)
+		if self.is_zero_width {
+			image.overlay()
+		} else {
+			image
+		}
 	}
 }
 
@@ -118,21 +140,39 @@ mod tests {
 
 	use super::*;
 
+	const WIDE: &str = "https://cdn.test/wide.webp";
+
 	fn hosted(size: Option<PictureSize>) -> ChatEmote {
-		let url = "https://cdn.test/wide.webp".to_owned();
-		ChatEmote::hosted(Provider::SevenTv, "wide".to_owned(), url, size)
+		ChatEmote::hosted(Provider::SevenTv, "wide".to_owned(), WIDE.to_owned(), size)
 	}
 
 	#[test]
-	fn a_wide_emote_keeps_its_ratio_at_the_height_of_the_line() {
+	fn an_emote_keeps_the_ratio_of_its_picture_at_the_height_of_the_line() {
+		let image = |emote: &ChatEmote| emote.image(px(24.), true);
 		let wide = hosted(PictureSize::new(112, 32));
-		assert_eq!(wide.size_at(px(24.)), size(px(84.), px(24.)));
-		assert_eq!(hosted(None).size_at(px(24.)), size(px(24.), px(24.)));
+		assert_eq!(
+			image(&wide),
+			InlineImage::new(SharedUri::from(WIDE), size(px(84.), px(24.)))
+		);
+		assert_eq!(
+			image(&hosted(None)),
+			InlineImage::with_height(SharedUri::from(WIDE), px(24.)),
+			"one of unknown size is as wide as its picture"
+		);
 		let twitch = ChatEmote::twitch(api::Emote {
 			id: "25".to_owned(),
 			token: "Kappa".to_owned(),
 		});
-		assert_eq!(twitch.size_at(px(24.)), size(px(24.), px(24.)));
+		let square = size(px(24.), px(24.));
+		let kappa = SharedUri::from(twitch.url(true));
+		assert_eq!(image(&twitch), InlineImage::new(kappa, square));
+	}
+
+	#[test]
+	fn a_zero_width_emote_is_drawn_over_the_one_before_it() {
+		let hat = hosted(None).zero_width(true);
+		let over = InlineImage::with_height(SharedUri::from(WIDE), px(24.)).overlay();
+		assert_eq!(hat.image(px(24.), true), over);
 	}
 
 	#[test]
@@ -151,8 +191,8 @@ mod tests {
 		});
 		assert!(twitch.url(true).contains("/dark/"));
 		assert!(twitch.url(false).contains("/light/"));
-		assert_eq!(hosted(None).url(true), "https://cdn.test/wide.webp");
-		assert_eq!(hosted(None).url(false), "https://cdn.test/wide.webp");
+		assert_eq!(hosted(None).url(true), WIDE);
+		assert_eq!(hosted(None).url(false), WIDE);
 	}
 
 	#[test]

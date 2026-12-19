@@ -6,6 +6,7 @@ use tokio::runtime::Builder;
 
 use super::super::super::message::Badge;
 use super::super::super::mock_twitch::MockTwitch;
+use super::super::BadgeImage;
 use super::*;
 use crate::api::test_server::{Reply, Server};
 use crate::api::{Emote, Session};
@@ -237,7 +238,7 @@ fn a_refresh_forgets_what_is_kept_and_tells_the_chats() {
 }
 
 #[test]
-fn seven_tv_badges_are_asked_for_together_and_kept() {
+fn seven_tv_cosmetics_are_asked_for_together_and_kept() {
 	let image =
 		json!({"url": "https://cdn.7tv.app/badge/s/2x.webp", "mime": "image/webp", "scale": 2});
 	let style = json!({"style": {"activeBadge": {"name": "Subscriber", "images": [image]}}});
@@ -252,7 +253,8 @@ fn seven_tv_badges_are_asked_for_together_and_kept() {
 	]);
 	let store = store(&server);
 	let user_ids = ["5".to_owned(), "6".to_owned()];
-	let badges = wait(store.seven_tv_badges(&user_ids)).unwrap();
+	let badges = |cosmetics: Vec<Cosmetics>| cosmetics.into_iter().map(|worn| worn.badge);
+	let worn = wait(store.seven_tv_cosmetics(&user_ids)).unwrap();
 	let request = server.received();
 	assert_eq!(request.path, "/7tv/v4/gql");
 	let asked = request.body.as_array().unwrap().iter();
@@ -264,12 +266,18 @@ fn seven_tv_badges_are_asked_for_together_and_kept() {
 	let subscriber = BadgeImage {
 		title: "Subscriber".to_owned(),
 		url: "https://cdn.7tv.app/badge/s/2x.webp".to_owned(),
+		background: None,
 	};
-	assert_eq!(badges, [Some(subscriber.clone()), None]);
+	let worn: Vec<_> = badges(worn).collect();
+	assert_eq!(worn, [Some(subscriber.clone()), None]);
 
 	let user_ids = ["7".to_owned(), "5".to_owned(), "6".to_owned()];
-	let badges = wait(store.seven_tv_badges(&user_ids)).unwrap();
-	assert_eq!(badges, [None, Some(subscriber), None]);
+	let worn = wait(store.seven_tv_cosmetics(&user_ids)).unwrap();
+	assert_eq!(badges(worn).collect::<Vec<_>>(), [
+		None,
+		Some(subscriber),
+		None
+	]);
 	let asked = server.received().body;
 	assert_eq!(
 		asked[0]["variables"]["id"], "7",

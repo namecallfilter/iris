@@ -9,11 +9,11 @@ use tokio_util::task::AbortOnDropHandle;
 
 use super::super::account::Channel;
 use super::cache::BoundedCache;
-use super::channel::{BadgeImage, ChannelAssets, EmoteSet};
+use super::channel::{ChannelAssets, EmoteSet};
 use super::emote::ChatEmote;
 use super::providers::{
-	BadgeList, LiveServer, ProviderClient, ProviderError, Providers, Source, SourceEmotes,
-	UserBadges,
+	BadgeList, Cosmetics, LiveServer, ProviderClient, ProviderError, Providers, Source,
+	SourceEmotes, UserBadges,
 };
 use crate::api::{self, ApiError, TwitchClient, UnlockedChatEmotes};
 
@@ -23,7 +23,7 @@ const CAPACITY: usize = 20_000;
 const TTL: Duration = Duration::from_mins(10);
 /// How long what users wear is kept.
 const BADGE_TTL: Duration = Duration::from_mins(30);
-/// Of how many users the 7TV badge is kept.
+/// Of how many users what 7TV has them wear is kept.
 const SEVEN_TV_USERS: usize = 5_000;
 
 /// Loads the badges and emotes of chats, and keeps those of the latest channels for a while.
@@ -39,8 +39,8 @@ struct Inner {
 	channels: RefCell<BoundedCache<String, Kept<Rc<ChannelAssets>>>>,
 	sources: RefCell<BoundedCache<SourceKey, Kept<Rc<SourceEmotes>>>>,
 	badge_lists: RefCell<HashMap<BadgeList, Kept<Rc<UserBadges>>>>,
-	/// By the ID of the Twitch user, with `None` for one who wears none.
-	seven_tv_badges: RefCell<BoundedCache<String, Kept<Option<BadgeImage>>>>,
+	/// By the ID of the Twitch user.
+	seven_tv_cosmetics: RefCell<BoundedCache<String, Kept<Cosmetics>>>,
 	refreshes: watch::Sender<()>,
 }
 
@@ -78,7 +78,7 @@ impl ChatAssetStore {
 			channels: RefCell::new(BoundedCache::new(CAPACITY)),
 			sources: RefCell::new(BoundedCache::new(CAPACITY)),
 			badge_lists: RefCell::default(),
-			seven_tv_badges: RefCell::new(BoundedCache::new(SEVEN_TV_USERS)),
+			seven_tv_cosmetics: RefCell::new(BoundedCache::new(SEVEN_TV_USERS)),
 			refreshes: watch::Sender::new(()),
 		}))
 	}
@@ -89,7 +89,7 @@ impl ChatAssetStore {
 		self.0.channels.borrow_mut().clear();
 		self.0.sources.borrow_mut().clear();
 		self.0.badge_lists.borrow_mut().clear();
-		self.0.seven_tv_badges.borrow_mut().clear();
+		self.0.seven_tv_cosmetics.borrow_mut().clear();
 		self.0.refreshes.send_replace(());
 	}
 
@@ -176,13 +176,13 @@ impl ChatAssetStore {
 		Ok(badges)
 	}
 
-	/// Loads the 7TV badges of the Twitch users `user_ids` that aren't kept, and returns those of
-	/// all in their order, with `None` for those who wear none.
-	pub(super) async fn seven_tv_badges(
+	/// Loads what 7TV has the Twitch users `user_ids` wear, of those for whom it isn't kept, and
+	/// returns that of all in their order.
+	pub(super) async fn seven_tv_cosmetics(
 		&self, user_ids: &[String],
-	) -> Result<Vec<Option<BadgeImage>>, ProviderError> {
-		let mut badges: Vec<_> = {
-			let mut kept = self.0.seven_tv_badges.borrow_mut();
+	) -> Result<Vec<Cosmetics>, ProviderError> {
+		let mut cosmetics: Vec<Option<Cosmetics>> = {
+			let mut kept = self.0.seven_tv_cosmetics.borrow_mut();
 			let kept = user_ids
 				.iter()
 				.map(|user_id| kept.get(user_id)?.fresh(BADGE_TTL));
@@ -190,19 +190,22 @@ impl ChatAssetStore {
 		};
 		let missing = user_ids
 			.iter()
-			.zip(&badges)
-			.filter(|(_, badge)| badge.is_none());
+			.zip(&cosmetics)
+			.filter(|(_, worn)| worn.is_none());
 		let missing: Vec<String> = missing.map(|(user_id, _)| user_id.clone()).collect();
 		if !missing.is_empty() {
-			let loaded = self.0.providers.seven_tv_badges(&missing).await?;
-			let mut kept = self.0.seven_tv_badges.borrow_mut();
-			let unknown = badges.iter_mut().filter(|badge| badge.is_none());
-			for ((badge, user_id), worn) in unknown.zip(missing).zip(loaded) {
+			let loaded = self.0.providers.seven_tv_cosmetics(&missing).await?;
+			let mut kept = self.0.seven_tv_cosmetics.borrow_mut();
+			let unknown = cosmetics.iter_mut().filter(|worn| worn.is_none());
+			for ((unknown, user_id), worn) in unknown.zip(missing).zip(loaded) {
 				kept.insert(user_id, Kept::new(worn.clone()), 1);
-				*badge = Some(worn);
+				*unknown = Some(worn);
 			}
 		}
-		Ok(badges.into_iter().map(Option::flatten).collect())
+		Ok(cosmetics
+			.into_iter()
+			.map(Option::unwrap_or_default)
+			.collect())
 	}
 
 	/// Follows `server` until the returned handle is dropped, and sends the sources that it says

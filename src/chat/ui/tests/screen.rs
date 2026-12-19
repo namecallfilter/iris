@@ -6,10 +6,35 @@ use std::time::{Duration, Instant};
 use std::{iter, thread};
 
 use gpui::android::{NodeId, Role, TestApp};
-use gpui_android_wire::{Batch, Length, NodeKind, Op, Prop, PropChange, PropId};
+use gpui_android_wire::{
+	Batch, Length, NodeKind, Op, Prop, PropChange, PropId, TextPaintKind, TextRun,
+};
 
 /// How long the panel has to show something.
 const LIMIT: Duration = Duration::from_secs(20);
+
+/// An image in the place of a part of a text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextImage {
+	pub source: String,
+	/// In dp, or `None` for as wide as the image makes it.
+	pub width: Option<f32>,
+	/// In dp.
+	pub height: f32,
+	/// What is drawn behind it, as `0xRRGGBBAA`.
+	pub background: Option<u32>,
+	/// Whether it is drawn over the image before it.
+	pub overlay: bool,
+}
+
+/// What fills the letters of a part of a text, and the shadows that they cast.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Painted {
+	pub paint: Option<TextPaintKind>,
+	/// The address of the image that fills them, if one does.
+	pub source: String,
+	pub shadows: usize,
+}
 
 #[derive(Debug, Default)]
 pub struct View {
@@ -25,9 +50,10 @@ pub struct View {
 	pub image: String,
 	/// The height that it is set to have at least, in dp.
 	pub height: Option<f32>,
-	/// The parts of the text that are drawn as an image, with its address and its width and height
-	/// in dp.
-	images: Vec<(Range<u32>, String, [f32; 2])>,
+	/// The parts of the text that are drawn as an image.
+	images: Vec<(Range<u32>, TextImage)>,
+	/// The parts of the text that are filled with a paint or cast shadows.
+	painted: Vec<(Range<u32>, Painted)>,
 	links: Vec<Range<u32>>,
 	on: Vec<PropId>,
 }
@@ -42,13 +68,24 @@ impl View {
 	pub fn images(&self) -> Vec<(String, &str)> {
 		let images = self.images.iter();
 		images
-			.map(|(range, source, _)| (self.part(range), source.as_str()))
+			.map(|(range, image)| (self.part(range), image.source.as_str()))
 			.collect()
 	}
 
-	/// The width and height of each image in the text, in dp.
-	pub fn image_sizes(&self) -> Vec<[f32; 2]> {
-		self.images.iter().map(|(_, _, size)| *size).collect()
+	/// The images in the text, each with the part that it is drawn in the place of.
+	pub fn text_images(&self) -> Vec<(String, &TextImage)> {
+		let images = self.images.iter();
+		images
+			.map(|(range, image)| (self.part(range), image))
+			.collect()
+	}
+
+	/// The parts of the text that are painted or cast shadows.
+	pub fn painted(&self) -> Vec<(String, &Painted)> {
+		let painted = self.painted.iter();
+		painted
+			.map(|(range, run)| (self.part(range), run))
+			.collect()
 	}
 
 	/// The parts of the text that can be tapped.
@@ -88,10 +125,17 @@ impl View {
 			PropChange::Set(Prop::TextRuns(runs)) => {
 				let images = runs.iter().filter_map(|run| {
 					let image = run.image?;
-					let size = [image.width.unwrap(), image.height];
-					Some((run.start..run.end, image.source.to_owned(), size))
+					let image = TextImage {
+						source: image.source.to_owned(),
+						width: image.width,
+						height: image.height,
+						background: image.background.map(|color| color.0),
+						overlay: image.overlay,
+					};
+					Some((run.start..run.end, image))
 				});
 				self.images = images.collect();
+				self.painted = runs.iter().filter_map(painted).collect();
 			}
 			PropChange::Set(Prop::ClickableRanges(ranges)) => {
 				self.links = ranges.iter().map(|range| range.start..range.end).collect();
@@ -102,12 +146,30 @@ impl View {
 			PropChange::Set(Prop::InputDisabled(on)) => self.turn(PropId::InputDisabled, on),
 			PropChange::Reset(PropId::Text) => self.text.clear(),
 			PropChange::Reset(PropId::AccessibilityLabel) => self.label.clear(),
-			PropChange::Reset(PropId::TextRuns) => self.images.clear(),
+			PropChange::Reset(PropId::TextRuns) => {
+				self.images.clear();
+				self.painted.clear();
+			}
 			PropChange::Reset(PropId::ClickableRanges) => self.links.clear(),
 			PropChange::Reset(prop) => self.turn(prop, false),
 			PropChange::Set(_) | PropChange::Bind(_) => {}
 		}
 	}
+}
+
+fn painted(run: TextRun<'_>) -> Option<(Range<u32>, Painted)> {
+	let shadows = run.shadows.iter().len();
+	if run.paint.is_none() && shadows == 0 {
+		return None;
+	}
+	let painted = Painted {
+		paint: run.paint.map(|paint| paint.kind),
+		source: run
+			.paint
+			.map_or_else(String::new, |paint| paint.source.to_owned()),
+		shadows,
+	};
+	Some((run.start..run.end, painted))
 }
 
 /// A window as the host has it. The host asks for every row of its lists.

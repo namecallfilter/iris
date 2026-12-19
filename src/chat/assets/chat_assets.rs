@@ -13,17 +13,17 @@ use super::super::backoff::Backoff;
 use super::super::message::{Badge, Chatter};
 use super::emote::{ChatEmote, Provider};
 use super::providers::{
-	BadgeList, LiveServer, ProviderError, Source, SourceEmotes, Subscription as Interest,
+	BadgeList, LiveServer, Paint, ProviderError, Source, SourceEmotes, Subscription as Interest,
 	UserBadges,
 };
-use super::worn_badges::WornBadges;
+use super::worn_cosmetics::WornCosmetics;
 use super::{BadgeImage, ChannelAssets, ChatAssetStore, EmoteSet};
 use crate::api::ApiError;
 use crate::settings::{ChatPreferences, PreferencesStore};
 use crate::ui::LoadState;
 
-/// How long the 7TV badges of the users who write wait for those of others, so that 7TV is asked
-/// for those of several at once.
+/// How long what 7TV has the users who write wear waits for that of others, so that 7TV is asked
+/// about several at once.
 const BADGE_BATCH_DELAY: Duration = Duration::from_millis(400);
 const BADGE_RETRY_DELAY: Duration = Duration::from_secs(30);
 
@@ -36,8 +36,8 @@ pub struct ChatAssets {
 	unlocked: Load<EmoteSet>,
 	sources: HashMap<Source, Load<Rc<SourceEmotes>>>,
 	badge_lists: HashMap<BadgeList, Load<Rc<UserBadges>>>,
-	seven_tv_badges: WornBadges,
-	/// Loads the missing ones of `seven_tv_badges`, a few at a time.
+	seven_tv: WornCosmetics,
+	/// Loads the missing ones of `seven_tv`, a few at a time.
 	badge_batches: Option<Task<()>>,
 	live: Live,
 	backoff: Backoff,
@@ -148,7 +148,7 @@ impl ChatAssets {
 			unlocked: Load::new(),
 			sources: HashMap::new(),
 			badge_lists: HashMap::new(),
-			seven_tv_badges: WornBadges::default(),
+			seven_tv: WornCosmetics::default(),
 			badge_batches: None,
 			backoff: Backoff::default(),
 			retry: None,
@@ -191,12 +191,12 @@ impl ChatAssets {
 		cx.notify();
 	}
 
-	/// Loads the 7TV badges of the users `user_ids`, whose messages are shown, and forgets those of
+	/// Loads what 7TV has the users `user_ids`, whose messages are shown, wear, and forgets that of
 	/// others.
 	pub fn observe<'a>(
 		&mut self, user_ids: impl IntoIterator<Item = &'a str>, cx: &mut Context<Self>,
 	) {
-		self.seven_tv_badges.observe(user_ids);
+		self.seven_tv.observe(user_ids);
 		self.load_badge_batches(cx);
 	}
 
@@ -216,9 +216,7 @@ impl ChatAssets {
 		&'a self, chatter: &'a Chatter, preferences: &ChatPreferences,
 	) -> impl Iterator<Item = &'a BadgeImage> + use<'a> {
 		let seven_tv = Provider::SevenTv.shows_badges(preferences);
-		let seven_tv = seven_tv
-			.then(|| self.seven_tv_badges.of(&chatter.id))
-			.flatten();
+		let seven_tv = seven_tv.then(|| self.seven_tv.badge(&chatter.id)).flatten();
 		let lists = BadgeList::ALL.map(|list| {
 			let is_shown = list.provider().shows_badges(preferences);
 			is_shown
@@ -229,6 +227,12 @@ impl ChatAssets {
 		seven_tv
 			.into_iter()
 			.chain(listed.flat_map(|badges| badges.of(&chatter.login)))
+	}
+
+	/// The 7TV paint that `chatter` wears, if `preferences` show paints.
+	pub fn paint(&self, chatter: &Chatter, preferences: &ChatPreferences) -> Option<&Paint> {
+		let shows = preferences.seven_tv_paints;
+		shows.then(|| self.seven_tv.paint(&chatter.id)).flatten()
 	}
 
 	/// The emote of 7TV, BetterTTV or FrankerFaceZ that `token` stands for, of those providers whose
@@ -324,7 +328,7 @@ impl ChatAssets {
 		for list in BadgeList::ALL {
 			self.load_badge_list(list, cx);
 		}
-		self.seven_tv_badges.forget();
+		self.seven_tv.forget();
 		self.load_badge_batches(cx);
 	}
 
@@ -401,9 +405,10 @@ impl ChatAssets {
 			.start(task);
 	}
 
-	/// Loads the 7TV badges that are missing, a batch at a time, unless it already does.
+	/// Loads what 7TV has the users wear where that is missing, a batch at a time, unless it
+	/// already does.
 	fn load_badge_batches(&mut self, cx: &mut Context<Self>) {
-		if self.badge_batches.is_some() || !self.seven_tv_badges.has_missing() {
+		if self.badge_batches.is_some() || !self.seven_tv.has_missing() {
 			return;
 		}
 		self.badge_batches = Some(cx.spawn(async move |assets, cx| {
@@ -411,7 +416,7 @@ impl ChatAssets {
 			loop {
 				cx.background_executor().timer(delay).await;
 				let batch = assets.update(cx, |assets, _| {
-					let user_ids = assets.seven_tv_badges.batch();
+					let user_ids = assets.seven_tv.batch();
 					if user_ids.is_empty() {
 						assets.badge_batches = None;
 						return None;
@@ -421,17 +426,17 @@ impl ChatAssets {
 				let Ok(Some((store, user_ids))) = batch else {
 					return;
 				};
-				delay = match store.seven_tv_badges(&user_ids).await {
-					Ok(badges) => {
+				delay = match store.seven_tv_cosmetics(&user_ids).await {
+					Ok(cosmetics) => {
 						let _ = assets.update(cx, |assets, cx| {
-							if assets.seven_tv_badges.loaded(user_ids, badges) {
+							if assets.seven_tv.loaded(user_ids, cosmetics) {
 								cx.notify();
 							}
 						});
 						BADGE_BATCH_DELAY
 					}
 					Err(error) => {
-						log::warn!("7TV badges did not load: {error}");
+						log::warn!("7TV badges and paints did not load: {error}");
 						BADGE_RETRY_DELAY
 					}
 				};

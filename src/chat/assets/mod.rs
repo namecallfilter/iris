@@ -1,4 +1,4 @@
-//! The badges and emotes that chats show: Twitch's, and those of 7TV, BetterTTV and FrankerFaceZ.
+//! The badges, emotes and name paints that chats show: Twitch's, and those of 7TV, BetterTTV and FrankerFaceZ.
 
 mod cache;
 mod channel;
@@ -6,7 +6,7 @@ mod chat_assets;
 mod emote;
 mod providers;
 mod store;
-mod worn_badges;
+mod worn_cosmetics;
 
 pub use channel::{BadgeImage, ChannelAssets, EmoteSet, emote_url};
 pub use chat_assets::{ChatAssets, EmoteCategory, EmoteList};

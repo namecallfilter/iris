@@ -12,9 +12,8 @@ use tokio_util::task::AbortOnDropHandle;
 
 use super::super::super::account::Channel;
 use super::super::super::socket::{Dial, dial_tls, tls_config};
-use super::super::channel::BadgeImage;
 use super::live::{self, LiveServer};
-use super::seven_tv;
+use super::seven_tv::{self, Cosmetics};
 use super::source::{Source, SourceEmotes};
 use super::user_badges::{BadgeList, UserBadges};
 
@@ -172,15 +171,14 @@ impl ProviderClient {
 		self.get(url, move |body| list.read(body)).await
 	}
 
-	/// Loads the 7TV badges of the Twitch users `user_ids`, in their order, with `None` for those
-	/// who wear none.
-	pub async fn seven_tv_badges(
+	/// Loads what 7TV has the Twitch users `user_ids` wear, in their order.
+	pub async fn seven_tv_cosmetics(
 		&self, user_ids: &[String],
-	) -> Result<Vec<Option<BadgeImage>>, ProviderError> {
-		let url = seven_tv::badge_url(&self.0.providers.origins);
+	) -> Result<Vec<Cosmetics>, ProviderError> {
+		let url = seven_tv::cosmetics_url(&self.0.providers.origins);
 		let count = user_ids.len();
-		let body = seven_tv::badge_request(user_ids);
-		self.post(url, body, move |body| seven_tv::read_badges(body, count))
+		let body = seven_tv::cosmetics_request(user_ids);
+		self.post(url, body, move |body| seven_tv::read_cosmetics(body, count))
 			.await
 	}
 

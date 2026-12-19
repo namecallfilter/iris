@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role};
+use gpui::android::{Accessibility, AccessibleElement, InlineImage, RippleElement, Role};
 use gpui::components::{ColorScheme, TypeStyleExt};
 use gpui::material_symbols::{AUTO_AWESOME, FORMAT_QUOTE, LOCK, STAR};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, Size,
-	Stateful, Svg, UnderlineStyle, div, img, px, size,
+	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, SharedUri,
+	Size, Stateful, Svg, UnderlineStyle, div, img, px, size,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -230,15 +230,23 @@ impl MessageLook<'_> {
 
 	fn push_sender(&self, text: &mut RichText, message: &ChatMessage, background: Rgba) {
 		let side = self.scaled(BADGE_HEIGHT * self.preferences.badge_scale);
-		for image in self.badges(message) {
-			text.push_image(&image.title, image.url.clone(), size(side, side));
+		for badge in self.badges(message) {
+			text.push_image(&badge.title, badge.image(side));
 			text.push(" ");
 		}
-		let style = HighlightStyle {
+		let mut style = HighlightStyle {
 			color: Some(self.name_color(message, background).into()),
 			font_weight: Some(FontWeight::BOLD),
 			..HighlightStyle::default()
 		};
+		let sender = message
+			.sender
+			.as_ref()
+			.filter(|_| message.moderation.is_none());
+		let paint = sender.and_then(|sender| self.assets.paint(&sender.chatter, &self.preferences));
+		if let Some(paint) = paint {
+			style = paint.style(style, self.preferences.animated_paints);
+		}
 		let name = sender_name(message);
 		match &message.sender {
 			Some(sender) => {
@@ -277,8 +285,21 @@ impl MessageLook<'_> {
 			start = range.end;
 		}
 		let body = body.text();
+		let emote_height = self.emote_size().height;
 		for (index, token) in tokens.iter().enumerate() {
 			let before = &body[start..token.range.start];
+			if let TokenKind::KnownEmote { emote } = token.kind
+				&& emote.is_zero_width
+				&& before.trim().is_empty()
+				&& text.ends_with_image()
+			{
+				// The space before it is in its range: gpui-android draws an overlay over the
+				// picture whose range ends where its own starts.
+				let overlay = &body[start..token.range.end];
+				text.push_image(overlay, emote.image(emote_height, self.is_dark));
+				start = token.range.end;
+				continue;
+			}
 			text.push_styled(
 				if index == 0 {
 					before.trim_start()
@@ -291,16 +312,18 @@ impl MessageLook<'_> {
 			let label = &body[token.range.clone()];
 			match &token.kind {
 				TokenKind::Emote { id } if self.shows_emotes() => {
-					let url = emote_url(id, self.is_dark);
-					text.push_image(label, url, self.emote_size());
+					let url = SharedUri::from(emote_url(id, self.is_dark));
+					text.push_image(label, InlineImage::new(url, self.emote_size()));
 				}
 				TokenKind::Emote { .. } => text.push_styled(label, style.text.clone()),
 				TokenKind::KnownEmote { emote } => {
-					let height = self.emote_size().height;
-					text.push_image(label, emote.url(self.is_dark), emote.size_at(height));
+					text.push_image(label, emote.image(emote_height, self.is_dark));
 				}
 				TokenKind::Gif { url } => match style.gifs {
-					GifPlace::Inline(size) => text.push_image(label, (*url).to_owned(), size),
+					GifPlace::Inline(size) => {
+						let url = SharedUri::from((*url).to_owned());
+						text.push_image(label, InlineImage::new(url, size));
+					}
 					GifPlace::Below => {}
 				},
 				TokenKind::Mention { name } => {
@@ -447,9 +470,7 @@ impl MessageLook<'_> {
 			self.assets
 				.third_party_badges(&sender.chatter, &self.preferences)
 		});
-		// The host draws no SVG pictures in text yet, but an empty box:
-		// https://github.com/namecallfilter/iris/issues/68
-		twitch.chain(others.filter(|badge| !is_svg(&badge.url)))
+		twitch.chain(others)
 	}
 
 	fn is_own(&self, message: &ChatMessage) -> bool {
@@ -537,11 +558,6 @@ fn gif(label: &str, url: &str) -> AnyElement {
 		.accessibility(|gif| gif.role(Role::Image).label(label))
 		.child(img(url.to_owned()).h(px(GIF_HEIGHT)).max_w_full())
 		.into_any_element()
-}
-
-fn is_svg(url: &str) -> bool {
-	let extension = url.rsplit_once('.').map(|(_, extension)| extension);
-	extension.is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
 fn clock_time(at: Timestamp, time_zone: TimeZone, format: TimestampFormat) -> String {
