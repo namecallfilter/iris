@@ -6,8 +6,9 @@ mod row;
 mod tests;
 
 use std::fmt;
+use std::ops::Range;
 
-use gpui::android::{AccessibleElement, SafeAreaElement, Sides};
+use gpui::android::{AccessibleElement, ListElement, ReorderEvent, SafeAreaElement, Sides};
 use gpui::components::{Button, ConnectedButtonGroup, Slider, ToggleButton, ToggleRole};
 use gpui::material_symbols::{
 	ACCOUNT_CIRCLE, CHAT, DARK_MODE, GROUP, INFO, LOGIN, LOGOUT, OPEN_IN_NEW, PLAY_ARROW, SYNC,
@@ -15,7 +16,8 @@ use gpui::material_symbols::{
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Entity, EventEmitter, ListAlignment, ListState, Pixels, Window, div, list, px,
+	AnyElement, App, Div, Entity, EventEmitter, ListAlignment, ListState, Pixels, Subscription,
+	Window, div, list, px,
 };
 
 use self::ad_proxy::AdProxySettings;
@@ -47,8 +49,11 @@ pub struct SettingsScreen {
 	preferences: Entity<PreferencesStore>,
 	chat: Entity<ChatSettings>,
 	ad_proxy: Entity<AdProxySettings>,
+	/// How many ad proxies the list has an item for.
+	proxies: usize,
 	list: ListState,
 	scroll: Entity<ListScroll>,
+	_proxies_changed: Subscription,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsScreen {}
@@ -71,27 +76,52 @@ enum Section {
 	About,
 }
 
-/// The sections of the screen, from the top.
-const SECTIONS: [Section; 6] = [
+/// The sections of the screen above the ad proxies, from the top. The last one's rows go on in an
+/// item for each proxy, which the user can drag to reorder them.
+const ABOVE_PROXIES: [Section; 5] = [
 	Section::Account,
 	Section::Appearance,
 	Section::Playback,
 	Section::Chat,
 	Section::Advanced,
-	Section::About,
 ];
+/// The sections of the screen below the ad proxies, from the top.
+const BELOW_PROXIES: [Section; 1] = [Section::About];
+
+/// What an item of the screen's list shows.
+#[derive(Debug, Clone, Copy)]
+enum Item {
+	/// The section's title and rows, but for the ad proxies.
+	Section(Section),
+	/// The row of the ad proxy at this index of the list of them.
+	Proxy(usize),
+}
 
 impl SettingsScreen {
 	/// The settings of a user who is signed out.
 	pub fn new(preferences: &Entity<PreferencesStore>, cx: &mut Context<Self>) -> Self {
-		let list = ListState::new(SECTIONS.len(), ListAlignment::Top, px(0.));
+		let proxies = proxy_count(preferences, cx);
+		let items = ABOVE_PROXIES.len() + proxies + BELOW_PROXIES.len();
+		let list = ListState::new(items, ListAlignment::Top, px(0.));
 		Self {
 			account: None,
 			preferences: preferences.clone(),
 			chat: cx.new(|_| ChatSettings::new(preferences)),
 			ad_proxy: cx.new(|_| AdProxySettings::new(preferences)),
+			proxies,
 			scroll: cx.new(|cx| ListScroll::new(&list, cx)),
 			list,
+			_proxies_changed: cx.observe(preferences, |this, preferences, cx| {
+				let proxies = proxy_count(&preferences, cx);
+				if proxies != this.proxies {
+					// Only items at the end come or go, so the others keep their views where they are.
+					let shown = this.proxy_items();
+					let kept = shown.start + proxies.min(this.proxies);
+					this.list
+						.splice(kept..shown.end, shown.start + proxies - kept);
+					this.proxies = proxies;
+				}
+			}),
 		}
 	}
 
@@ -106,13 +136,59 @@ impl SettingsScreen {
 		self.scroll.read(cx).animate_to_top();
 	}
 
-	fn section(&self, section: Section, cx: &Context<Self>) -> AnyElement {
+	/// The items of the ad proxies, which come after the rows of the section above them.
+	const fn proxy_items(&self) -> Range<usize> {
+		ABOVE_PROXIES.len()..ABOVE_PROXIES.len() + self.proxies
+	}
+
+	fn item(&self, index: usize) -> Item {
+		let proxies = self.proxy_items();
+		if index < proxies.start {
+			Item::Section(ABOVE_PROXIES[index])
+		} else if proxies.contains(&index) {
+			Item::Proxy(index - proxies.start)
+		} else {
+			Item::Section(BELOW_PROXIES[index - proxies.end])
+		}
+	}
+
+	fn render_item(
+		&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>,
+	) -> AnyElement {
+		let section = match self.item(index) {
+			Item::Section(section) => self.section(section, cx),
+			// The host lifts all of a dragged item, so a proxy's has no room around its surface.
+			Item::Proxy(proxy) => {
+				return self.ad_proxy.update(cx, |ad_proxy, cx| {
+					ad_proxy.proxy(proxy, window, cx).into_any_element()
+				});
+			}
+		};
+		if index > 0 {
+			let is_last = index + 1 == self.list.item_count();
+			return section
+				.pt(spacing::MD)
+				.when(is_last, |section| section.pb(spacing::MD))
+				.into_any_element();
+		}
+		div()
+			.safe_area_padding_at(Sides::TOP)
+			.child(header_room(self.scroll.read(cx), PageHeader::MAIN_GAP))
+			.child(section)
+			.into_any_element()
+	}
+
+	fn section(&self, section: Section, cx: &mut Context<Self>) -> Div {
 		let (title, content) = match section {
 			Section::Account => ("Account", self.account(cx).into_any_element()),
 			Section::Appearance => ("Appearance", self.appearance(cx).into_any_element()),
 			Section::Playback => ("Playback", self.playback(cx).into_any_element()),
 			Section::Chat => ("Chat", self.chat.clone().into_any_element()),
-			Section::Advanced => ("Advanced", self.ad_proxy.clone().into_any_element()),
+			Section::Advanced => (
+				"Advanced",
+				self.ad_proxy
+					.update(cx, |ad_proxy, cx| ad_proxy.head(cx).into_any_element()),
+			),
 			Section::About => ("About", about().into_any_element()),
 		};
 		div()
@@ -120,11 +196,24 @@ impl SettingsScreen {
 			.flex_col()
 			.w_full()
 			.gap(spacing::SM)
-			.px(spacing::LG)
-			.pb(spacing::MD)
 			.child(SectionHeader::new(title))
 			.child(content)
-			.into_any_element()
+	}
+
+	/// Moves the ad proxy that the user dragged, which the list has moved, to where they let go
+	/// of it.
+	fn reorder(&mut self, moved: &ReorderEvent, cx: &mut Context<Self>) {
+		let first = self.proxy_items().start;
+		let (from, to) = (moved.from - first, moved.to - first);
+		change(
+			&self.preferences,
+			|changed| {
+				let urls = &mut changed.ad_proxy.urls;
+				let url = urls.remove(from);
+				urls.insert(to, url);
+			},
+			cx,
+		);
 	}
 
 	fn account(&self, cx: &Context<Self>) -> SegmentedGroup {
@@ -277,17 +366,13 @@ fn about() -> SegmentedGroup {
 
 impl Render for SettingsScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let sections = cx.processor(|this, index, _, cx| {
-			let section = this.section(SECTIONS[index], cx);
-			if index > 0 {
-				return section;
-			}
-			div()
-				.safe_area_padding_at(Sides::TOP)
-				.child(header_room(this.scroll.read(cx), PageHeader::MAIN_GAP))
-				.child(section)
-				.into_any_element()
-		});
+		let items = cx.processor(Self::render_item);
+		// The list, rather than each item, has room at its sides, as the host lifts a dragged item
+		// as wide as the list.
+		let list = list(self.list.clone(), items)
+			.size_full()
+			.reorderable_items(self.proxy_items())
+			.on_reorder(cx.listener(|this, moved, _, cx| this.reorder(moved, cx)));
 		let header = div()
 			.test_tag("settings-title")
 			.child(PageHeader::new("Settings"));
@@ -297,10 +382,14 @@ impl Render for SettingsScreen {
 			.bg(color_scheme(window, cx).background)
 			.child(
 				ScrollChrome::new(&self.scroll, header)
-					.child(list(self.list.clone(), sections).size_full()),
+					.child(div().size_full().px(spacing::LG).child(list)),
 			)
 			.children(self.ad_proxy.read(cx).sheet().cloned())
 	}
+}
+
+fn proxy_count(preferences: &Entity<PreferencesStore>, cx: &App) -> usize {
+	preferences.read(cx).preferences().ad_proxy.urls.len()
 }
 
 /// Makes `edit` to the user's preferences, and keeps them.
