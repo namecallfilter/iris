@@ -355,8 +355,11 @@ fn the_menu_of_timestamp_formats_tells_which_is_chosen_and_closes_without_a_choi
 		phone.tap("Timestamp format");
 		let selected = phone
 			.screen
-			.only(|view| view.is(PropId::Selected) && view.role == Some(Role::Button));
-		assert_ne!(phone.screen.taps(other), Some(selected), "{chosen}");
+			.all(|view| view.is(PropId::Selected) && view.role == Some(Role::RadioButton));
+		assert!(
+			!selected.contains(&phone.screen.taps(other).unwrap()),
+			"{chosen}"
+		);
 
 		let menu = phone
 			.screen

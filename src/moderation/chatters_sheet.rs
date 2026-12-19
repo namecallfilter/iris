@@ -181,16 +181,11 @@ impl ChattersSheet {
 			.child(refresh)
 	}
 
-	fn search_bar(&self, window: &Window, cx: &Context<Self>) -> SearchBar {
-		let bar = SearchBar::docked("search-chatters", &self.search, false, |_, _, _| {})
+	fn search_bar(&self, cx: &Context<Self>) -> SearchBar {
+		let bar = SearchBar::inline("search-chatters", &self.search)
 			.w_full()
 			.placeholder("Search chatters")
-			.leading_icon(
-				SEARCH
-					.svg()
-					.size(px(24.))
-					.text_color(color_scheme(window, cx).on_surface),
-			);
+			.leading_icon(SEARCH.svg().size(px(24.)));
 		if self.search.read(cx).text().is_empty() {
 			return bar;
 		}
@@ -289,7 +284,7 @@ impl Render for ChattersSheet {
 					.min_h_0()
 					.px(spacing::LG)
 					.child(self.header(window, cx))
-					.child(self.search_bar(window, cx))
+					.child(self.search_bar(cx))
 					.children(self.failure(cx))
 					.child(
 						div()

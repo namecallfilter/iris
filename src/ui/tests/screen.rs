@@ -37,6 +37,10 @@ pub(crate) struct View {
 	rows: Vec<Option<NodeId>>,
 	/// Whether it is a list that lays its rows out side by side.
 	horizontal: bool,
+	/// How many lanes a list lays its rows out in, if it lays them out in more than one.
+	pub lanes: Option<u16>,
+	/// The rows of a list that each take a line of its lanes to themselves.
+	pub full_span_rows: Vec<u32>,
 	/// The version of the rows.
 	pub version: u32,
 	/// The first row in sight of the list, as the app or the user last scrolled it.
@@ -57,10 +61,12 @@ pub(crate) struct View {
 	pub drags: Option<ValueId>,
 	/// The value that slides it up and down, and how far down it is at the last stop.
 	pub slides: Option<(ValueId, DefiniteLength)>,
-	/// The length in dp that a fraction of how far down it slides is of, if not its own height.
-	pub slides_relative_to: Option<f32>,
+	/// The number of the value at the last stop of what slides it.
+	pub slides_until: Option<f32>,
 	/// How far below the top of the list, in dp, the indicator that it refreshes comes down from.
 	pub refresh_offset: f32,
+	/// What accessibility services are told as the list starts to refresh, if not the host's own.
+	pub refresh_label: String,
 	/// The value that hides it, and the number of the value that it is hidden at.
 	hidden_at: Option<(ValueId, f32)>,
 }
@@ -101,6 +107,10 @@ impl View {
 			) => self.font.set(prop.default_value()),
 			PropChange::Set(Prop::ListAxis(axis)) => self.horizontal = axis == Axis::Horizontal,
 			PropChange::Reset(PropId::ListAxis) => self.horizontal = false,
+			PropChange::Set(Prop::ListLanes(lanes)) => self.lanes = Some(lanes),
+			PropChange::Set(Prop::ListFullSpanRows(rows)) => {
+				self.full_span_rows = rows.iter().collect();
+			}
 			PropChange::Set(Prop::AccessibilityLabel(label)) => label.clone_into(&mut self.label),
 			PropChange::Set(Prop::AccessibilityRole(role)) => self.role = role,
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
@@ -140,8 +150,10 @@ impl View {
 			PropChange::Set(Prop::ListRefreshing(refreshing)) => {
 				self.turn(PropId::ListRefreshing, refreshing);
 			}
-			PropChange::Set(Prop::TranslateYRelativeTo(length)) => self.slides_relative_to = length,
 			PropChange::Set(Prop::ListRefreshOffset(offset)) => self.refresh_offset = offset,
+			PropChange::Set(Prop::ListRefreshLabel(label)) => {
+				label.clone_into(&mut self.refresh_label);
+			}
 			PropChange::Set(Prop::BackHandler(back)) => self.back = back,
 			PropChange::Set(Prop::BackValue(value)) => self.back_value = value,
 			PropChange::Bind(Binding {
@@ -151,9 +163,10 @@ impl View {
 			}) => self.hidden_at = Some((value, number)),
 			PropChange::Bind(binding) => {
 				if let Mapping::Stops(stops) = binding.mapping
-					&& let Some((_, Prop::TranslateY(y))) = stops.iter().last()
+					&& let Some((at, Prop::TranslateY(y))) = stops.iter().last()
 				{
 					self.slides = Some((binding.value, y));
+					self.slides_until = Some(at);
 				}
 			}
 			PropChange::Reset(PropId::Drag) => self.drags = None,

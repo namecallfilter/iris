@@ -3,10 +3,6 @@
 use gpui::android::{DrivenValue, FrameHandle, ListStateExt};
 use gpui::{AppContext, Context, Entity, EventEmitter, ListOffset, ListScrollEvent, ListState};
 
-/// How far, in dp, a list scrolls to take the header over it away or to bring it back, which is as
-/// tall as a header.
-pub(super) const HEADER_TRAVEL: f32 = 64.;
-
 /// Where a list is scrolled to, and the frame of the header over it, for the
 /// [`ScrollChrome`](super::ScrollChrome) and the [`PullToRefresh`](super::PullToRefresh) around it.
 ///
@@ -29,9 +25,10 @@ impl ListScroll {
 			// The list can outlive what follows it, which then has nothing to be told.
 			let _ = this.update(cx, |_, cx| cx.emit(event.clone()));
 		});
+		let header_frame = FrameHandle::new(cx);
 		Self {
-			header: cx.new(|cx| DrivenValue::list_movement(list, 0.0..=HEADER_TRAVEL, cx)),
-			header_frame: FrameHandle::new(cx),
+			header: cx.new(|cx| DrivenValue::list_movement(list, header_frame.height(), cx)),
+			header_frame,
 			list: list.clone(),
 		}
 	}
@@ -54,7 +51,7 @@ impl ListScroll {
 		self.list.animate_scroll_to(ListOffset::default());
 	}
 
-	/// How far the header is out of sight, from 0 to [`HEADER_TRAVEL`].
+	/// How far, in dp, the header is out of sight, from 0 to its height.
 	pub(super) fn header(&self) -> &Entity<DrivenValue> {
 		&self.header
 	}

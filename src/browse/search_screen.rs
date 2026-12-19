@@ -4,15 +4,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::android::{
-	AccessibleElement, KeyboardAvoidingElement, RippleElement, Role, SafeAreaElement, Sides,
-	StyledExt, TextInputEvent, TextInputState,
+	AccessibleElement, FrameElement, FrameLength, KeyboardAvoidingElement, RippleElement, Role,
+	SafeAreaElement, Sides, StyledExt, TextInputEvent, TextInputState,
 };
 use gpui::components::{Button, IconButton, SearchBar, Theme, TypeStyleExt};
 use gpui::material_symbols::{ARROW_BACK, CLOSE, HISTORY, SEARCH};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, Pixels, ReadGlobal, SharedString, Subscription, Task, Window,
-	div, px,
+	AnyElement, App, Div, Entity, ReadGlobal, SharedString, Subscription, Task, Window, div, px,
 };
 
 use super::BrowseCallbacks;
@@ -24,13 +23,12 @@ use super::search_results::{CategoryRow, ChannelRow, category_skeleton, channel_
 use crate::api::{SearchChannels, TwitchClient};
 use crate::settings::{PreferencesStore, SearchHistory};
 use crate::ui::{
-	LoadState, SectionBody, SectionHeader, SegmentedGroup, TintedIcon, color_scheme, spacing,
+	LoadState, SectionBody, SectionHeader, SegmentedGroup, TintedIcon, color_scheme, header_room,
+	spacing,
 };
 
 /// How long the query has to stay the same before it is sent.
 const DEBOUNCE: Duration = Duration::from_millis(300);
-/// Where the results start under the search bar.
-const CONTENT_TOP: Pixels = px(80.);
 const CHANNEL_SKELETONS: usize = 4;
 const CATEGORY_SKELETONS: usize = 3;
 
@@ -160,7 +158,13 @@ impl SearchScreen {
 		cx.notify();
 	}
 
-	fn header(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+	/// Where what is under the header starts, below the safe area.
+	fn content_top(&self, cx: &App) -> FrameLength {
+		let scroll = self.categories.read(cx).scroll().read(cx);
+		scroll.header_frame().height() + spacing::LG
+	}
+
+	fn header(&self, cx: &Context<Self>) -> impl IntoElement {
 		let on_back = Rc::clone(&self.callbacks.on_back);
 		let back = IconButton::standard("back", "Back", ARROW_BACK.svg().auto_mirrored())
 			.on_click(move |_, window, cx| on_back(window, cx));
@@ -171,16 +175,11 @@ impl SearchScreen {
 				this.search(cx);
 			},
 		));
-		let bar = SearchBar::docked("search", &self.input, false, |_, _, _| {})
+		let bar = SearchBar::inline("search", &self.input)
 			.flex_1()
 			.min_w_0()
 			.placeholder("Search channels or categories")
-			.leading_icon(
-				SEARCH
-					.svg()
-					.size(px(24.))
-					.text_color(color_scheme(window, cx).on_surface),
-			);
+			.leading_icon(SEARCH.svg().size(px(24.)));
 		let is_empty = self.input.read(cx).text().is_empty();
 		div()
 			.flex()
@@ -270,7 +269,7 @@ impl SearchScreen {
 				.child(
 					div()
 						.px(spacing::LG)
-						.pt(CONTENT_TOP)
+						.pt_frame(self.content_top(cx))
 						.pb(spacing::XXL)
 						.child(header)
 						.child(SegmentedGroup::new().children(rows)),
@@ -287,7 +286,8 @@ impl SearchScreen {
 		};
 		let this = cx.weak_entity();
 		let callbacks = self.callbacks.clone();
-		let top = move |_: &mut Window, _: &mut App| {
+		let scroll = self.categories.read(cx).scroll().clone();
+		let top = move |_: &mut Window, cx: &mut App| {
 			let rows = channels
 				.iter()
 				.map(|found| ChannelRow::new(found.clone(), callbacks.clone()));
@@ -303,7 +303,7 @@ impl SearchScreen {
 				let _ = this.update(cx, |this, cx| this.search_channels(Duration::ZERO, cx));
 			};
 			div()
-				.pt(CONTENT_TOP)
+				.child(header_room(scroll.read(cx), spacing::LG))
 				.child(SectionHeader::new("Channels"))
 				.child(with_retry(
 					body.content(content),
@@ -325,11 +325,8 @@ impl SearchScreen {
 					.into_any_element()
 			},
 			"No matching categories.",
-			move |categories| {
-				let rows = categories
-					.iter()
-					.map(|category| CategoryRow::new(category.clone(), callbacks.clone()));
-				div().children(rows).into_any_element()
+			move |category| {
+				CategoryRow::new(category.clone(), callbacks.clone()).into_any_element()
 			},
 			cx,
 		)
@@ -355,10 +352,10 @@ impl Render for SearchScreen {
 				},
 			));
 		}
-		let header = self.header(window, cx);
+		let header = self.header(cx);
 		let content = if self.query.is_empty() {
 			self.recent_searches(window, cx)
-				.unwrap_or_else(|| hint(window, cx).into_any_element())
+				.unwrap_or_else(|| hint(self.content_top(cx), window, cx).into_any_element())
 		} else {
 			self.results(cx)
 		};
@@ -372,15 +369,16 @@ impl Render for SearchScreen {
 	}
 }
 
-/// What is shown before there is a query, or any recent search.
-fn hint(window: &Window, cx: &App) -> Div {
+/// What is shown before there is a query, or any recent search, which starts `content_top` below
+/// the safe area.
+fn hint(content_top: FrameLength, window: &Window, cx: &App) -> Div {
 	div().size_full().safe_area_padding_at(Sides::TOP).child(
 		div()
 			.flex()
 			.flex_col()
 			.items_center()
 			.gap(spacing::LG)
-			.pt(CONTENT_TOP + spacing::XXXL)
+			.pt_frame(content_top + spacing::XXXL)
 			.px(spacing::XXL)
 			.type_style(Theme::global(cx).typography.body_large)
 			.text_center()

@@ -145,13 +145,7 @@ impl RenderOnce for ErrorBanner {
 			.type_style(typography::STATUS)
 			.text_color(scheme.on_error_container)
 			.accessibility(|banner| banner.live_region(LiveRegion::Polite))
-			.child(
-				ERROR
-					.svg()
-					.flex_none()
-					.size(px(20.))
-					.text_color(scheme.on_error_container),
-			)
+			.child(ERROR.svg().flex_none().size(px(20.)))
 			.child(div().flex_1().min_w_0().child(self.0))
 	}
 }

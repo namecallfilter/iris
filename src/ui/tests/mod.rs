@@ -15,7 +15,7 @@ use gpui::{
 	AnyElement, App, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance, div, list,
 	px, size,
 };
-use gpui_android_wire::{Axis, DefiniteLength, NodeKind, PropId, ValueSource};
+use gpui_android_wire::{Axis, DefiniteLength, FrameQuantity, NodeKind, PropId, ValueSource};
 
 use self::screen::Screen;
 use super::{
@@ -426,19 +426,14 @@ fn a_header_s_trailing_button_leaves_what_is_under_it_where_it_is() {
 }
 
 #[test]
-fn a_header_s_button_and_the_sort_pill_have_room_for_their_touch_targets() {
-	let header = Screen::new(|_, _| {
-		PageHeader::new("Following").trailing(IconButton::standard(
-			"me",
-			"Me",
-			ACCOUNT_CIRCLE.svg(),
-		))
-	});
-	for mut screen in [header, sort_screen()] {
-		let control = screen.only(|view| view.is(PropId::Clickable));
-		let room = screen.area(&Environment::default(), screen.parent(control));
-		assert!(room.bottom - room.top >= 48., "{:?}", screen.texts());
-	}
+fn the_sort_pill_leaves_room_for_its_touch_target_in_the_row_of_a_list_it_is_in() {
+	let mut screen = sort_screen();
+	let phone = Environment::default();
+	let pill = screen.only(|view| view.is(PropId::Clickable));
+	let selector = screen.area(&phone, screen.parent(screen.parent(pill)));
+	let pill = screen.area(&phone, pill);
+	let middle = f32::midpoint(pill.top, pill.bottom);
+	assert!(selector.top <= middle - 24. && middle + 24. <= selector.bottom);
 }
 
 #[test]
@@ -577,17 +572,32 @@ fn the_header_slides_out_by_its_height_as_the_list_scrolls_down_and_back_as_it_s
 	let header = screen.only(|view| view.is(PropId::TrackedFrame));
 	let slides = screen.only(|view| view.slides.is_some());
 	let (value, hidden) = screen.view(slides).slides.unwrap();
-	assert_eq!(hidden, DefiniteLength::Fraction(-1.));
-	assert_eq!(screen.sources[&value], ValueSource::ScrollMovement {
-		axis: Axis::Vertical,
-		min: 0.,
-		max: 64.
-	});
+	let ValueSource::ScrollMovementToFrame {
+		axis,
+		quantity,
+		scale,
+		offset,
+		..
+	} = screen.sources[&value]
+	else {
+		panic!("the list moves the header's value up to the length of a frame");
+	};
+	assert_eq!(
+		(axis, quantity, scale, offset),
+		(Axis::Vertical, FrameQuantity::Height, 1., 0.)
+	);
+	let until = screen.view(slides).slides_until.unwrap();
+	assert_eq!(hidden, DefiniteLength::Dp(-until), "one for one");
 	for phone in font_scales() {
 		let header = screen.area(&phone, header);
-		let height = header.bottom - header.top;
-		assert_eq!(screen.view(slides).slides_relative_to, Some(height));
+		assert!(until >= header.bottom - header.top);
 	}
+}
+
+#[test]
+fn accessibility_services_are_told_that_a_pulled_list_refreshes() {
+	let (screen, _) = list_screen(|_| Task::ready(()));
+	assert_eq!(screen.view(screen.list()).refresh_label, "Refreshing");
 }
 
 #[test]

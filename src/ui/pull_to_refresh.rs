@@ -70,6 +70,7 @@ pub fn refreshable(rows: List, refresh: &Entity<PullToRefresh>, window: &Window,
 	let refresh = refresh.clone();
 	rows.on_refresh(move |_, _, cx| refresh.update(cx, PullToRefresh::pulled))
 		.refreshing(refreshing)
+		.refresh_label("Refreshing")
 		.refresh_offset_frame(offset)
 		.refresh_color(scheme.on_primary_container)
 		.refresh_container_color(scheme.primary_container)

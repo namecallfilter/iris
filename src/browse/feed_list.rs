@@ -4,10 +4,10 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::android::{SafeAreaElement, Sides};
+use gpui::android::{ListElement, SafeAreaElement, Sides};
 use gpui::components::Button;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Entity, List, SharedString, Window, div, list};
+use gpui::{AnyElement, App, Div, Entity, List, Pixels, SharedString, Window, div, list, px};
 
 use super::BrowseCallbacks;
 use super::feed::{Feed, Listing, SortedListing};
@@ -20,6 +20,8 @@ use crate::ui::{
 
 /// About as many stream cards as fill a phone's screen.
 const STREAM_SKELETONS: usize = 10;
+/// The room between the items of a line of lanes.
+pub(super) const LANE_GAP: Pixels = px(10.);
 
 /// A [`Feed`] that the user pulls down to load again.
 pub(super) struct PulledFeed<L: Listing> {
@@ -63,28 +65,31 @@ pub(super) fn screen(
 		.child(ScrollChrome::new(scroll, header).child(content))
 }
 
-/// The list of `feed`: `top`, each `row` of items, and how their load goes, with `skeleton` in
-/// place of the items until the first are there and `empty_message` if there are none.
+/// The list of `feed`: `top`, each `item` in its [lane](Listing::LANES), and how their load goes,
+/// with `skeleton` in place of the items until the first are there and `empty_message` if there
+/// are none. `top` and how the load goes each take a line of the lanes to themselves.
 pub(super) fn feed_list<L: Listing>(
 	feed: &Entity<Feed<L>>, top: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 	skeleton: fn() -> AnyElement, empty_message: impl Into<SharedString>,
-	row: impl Fn(&[L::Item]) -> AnyElement + 'static, cx: &App,
+	item: impl Fn(&L::Item) -> AnyElement + 'static, cx: &App,
 ) -> List {
 	let empty_message = empty_message.into();
 	let rows = feed.read(cx).list().clone();
+	let last_row = rows.item_count() - 1;
 	let feed = feed.clone();
-	list(rows, move |index, window, cx| {
+	let list = list(rows, move |index, window, cx| {
 		let retry = {
 			let feed = feed.clone();
 			move |cx: &mut App| feed.update(cx, Feed::retry)
 		};
 		let shown = feed.read(cx);
 		let is_loading = shown.is_loading();
-		let content = if index == 0 {
+		let row = if index == 0 {
 			let state = shown.first_page();
 			let items = (!shown.items().is_empty()).then(div);
 			let body = SectionBody::new(state.clone(), skeleton(), empty_message.clone());
 			div()
+				.px(spacing::LG)
 				.safe_area_padding_at(Sides::TOP)
 				.child(top(window, cx))
 				.child(with_retry(
@@ -98,14 +103,32 @@ pub(super) fn feed_list<L: Listing>(
 			let state = shown.next_page();
 			let has_failed = matches!(state, LoadState::Failed(_));
 			let body = SectionBody::new(state.clone(), div(), "").content((!has_failed).then(div));
-			div()
-				.pb(spacing::XXL)
-				.child(with_retry(body, "retry-next", &state, is_loading, retry))
+			div().px(spacing::LG).pb(spacing::XXL).child(with_retry(
+				body,
+				"retry-next",
+				&state,
+				is_loading,
+				retry,
+			))
 		} else {
-			div().child(row(shown.row(index - 1)))
+			// The items after one that takes a line to itself fill the lanes from the first again.
+			let lane = u16::try_from((index - 1) % usize::from(L::LANES))
+				.expect("a lane is one of the list's lanes");
+			let (left, right) = lane_sides(lane, L::LANES);
+			div().pl(left).pr(right).child(item(shown.item(index - 1)))
 		};
-		content.px(spacing::LG).into_any_element()
-	})
+		row.into_any_element()
+	});
+	list.lanes(L::LANES).full_span_items([0, last_row])
+}
+
+/// The room at the left and the right of an item in `lane` of `lanes`, which share the list's width
+/// evenly, so that the items are as wide as each other, [`LANE_GAP`] apart, and as far from the
+/// sides of the list as a line across the lanes is.
+pub(super) fn lane_sides(lane: u16, lanes: u16) -> (Pixels, Pixels) {
+	let step = (spacing::LG * 2. - LANE_GAP) / f32::from(lanes);
+	let side = |lanes_beyond: u16| spacing::LG - step * f32::from(lanes_beyond);
+	(side(lane), side(lanes - 1 - lane))
 }
 
 /// `body`, with a button that calls `retry` under the error if `state` is one.
