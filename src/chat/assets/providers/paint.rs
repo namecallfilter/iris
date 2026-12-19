@@ -146,9 +146,11 @@ impl LayerKind {
 				[] => None,
 				[only] => Some(Fill::Color(only.color.into())),
 				_ => {
-					let stops = stops
-						.iter()
-						.map(|stop| linear_color_stop(Rgba::from(stop.color), stop.at));
+					// 7TV's stops are CSS's, where one before the stop before it is at that stop.
+					let stops = stops.iter().scan(f32::NEG_INFINITY, |furthest, stop| {
+						*furthest = furthest.max(stop.at);
+						Some(linear_color_stop(Rgba::from(stop.color), *furthest))
+					});
 					let gradient = TextPaint::linear_gradient(angle, stops);
 					Some(Fill::Gradient(if repeating {
 						gradient.repeating()
@@ -260,6 +262,23 @@ mod tests {
 			}],
 			..name()
 		});
+	}
+
+	#[test]
+	fn a_stop_before_the_one_before_it_is_moved_up_to_it() {
+		let stops = [
+			(0., color(255, 0, 0)),
+			(0.5, color(0, 255, 0)),
+			(0.2, color(0, 0, 255)),
+		];
+		let style = paint(&[linear(&stops)], &[]).style(name(), true);
+		let gradient = [
+			linear_color_stop(rgb(255, 0, 0), 0.),
+			linear_color_stop(rgb(0, 255, 0), 0.5),
+			linear_color_stop(rgb(0, 0, 255), 0.5),
+		];
+		let gradient = TextPaint::linear_gradient(90., gradient).repeating();
+		assert_eq!(style.paint, Some(gradient));
 	}
 
 	#[test]
