@@ -111,11 +111,13 @@ fn only_subscribers_can_write_in_a_room_for_subscribers() {
 	room.screen.until(|screen| !can_write(screen));
 
 	room.screen.tap("Send a message");
-	assert_eq!(room.screen.texts_in("chat-gate"), [
+	let shown = [
 		"Subscribers-Only Chat",
 		"Only Channel's subscribers can chat right now. Subscribe to join in.",
 		"Subscribe",
-	]);
+	];
+	room.screen
+		.until(|screen| screen.texts_in("chat-gate") == shown);
 	room.screen.tap("Subscribe");
 	assert_eq!(*room.taps.borrow(), [
 		"open https://www.twitch.tv/subs/channel"
