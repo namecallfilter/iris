@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui::android::{Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
 use gpui::components::Theme;
 use gpui::{WindowOptions, px, size};
-use gpui_android_wire::NodeKind;
+use gpui_android_wire::{NodeKind, ValueSource};
 use serde_json::json;
 
 use super::*;
@@ -402,6 +402,43 @@ fn back_pops_the_tabs_screens_then_shows_the_first_tab_then_leaves_the_app() {
 		Tab::Following
 	)]);
 	assert_eq!(launched.back_handler(), None);
+}
+
+#[test]
+fn the_back_gesture_previews_following_under_browse_or_settings_and_leaves_following_to_android() {
+	for (tab, title) in [
+		(Tab::Browse, "browse-title"),
+		(Tab::Settings, "settings-title"),
+	] {
+		let mut launched = Launched::new();
+		assert_eq!(launched.back_handler(), None, "{tab:?}");
+		launched.select(tab);
+		let handler = launched.back_handler().expect("the tabs take back");
+		let dismissed = launched.screen.view(handler).back_value;
+		let dismissed = dismissed.expect("back moves the tab out");
+		assert!(
+			matches!(
+				launched.screen.sources[&dismissed],
+				ValueSource::Back { .. }
+			),
+			"{tab:?}"
+		);
+		assert!(!launched.shows("following-title"), "{tab:?}");
+
+		launched.screen.move_value(dismissed, 0.4);
+		assert!(launched.shows("following-title"), "{tab:?}");
+		assert!(launched.shows(title), "{tab:?}");
+		launched.screen.move_value(dismissed, 0.);
+		assert!(!launched.shows("following-title"), "{tab:?}");
+		assert_eq!(launched.selected(), tab);
+
+		launched.screen.move_value(dismissed, 1.);
+		launched.swipe_back();
+		assert_eq!(launched.selected(), Tab::Following);
+		assert!(launched.shows("following-title"), "{tab:?}");
+		assert!(!launched.shows(title), "{tab:?}");
+		assert_eq!(launched.back_handler(), None, "{tab:?}");
+	}
 }
 
 #[test]
