@@ -96,12 +96,6 @@ class PlayerPluginTest {
 
 	@EmulatorOnly
 	@Test
-	fun theDecodersOfEveryPhoneAreKnown() {
-		assertTrue(decoderMimeTypes().containsAll(listOf("video/avc", "audio/mp4a-latm")))
-	}
-
-	@EmulatorOnly
-	@Test
 	fun theAppGoesOnInPictureInPicture() {
 		ActivityScenario.launch(GpuiActivity::class.java).use { scenario ->
 			val shown = CompletableFuture<GpuiActivity>()

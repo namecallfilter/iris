@@ -1,12 +1,15 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
+use gpui::android::TestApp;
 use reqwest::Url;
 use serde_json::{Value, json};
 
+use super::host::Host;
 use super::phone::{Phone, SIGNATURE, TOKEN, live, video};
 use crate::api::test_server::{Reply, Server};
-use crate::player::hls::{Quality, QualitySelection};
+use crate::player::hls::{Quality, QualitySelection, SupportedCodecs};
+use crate::player::host::supported_codecs;
 use crate::player::{PlayerController, PlayerError, PlayerState};
 
 const FULL_HD: Quality = Quality {
@@ -42,6 +45,21 @@ fn wait_until_closed(phone: &mut Phone, playlists: &Url) {
 }
 
 #[test]
+fn the_codecs_besides_h264_are_those_that_the_phone_has_decoders_of() {
+	let mut host = Host::new(TestApp::new());
+	let codecs = host.app.update(|cx| supported_codecs(cx));
+	host.sync();
+	let codecs = host
+		.app
+		.block_on(codecs)
+		.expect("the phone tells its decoders");
+	assert_eq!(codecs, SupportedCodecs {
+		hevc: true,
+		av1: false
+	});
+}
+
+#[test]
 fn plays_a_live_stream() {
 	let mut phone = Phone::new();
 	assert_eq!(phone.state(), None);
@@ -55,6 +73,11 @@ fn plays_a_live_stream() {
 	assert_eq!(master_url(&phone).host_str(), Some("127.0.0.1"));
 	let player = phone.host.stream("playback").unwrap();
 	assert_eq!(player["playing"], true);
+	assert_eq!(
+		player["audio"],
+		json!({"focus": true, "pause_when_noisy": true}),
+		"it gives way to calls and pauses as the headphones go"
+	);
 	assert_eq!(player["id3_emsg_schemes"], json!(["urn:twitch:id3"]));
 	assert_eq!(player["buffering"]["max_millis"], 6_000);
 	assert_eq!(phone.state(), Some(PlayerState::Buffering));
@@ -264,9 +287,9 @@ fn another_program_takes_the_place_of_the_one_before() {
 fn a_program_that_is_closed_while_it_loads_never_plays() {
 	let mut phone = Phone::with_twitch(Server::start(|_| Reply::Never));
 	phone.update(|player, cx| player.open(live("chess"), cx));
-	phone.host.wait_until("the request", |host| {
-		!host.calls("decoder_mime_types").is_empty()
-	});
+	phone
+		.host
+		.wait_until("the request", |host| !host.calls("decoders").is_empty());
 	phone.host.run();
 	phone.request();
 	phone.update(PlayerController::close);

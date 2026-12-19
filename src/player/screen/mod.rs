@@ -1,8 +1,7 @@
 //! The screen that shows what the [`PlayerController`](super::PlayerController) plays.
 //!
 //! The app keeps one [`PlayerScreen`], which is over its other screens: it fills the window, or is a
-//! bar under them that plays on while the user looks around. It draws the video at the same place in
-//! its tree in each of its layouts, as Android would otherwise make a new view for it.
+//! bar under them that plays on while the user looks around.
 
 mod chat_drawer;
 mod chat_options;

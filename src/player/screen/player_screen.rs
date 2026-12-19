@@ -666,7 +666,7 @@ impl Render for PlayerScreen {
 			.flex_none()
 			.overflow_hidden()
 			.bg(black())
-			.children(self.shown.video.map(|video| video.view().size_full()));
+			.children((self.shown.video).map(|video| video.view().key("video").size_full()));
 		if is_alone {
 			return root.absolute().inset_0().child(video.size_full());
 		}

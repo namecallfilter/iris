@@ -3,13 +3,16 @@
 use std::time::{Duration, Instant};
 
 use gpui::android::{
-	AppExt, HostCall, HostError, HostItems, HostMethod, HostStream, MediaSession, PictureInPicture,
+	AppExt, HostCall, HostError, HostItems, HostStream, MediaSession, PictureInPicture,
 	PlaybackState,
 };
 use gpui::prelude::*;
 use gpui::{App, Bounds, Pixels, Task, TaskExt, size};
+use gpui_android_video::decoders;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use super::hls::SupportedCodecs;
 
 /// The shape of nearly all of Twitch's streams. A picture-in-picture window has it, and shows others
 /// with bars.
@@ -17,14 +20,17 @@ const PICTURE_RATIO: f32 = 16. / 9.;
 /// How far the position that Android shows may be off.
 const POSITION_TOLERANCE: Duration = Duration::from_secs(1);
 
-/// Asks for the MIME types that the phone has decoders for.
-#[derive(Debug, Serialize)]
-pub(super) struct DecoderMimeTypes;
-
-impl HostMethod for DecoderMimeTypes {
-	type Output = Vec<String>;
-
-	const NAME: &'static str = "io.github.namecallfilter.iris.decoder_mime_types";
+/// Asks which of the video codecs besides H.264 the phone has decoders of.
+pub(super) fn supported_codecs(
+	cx: &App,
+) -> impl Future<Output = Result<SupportedCodecs, HostError>> + use<> {
+	let (hevc, av1) = (decoders(cx, "video/hevc"), decoders(cx, "video/av01"));
+	async move {
+		Ok(SupportedCodecs {
+			hevc: !hevc.await?.is_empty(),
+			av1: !av1.await?.is_empty(),
+		})
+	}
 }
 
 /// Runs the app's `AudioPlaybackService` while it is open, which lets the app play on without a

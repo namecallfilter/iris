@@ -66,7 +66,7 @@ impl<A: HoldsApp> Host<A> {
 						let arguments: Value = serde_json::from_str(&arguments).unwrap();
 						let name = short(name);
 						let value = match name {
-							"decoder_mime_types" => json!(["audio/mp4a-latm", "video/hevc"]),
+							"decoders" => decoders(&arguments),
 							"current_playback" => self.playback.clone(),
 							_ => Value::Null,
 						};
@@ -103,7 +103,7 @@ impl<A: HoldsApp> Host<A> {
 	pub fn take_calls(&mut self) -> Vec<&'static str> {
 		let names = self.calls.drain(..).map(|(name, _)| name);
 		names
-			.filter(|name| !matches!(*name, "decoder_mime_types" | "current_playback"))
+			.filter(|name| !matches!(*name, "decoders" | "current_playback"))
 			.collect()
 	}
 
@@ -186,6 +186,17 @@ fn playback() -> Value {
 		"live": null,
 		"error": null,
 	})
+}
+
+/// The phone's decoders of the media type that `arguments` name: one of HEVC and none of AV1.
+fn decoders(arguments: &Value) -> Value {
+	match arguments["mime"].as_str() {
+		Some("video/hevc") => {
+			json!([{"name": "c2.android.hevc.decoder", "hardware_accelerated": false}])
+		}
+		Some("video/av01") => json!([]),
+		other => panic!("the player asks for no decoders of {other:?}"),
+	}
 }
 
 fn short(name: &'static str) -> &'static str {

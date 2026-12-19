@@ -1,8 +1,11 @@
 use std::thread;
 use std::time::Duration;
 
+use gpui::android::ImageElement;
 use gpui::prelude::*;
-use gpui::{Div, ObjectFit, Pixels, SharedString, div, img};
+use gpui::{
+	Bounds, DevicePixels, Img, ObjectFit, Pixels, SharedString, StyledImage, img, point, size,
+};
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::Value;
@@ -32,8 +35,8 @@ pub(super) struct Storyboard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Frame<'a> {
 	image: &'a SharedString,
-	column: u16,
-	row: u16,
+	/// Where in the image the picture is, in its pixels.
+	part: Bounds<DevicePixels>,
 }
 
 /// A storyboard as Twitch describes it.
@@ -118,12 +121,16 @@ impl Storyboard {
 		let at = u32::try_from(at).map_or(last, |at| at.min(last));
 		let cell = at % per_image;
 		let narrow =
-			|number: u32| u16::try_from(number).expect("it is less than the columns or the rows");
+			|number: u32| i32::try_from(number).expect("it is less than the columns or the rows");
 		let image = usize::try_from(at / per_image).expect("it is the index of an image");
+		let (width, height) = (i32::from(self.width), i32::from(self.height));
+		let origin = point(
+			width.saturating_mul(narrow(cell % u32::from(self.columns))),
+			height.saturating_mul(narrow(cell / u32::from(self.columns))),
+		);
 		Frame {
 			image: &self.images[image],
-			column: narrow(cell % u32::from(self.columns)),
-			row: narrow(cell / u32::from(self.columns)),
+			part: Bounds::new(origin, size(width, height)).map(DevicePixels),
 		}
 	}
 
@@ -132,23 +139,14 @@ impl Storyboard {
 		width * (f32::from(self.height) / f32::from(self.width))
 	}
 
-	/// The picture nearest before `position`.
-	pub fn picture(&self, position: Duration, width: Pixels) -> Div {
-		let Frame { image, column, row } = self.frame_at(position);
-		let height = self.height(width);
-		let sheet = img(image.clone())
+	/// The picture nearest before `position`, `width` wide.
+	pub fn picture(&self, position: Duration, width: Pixels) -> Img {
+		let Frame { image, part } = self.frame_at(position);
+		img(image.clone())
+			.source_rect(part)
 			.object_fit(ObjectFit::Fill)
-			.absolute()
-			.left(-width * f32::from(column))
-			.top(-height * f32::from(row))
-			.w(width * f32::from(self.columns))
-			.h(height * f32::from(self.rows));
-		div()
-			.relative()
-			.overflow_hidden()
 			.w(width)
-			.h(height)
-			.child(sheet)
+			.h(self.height(width))
 	}
 }
 
@@ -181,18 +179,24 @@ mod tests {
 	#[test]
 	fn each_place_in_a_video_has_its_picture_in_the_largest_storyboard() {
 		let storyboard = storyboard();
-		for (seconds, image, column, row) in [
+		for (seconds, image, x, y) in [
 			(0, "https://example.com/boards/high-0.jpg", 0, 0),
 			(182, "https://example.com/boards/high-0.jpg", 0, 0),
-			(183, "https://example.com/boards/high-0.jpg", 1, 0),
-			(183 * 49, "https://example.com/boards/high-0.jpg", 4, 9),
+			(183, "https://example.com/boards/high-0.jpg", 220, 0),
+			(
+				183 * 49,
+				"https://example.com/boards/high-0.jpg",
+				880,
+				1_116,
+			),
 			(183 * 50, "https://cdn.example.com/high-1.jpg", 0, 0),
 			(u64::MAX, "https://cdn.example.com/high-1.jpg", 0, 0),
 		] {
 			let frame = storyboard.frame_at(Duration::from_secs(seconds));
+			let part = Bounds::new(point(x, y), size(220, 124)).map(DevicePixels);
 			assert_eq!(
-				(frame.image.as_str(), frame.column, frame.row),
-				(image, column, row),
+				(frame.image.as_str(), frame.part),
+				(image, part),
 				"{seconds}"
 			);
 		}
