@@ -331,10 +331,14 @@ fn a_signed_out_user_sees_the_live_channels_under_an_offer_to_log_in() {
 		"Ann, 1 viewers",
 		"Ann",
 		"Chess",
-		"Ann plays",
 	] {
 		tab.screen.tap(text);
 	}
+	assert_eq!(
+		tab.screen.taps("Ann plays"),
+		None,
+		"the title opens nothing"
+	);
 	assert_eq!(*tab.opened.borrow(), [
 		"login ",
 		"offer ",
@@ -451,13 +455,13 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 		"Name2, 2468 viewers",
 		"Name2",
 		"Chess",
-		"Title2",
 		"Name1",
 		"login3",
 		"Your channel",
 	] {
 		tab.screen.tap(text);
 	}
+	assert_eq!(tab.screen.taps("Title2"), None, "the title opens nothing");
 	assert_eq!(*tab.opened.borrow(), [
 		"player login2",
 		"channel login2",

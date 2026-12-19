@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- Light or dark with the system until the app's first frame, which then draws over the whole window and gives the
+	     system bars their icons itself. -->
+	<style name="Theme.Iris" parent="@android:style/Theme.DeviceDefault.DayNight">
+		<item name="android:windowActionBar">false</item>
+		<item name="android:windowNoTitle">true</item>
+		<item name="android:windowLightStatusBar">?android:attr/isLightTheme</item>
+		<item name="android:windowLightNavigationBar">?android:attr/isLightTheme</item>
+	</style>
+</resources>

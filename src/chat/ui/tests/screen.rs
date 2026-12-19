@@ -88,7 +88,7 @@ impl View {
 			PropChange::Set(Prop::TextRuns(runs)) => {
 				let images = runs.iter().filter_map(|run| {
 					let image = run.image?;
-					let size = [image.width, image.height];
+					let size = [image.width.unwrap(), image.height];
 					Some((run.start..run.end, image.source.to_owned(), size))
 				});
 				self.images = images.collect();

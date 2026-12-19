@@ -49,7 +49,6 @@ pub struct MessageLook<'a> {
 }
 
 /// How the text of a message is written.
-#[derive(Clone, Copy)]
 struct BodyStyle {
 	text: HighlightStyle,
 	gifs: GifPlace,
@@ -286,7 +285,7 @@ impl MessageLook<'_> {
 				} else {
 					before
 				},
-				style.text,
+				style.text.clone(),
 			);
 			start = token.range.end;
 			let label = &body[token.range.clone()];
@@ -295,7 +294,7 @@ impl MessageLook<'_> {
 					let url = emote_url(id, self.is_dark);
 					text.push_image(label, url, self.emote_size());
 				}
-				TokenKind::Emote { .. } => text.push_styled(label, style.text),
+				TokenKind::Emote { .. } => text.push_styled(label, style.text.clone()),
 				TokenKind::KnownEmote { emote } => {
 					let height = self.emote_size().height;
 					text.push_image(label, emote.url(self.is_dark), emote.size_at(height));
@@ -307,7 +306,7 @@ impl MessageLook<'_> {
 				TokenKind::Mention { name } => {
 					let bold = HighlightStyle {
 						font_weight: Some(FontWeight::BOLD),
-						..style.text
+						..style.text.clone()
 					};
 					match login_of(name, parent) {
 						Some(login) => text.push_target(label, bold, Target::User(login)),
@@ -321,7 +320,7 @@ impl MessageLook<'_> {
 							thickness: px(1.),
 							..UnderlineStyle::default()
 						}),
-						..style.text
+						..style.text.clone()
 					};
 					text.push_target(label, link, Target::Url(url.clone()));
 				}

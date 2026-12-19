@@ -179,7 +179,7 @@ impl Screens {
 				}
 			})
 			.detach();
-			LoginScreen::new(self.auth.clone(), cx)
+			LoginScreen::new(self.auth.clone())
 		});
 		cx.subscribe(&login, |navigator, _, _: &LoginClosed, cx| {
 			// The user may have left the screen already, which is then still moving out.

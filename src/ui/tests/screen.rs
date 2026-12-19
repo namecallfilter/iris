@@ -45,6 +45,8 @@ pub(crate) struct View {
 	pub animated_to: Option<u32>,
 	/// Where the view's back handler comes among those of the window.
 	pub back: Option<u32>,
+	/// The value that a predictive back gesture moves as it takes back for the view.
+	pub back_value: Option<ValueId>,
 	pub text: String,
 	font: Font,
 	pub label: String,
@@ -141,6 +143,7 @@ impl View {
 			PropChange::Set(Prop::TranslateYRelativeTo(length)) => self.slides_relative_to = length,
 			PropChange::Set(Prop::ListRefreshOffset(offset)) => self.refresh_offset = offset,
 			PropChange::Set(Prop::BackHandler(back)) => self.back = back,
+			PropChange::Set(Prop::BackValue(value)) => self.back_value = value,
 			PropChange::Bind(Binding {
 				value,
 				mapping: Mapping::HiddenAt(number),
@@ -155,6 +158,7 @@ impl View {
 			}
 			PropChange::Reset(PropId::Drag) => self.drags = None,
 			PropChange::Reset(PropId::BackHandler) => self.back = None,
+			PropChange::Reset(PropId::BackValue) => self.back_value = None,
 			PropChange::Reset(PropId::Text) => self.text.clear(),
 			PropChange::Reset(PropId::Hidden) => {
 				self.turn(PropId::Hidden, false);
@@ -528,13 +532,14 @@ impl Screen {
 		self.sync();
 	}
 
-	/// Presses the view that says `text` or is labelled so for as long as a long press takes. The
-	/// view that takes a long press takes taps too.
+	/// Presses the view that says `text` or is labelled so for as long as a long press takes, which
+	/// the innermost view around it that takes long presses takes.
 	pub fn long_press(&mut self, text: &str) {
-		let pressed = self.taps(text);
-		let pressed = pressed.filter(|node| self.views[node].is(PropId::LongPressable));
-		self.app
-			.long_press(pressed.expect("the view takes long presses"), 0., 0.);
+		let mut pressed = self.only(|view| view.text == text || view.label == text);
+		while !self.views[&pressed].is(PropId::LongPressable) {
+			pressed = self.parent(pressed);
+		}
+		self.app.long_press(pressed, 0., 0.);
 		self.sync();
 	}
 
@@ -708,6 +713,13 @@ impl Screen {
 			texts,
 			areas,
 		}
+	}
+
+	/// Has the host move `value` to `number`, as a gesture does, and tell the app.
+	pub fn move_value(&mut self, value: ValueId, number: f32) {
+		self.numbers.insert(value, number);
+		self.app.value_changed(value, number);
+		self.sync();
 	}
 
 	/// Ends each animation that the host was given at its target.
