@@ -4,12 +4,12 @@
 
 use std::collections::HashMap;
 
-use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role};
+use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role, TouchTargetElement};
 use gpui::components::{ColorScheme, Theme, TypeStyleExt};
 use gpui::material_symbols::Symbol;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, Div, ElementId, Empty, Entity, Hsla, Pixels, ReadGlobal,
+	AnyElement, App, ClickEvent, Div, Edges, ElementId, Empty, Entity, Hsla, Pixels, ReadGlobal,
 	SharedString, Stateful, Window, div, px,
 };
 use jiff::Timestamp;
@@ -133,7 +133,8 @@ impl RenderOnce for HighlightDeck {
 				.map(|(at, card)| glance(card, at == front, &state, &scheme, cx));
 			return deck.gap(spacing::SM).children(glances).into_any_element();
 		}
-		let card = cards.into_iter().nth(front).map(|card| card.card);
+		let card = cards.into_iter().nth(front);
+		let card = card.map(|card| div().occlude().child(card.card));
 		let spread = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
 			state.update(cx, |state, cx| {
 				state.is_spread = true;
@@ -156,6 +157,11 @@ impl RenderOnce for HighlightDeck {
 				behind.expanded(false)
 			})
 			.ripple(Hsla::from(scheme.on_surface).alpha(0.1))
+			// Only a strip of the card behind peeks out, too thin a target for a finger alone.
+			.hit_slop(Edges {
+				top: spacing::SM,
+				..Edges::default()
+			})
 			.on_click(spread);
 		let stack = div()
 			.relative()
