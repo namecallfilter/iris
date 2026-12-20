@@ -4,7 +4,7 @@ use gpui_android_wire::TextPaintKind;
 use serde_json::{Value, json};
 
 use super::room::{Room, wait};
-use super::screen::{Painted, Screen, View};
+use super::screen::{Painted, Screen, Styled, View};
 use crate::api::test_server::{Reply, Request};
 
 const WIDE: &str = "https://cdn.7tv.app/emote/w1/2x.webp";
@@ -107,6 +107,11 @@ fn providers(request: &Request, paint: &Value) -> Option<Reply> {
 fn zero_width(mut emote: Value, flag: &str, value: impl Into<Value>) -> Value {
 	emote[flag] = value.into();
 	emote
+}
+
+/// The whole text of the line of the message of Bob that says `text`, with his badges.
+fn line_text(screen: &Screen, text: &str) -> String {
+	line(screen, text).unwrap().text.clone()
 }
 
 /// The line of the message of Bob that says `text`, after his badges.
@@ -302,6 +307,86 @@ fn a_7tv_radial_gradient_fills_the_name_of_a_user_who_wears_it() {
 	assert_eq!(painted(&room, "hi"), name, "a gradient doesn't play");
 	room.prefer(|chat| chat.seven_tv_paints = false);
 	assert_eq!(painted(&room, "hi"), []);
+}
+
+/// The parts of `view` that are painted.
+fn painted_in(view: &View) -> Vec<(String, Painted)> {
+	let painted = view.painted().into_iter();
+	painted
+		.map(|(part, painted)| (part, painted.clone()))
+		.collect()
+}
+
+#[test]
+fn the_paint_of_a_user_fills_their_name_wherever_it_is() {
+	let mut room = opened();
+	let parent = "reply-parent-msg-id=gone;reply-parent-user-id=5;reply-parent-user-login=bob;\
+		reply-parent-display-name=Bob;reply-parent-msg-body=wideEmote";
+	room.send_from(
+		"6",
+		"cat",
+		"c1",
+		&format!("display-name=Cat;{parent}"),
+		"@Bob yes",
+	);
+	let quote = "Replying to Bob: wideEmote";
+	let paint = || Painted {
+		paint: Some(TextPaintKind::Image),
+		source: PLAYING_PAINT.to_owned(),
+		shadows: 1,
+	};
+	room.screen.until(|screen| {
+		let quote = screen.view_that_says(quote);
+		quote.is_some_and(|quote| painted_in(quote) == [("Bob".to_owned(), paint())])
+	});
+	let quoted = room.screen.view_that_says(quote).unwrap();
+	assert_eq!(
+		quoted.images(),
+		[("wideEmote".to_owned(), WIDE)],
+		"the paint of whom it answers loads though they didn't write"
+	);
+
+	receive(&mut room, "", "hi", 0);
+	let text = "hey bob and @Bob";
+	room.send_from("6", "cat", "c2", "display-name=Cat", text);
+	let line = format!("Cat: {text}");
+	room.screen.until(|screen| screen.says(&line));
+	assert_eq!(painted_in(room.screen.view_that_says(&line).unwrap()), [
+		("bob".to_owned(), paint()),
+		("@Bob".to_owned(), paint()),
+	]);
+
+	let input = room.screen.app.find_tag("composer").unwrap();
+	room.screen.app.focus_changed(Some(input));
+	room.screen.write("@bo");
+	room.screen
+		.until(|screen| screen.texts_in("suggestions") == ["Bob"]);
+	let suggested = room.screen.views_in("suggestions");
+	let suggested = suggested.iter().find(|view| view.text == "Bob").unwrap();
+	assert_eq!(painted_in(suggested), [("Bob".to_owned(), paint())]);
+
+	let row = line_text(&room.screen, "hi");
+	room.screen.long_press(&row);
+	let replied = room.screen.views_in("reply");
+	let replied = replied.iter().find(|view| view.text == row).unwrap();
+	assert_eq!(painted_in(replied), [("Bob".to_owned(), paint())]);
+}
+
+#[test]
+fn a_name_that_the_user_writes_is_in_the_first_color_of_a_gradient() {
+	let red = json!({"r": 255, "g": 0, "b": 0, "a": 255});
+	let blue = json!({"r": 0, "g": 0, "b": 255, "a": 255});
+	let mut room = wearing(json!({
+		"__typename": "PaintLayerTypeLinearGradient", "angle": 90, "repeating": false,
+		"stops": [{"at": 0, "color": red}, {"at": 1, "color": blue}],
+	}));
+	receive(&mut room, "", "hi", 0);
+	room.screen.write("hi @bob");
+	let styled = room.screen.composer().styled();
+	assert_eq!(styled, [("@bob".to_owned(), Styled {
+		color: Some(0xff00_00ff),
+		is_bold: true,
+	})]);
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use std::mem;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,8 +11,8 @@ use gpui::components::{Button, IconButton, Theme, TypeStyleExt};
 use gpui::material_symbols::{CLOSE, MOOD, MORE_VERT, REPLY, SEND};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, Div, Entity, EventEmitter, Pixels, ReadGlobal, SharedString, Subscription, Task,
-	Window, div, px,
+	AnyElement, App, Div, Entity, EventEmitter, FontWeight, HighlightStyle, Pixels, ReadGlobal,
+	Rgba, SharedString, Subscription, Task, Window, div, px,
 };
 use jiff::Timestamp;
 
@@ -19,14 +20,15 @@ use super::super::ChatStatus;
 use super::super::account::Channel;
 use super::super::assets::ChatAssets;
 use super::super::live::{AccountStatus, LiveChat, LiveChatState, RoomModes, SendError, Standing};
-use super::super::message::ChatMessage;
+use super::super::message::{ChatMessage, Chatter, MessageBody};
 use super::autocomplete::Autocomplete;
 use super::emote_picker::{EmotePicked, EmotePicker};
 use super::gate::ChatGate;
-use super::handlers::{Handler, TextHandler};
-use super::notice_text::{DELETED_PARENT, sender_name};
+use super::handlers::{Handler, Handlers, TextHandler};
+use super::message_row::{MessageLook, name_style};
+use super::tokens::{TokenKind, tokens};
 use crate::api::TwitchClient;
-use crate::ui::{color_scheme, radius, spacing, typography};
+use crate::ui::{color_scheme, is_dark, radius, spacing, typography};
 
 const PICKER_HEIGHT: Pixels = px(280.);
 /// As tall as the room that the small buttons in and beside the field take for a touch.
@@ -36,6 +38,8 @@ pub(super) const FIELD_HEIGHT: Pixels = px(48.);
 pub struct Composer {
 	chat: Rc<LiveChat>,
 	room: Room,
+	/// The signed-in user.
+	viewer: Option<Chatter>,
 	input: Entity<TextInputState>,
 	/// Whether the keyboard was shown when the composer was last rendered.
 	was_keyboard_shown: bool,
@@ -92,16 +96,18 @@ impl Room {
 impl EventEmitter<MessageSent> for Composer {}
 
 impl Composer {
-	/// The composer of `chat`, which `gate` keeps the user from writing in as long as it does.
+	/// The composer of `chat`, where `viewer` writes, which `gate` keeps them from writing in as
+	/// long as it does.
 	pub fn new(
-		chat: Rc<LiveChat>, room: Room, gate: Entity<ChatGate>, client: TwitchClient,
+		chat: Rc<LiveChat>, viewer: Option<Chatter>, gate: Entity<ChatGate>, client: TwitchClient,
 		channel: Channel, assets: Entity<ChatAssets>, cx: &mut Context<Self>,
 	) -> Self {
+		let room = Room::from(&*chat.state().borrow());
 		let input = cx.new(TextInputState::new);
 		let autocomplete = {
-			let (input, state, assets) = (input.clone(), chat.state(), assets.clone());
+			let (input, assets) = (input.clone(), assets.clone());
 			let login = channel.login;
-			cx.new(|cx| Autocomplete::new(input, state, assets, client, login, cx))
+			cx.new(|cx| Autocomplete::new(input, assets, client, login, cx))
 		};
 		let picker = {
 			let assets = assets.clone();
@@ -110,6 +116,7 @@ impl Composer {
 		Self {
 			chat,
 			room,
+			viewer,
 			_gate: cx.observe(&gate, |_, _, cx| cx.notify()),
 			gate,
 			_input: cx.subscribe(&input, |composer, _, event, cx| match event {
@@ -329,13 +336,22 @@ impl Composer {
 
 	fn reply_banner(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
 		let message = self.reply_to.as_ref()?;
-		let scheme = color_scheme(window, cx);
 		let typography = &Theme::global(cx).typography;
-		let title = format!("Replying to {}", sender_name(message));
-		let text = match message.moderation {
-			Some(_) => DELETED_PARENT,
-			None => message.body.text(),
+		let assets = self.assets.read(cx);
+		let handlers = Handlers::default();
+		let look = MessageLook {
+			preferences: assets.preferences(cx),
+			assets,
+			viewer: self.viewer.as_ref(),
+			blocked: None,
+			handlers: &handlers,
+			quotes_parents: false,
+			scheme: color_scheme(window, cx),
+			is_dark: is_dark(window, cx),
+			font_scale: window.font_scale(),
 		};
+		let scheme = &look.scheme;
+		let summary = look.summary("replied", message, scheme.surface_container);
 		let close = IconButton::standard("cancel-reply", "Cancel the reply", CLOSE.svg());
 		let icon = REPLY.svg();
 		let banner = div()
@@ -363,15 +379,9 @@ impl Composer {
 						div()
 							.truncate()
 							.type_style(typography.label_large)
-							.child(title),
+							.child("Replying to"),
 					)
-					.child(
-						div()
-							.truncate()
-							.type_style(typography.body_small)
-							.text_color(scheme.on_surface_variant)
-							.child(text.to_owned()),
-					),
+					.child(summary),
 			)
 			.child(close.on_click(cx.listener(|composer, _, _, cx| {
 				composer.reply_to = None;
@@ -416,6 +426,7 @@ impl Composer {
 			Some(_) => self.gated_field(field, window, cx),
 			None => field.child(
 				text_input(&self.input)
+					.highlights(self.name_highlights(text, scheme.surface_container_high, cx))
 					.test_tag("composer")
 					.hint(self.room.hint())
 					.hint_color(scheme.on_surface_variant)
@@ -445,6 +456,36 @@ impl Composer {
 			Some(send)
 		};
 		action_row(field).children(action).into_any_element()
+	}
+
+	/// The names of chatters in `text`, which the user writes on `background`, each in its style: in
+	/// bold, and in the color or 7TV paint of a chatter whom the chat knows.
+	fn name_highlights(
+		&self, text: &str, background: Rgba, cx: &App,
+	) -> Vec<(Range<usize>, HighlightStyle)> {
+		let assets = self.assets.read(cx);
+		let preferences = assets.preferences(cx);
+		let body = MessageBody::new(text.to_owned(), Vec::new());
+		let find_emote = |word: &str| assets.usable_emote(word, &preferences);
+		let tokens = tokens(&body, find_emote, |name| assets.chatter(name));
+		let known_style =
+			|chatter: &Chatter, color| name_style(assets, &preferences, chatter, color, background);
+		let highlights = tokens.into_iter().filter_map(|token| {
+			let style = match token.kind {
+				TokenKind::Mention {
+					chatter: Some(known),
+					..
+				}
+				| TokenKind::Name { chatter: known } => known_style(&known.chatter, known.color),
+				TokenKind::Mention { chatter: None, .. } => HighlightStyle {
+					font_weight: Some(FontWeight::BOLD),
+					..HighlightStyle::default()
+				},
+				_ => return None,
+			};
+			Some((token.range, style))
+		});
+		highlights.collect()
 	}
 
 	/// The field in place of the input while something keeps the user from writing, which tells

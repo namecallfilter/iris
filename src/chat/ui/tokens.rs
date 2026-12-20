@@ -1,7 +1,8 @@
+use std::iter;
 use std::ops::Range;
 
 use super::super::assets::ChatEmote;
-use super::super::message::{Media, MessageBody};
+use super::super::message::{KnownChatter, Media, MessageBody};
 use super::links::{is_name_char, links_in};
 
 /// The longest name that is taken for a mention.
@@ -31,6 +32,13 @@ pub enum TokenKind<'a> {
 	/// A name after an `@`.
 	Mention {
 		name: &'a str,
+		/// Whom it mentions, if the chat knows them.
+		chatter: Option<&'a KnownChatter>,
+	},
+	/// A word that is the name of a chatter whom the chat knows, which mentions them without an
+	/// `@`.
+	Name {
+		chatter: &'a KnownChatter,
 	},
 	Link {
 		url: String,
@@ -38,9 +46,11 @@ pub enum TokenKind<'a> {
 }
 
 /// Returns the tokens of `body` in order, which don't overlap. Words that `find_emote` knows are
-/// emotes as well as those that Twitch says are.
+/// emotes as well as those that Twitch says are, and words that are the names of chatters whom
+/// `find_chatter` knows mention them.
 pub fn tokens<'a>(
 	body: &'a MessageBody, find_emote: impl Fn(&str) -> Option<&'a ChatEmote>,
+	find_chatter: impl Fn(&str) -> Option<&'a KnownChatter>,
 ) -> Vec<Token<'a>> {
 	let mut tokens = Vec::new();
 	let mut text_start = 0;
@@ -50,6 +60,7 @@ pub fn tokens<'a>(
 			body.text(),
 			text_start..media.range.start,
 			&find_emote,
+			&find_chatter,
 		);
 		text_start = media.range.end;
 		let kind = match &media.content {
@@ -66,6 +77,7 @@ pub fn tokens<'a>(
 		body.text(),
 		text_start..body.text().len(),
 		&find_emote,
+		&find_chatter,
 	);
 	tokens
 }
@@ -73,6 +85,7 @@ pub fn tokens<'a>(
 fn push_text_tokens<'a>(
 	tokens: &mut Vec<Token<'a>>, text: &'a str, range: Range<usize>,
 	find_emote: &impl Fn(&str) -> Option<&'a ChatEmote>,
+	find_chatter: &impl Fn(&str) -> Option<&'a KnownChatter>,
 ) {
 	let mut start = range.start;
 	for piece in text[range].split_inclusive(char::is_whitespace) {
@@ -85,38 +98,79 @@ fn push_text_tokens<'a>(
 		} else {
 			let mut rest = 0;
 			for link in links_in(word) {
-				push_mentions(tokens, &word[rest..link.range.start], start + rest);
+				push_names(tokens, word, rest..link.range.start, start, find_chatter);
 				rest = link.range.end;
 				tokens.push(Token {
 					range: start + link.range.start..start + link.range.end,
 					kind: TokenKind::Link { url: link.url },
 				});
 			}
-			push_mentions(tokens, &word[rest..], start + rest);
+			push_names(tokens, word, rest..word.len(), start, find_chatter);
 		}
 		start += piece.len();
 	}
 }
 
-/// Adds the mentions in `part`, which is at `start` of the message.
-fn push_mentions<'a>(tokens: &mut Vec<Token<'a>>, part: &'a str, start: usize) {
-	for (at, _) in part.match_indices('@') {
-		let after = &part[at + 1..];
-		let length = after.find(|c| !is_name_char(c)).unwrap_or(after.len());
-		let name = &after[..length];
-		let is_apart = !part[..at].ends_with(|c| is_name_char(c) || c == '@');
-		if is_apart && (1..=MAX_NAME_CHARACTERS).contains(&name.chars().count()) {
+/// Adds the mentions in `part` of `word`, which is at `start` of the message: names after an `@`,
+/// and other words that are the names of chatters whom `find_chatter` knows.
+fn push_names<'a>(
+	tokens: &mut Vec<Token<'a>>, word: &'a str, part: Range<usize>, start: usize,
+	find_chatter: &impl Fn(&str) -> Option<&'a KnownChatter>,
+) {
+	let offset = part.start;
+	for run in name_runs(&word[part]) {
+		let run = offset + run.start..offset + run.end;
+		let name = &word[run.clone()];
+		if name.chars().count() > MAX_NAME_CHARACTERS {
+			continue;
+		}
+		let before = &word[..run.start];
+		let after = word[run.end..].chars().next();
+		if let Some(at) = before.strip_suffix('@') {
+			let is_apart = at.len() >= offset
+				&& !at.ends_with(|c| is_name_char(c) || c == '@')
+				&& !after.is_some_and(is_name_char);
+			if is_apart {
+				tokens.push(Token {
+					range: start + run.start - 1..start + run.end,
+					kind: TokenKind::Mention {
+						name,
+						chatter: find_chatter(name),
+					},
+				});
+			}
+		} else if !before.ends_with(is_bound)
+			&& !after.is_some_and(is_bound)
+			&& let Some(chatter) = find_chatter(name)
+		{
 			tokens.push(Token {
-				range: start + at..start + at + 1 + length,
-				kind: TokenKind::Mention { name },
+				range: start + run.start..start + run.end,
+				kind: TokenKind::Name { chatter },
 			});
 		}
 	}
 }
 
+/// Whether `c` beside a word keeps it from being a name, as it is in an address or another word.
+fn is_bound(c: char) -> bool {
+	is_name_char(c) || matches!(c, '@' | '.' | '/' | '-')
+}
+
+/// The ranges of the longest runs of the characters of names in `text`.
+fn name_runs(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+	let mut rest = 0;
+	iter::from_fn(move || {
+		let start = rest + text[rest..].find(is_name_char)?;
+		let length = text[start..].find(|c| !is_name_char(c));
+		let end = length.map_or(text.len(), |length| start + length);
+		rest = end;
+		Some(start..end)
+	})
+}
+
 #[cfg(test)]
 mod tests {
-	use super::super::super::message::InlineMedia;
+	use super::super::super::message::{Chatter, InlineMedia};
 	use super::*;
 	use crate::api::Emote;
 
@@ -130,7 +184,10 @@ mod tests {
 	const fn mention(range: Range<usize>, name: &str) -> Token<'_> {
 		Token {
 			range,
-			kind: TokenKind::Mention { name },
+			kind: TokenKind::Mention {
+				name,
+				chatter: None,
+			},
 		}
 	}
 
@@ -170,7 +227,7 @@ mod tests {
 				}),
 			),
 		]);
-		let found = tokens(&body, |_| None);
+		let found = tokens(&body, |_| None, |_| None);
 		let gif = TokenKind::Gif {
 			url: "https://images.test/g.gif",
 		};
@@ -191,12 +248,13 @@ mod tests {
 	fn mentions_stand_apart_and_are_not_part_of_links() {
 		let names = |text: &str| {
 			let body = MessageBody::new(text.to_owned(), Vec::new());
-			let names = tokens(&body, |_| None)
-				.into_iter()
-				.filter_map(|token| match token.kind {
-					TokenKind::Mention { name } => Some(name.to_owned()),
-					_ => None,
-				});
+			let names =
+				tokens(&body, |_| None, |_| None)
+					.into_iter()
+					.filter_map(|token| match token.kind {
+						TokenKind::Mention { name, .. } => Some(name.to_owned()),
+						_ => None,
+					});
 			names.collect::<Vec<_>>()
 		};
 		assert_eq!(names("@a @b_1! (@c)@d"), ["a", "b_1", "c", "d"]);
@@ -220,12 +278,86 @@ mod tests {
 			token: "Kappa".to_owned(),
 		});
 		let body = text("Kappa KappaHD\tKappa, \u{3000}Kappa");
-		let found = tokens(&body, |token| (token == kappa.token).then_some(&kappa));
+		let found = tokens(
+			&body,
+			|token| (token == kappa.token).then_some(&kappa),
+			|_| None,
+		);
 		let known = |range| Token {
 			range,
 			kind: TokenKind::KnownEmote { emote: &kappa },
 		};
 		assert_eq!(found, [known(0..5), known(24..29)]);
+	}
+
+	fn known(id: &str, login: &str, display_name: &str) -> KnownChatter {
+		let chatter = Chatter {
+			id: id.to_owned(),
+			login: login.to_owned(),
+			display_name: display_name.to_owned(),
+		};
+		KnownChatter {
+			chatter,
+			color: None,
+		}
+	}
+
+	#[test]
+	fn words_that_are_names_of_known_chatters_mention_them_where_they_stand_apart() {
+		let bob = known("5", "bob", "Bob");
+		let zoe = known("6", "zoe", "Zoë");
+		let kappa = ChatEmote::twitch(Emote {
+			id: "25".to_owned(),
+			token: "bob".to_owned(),
+		});
+		let found = |message: &str, emote: Option<&str>| {
+			let body = text(message);
+			let tokens = tokens(
+				&body,
+				|word| (Some(word) == emote).then_some(&kappa),
+				|name| {
+					[&bob, &zoe]
+						.into_iter()
+						.find(|known| known.chatter.is_named(name))
+				},
+			);
+			let names = tokens.into_iter().map(|token| {
+				let label = &body.text()[token.range];
+				match token.kind {
+					TokenKind::Name { chatter } => format!("{label}={}", chatter.chatter.id),
+					TokenKind::Mention { chatter, .. } => {
+						let id = chatter.map_or("?", |known| known.chatter.id.as_str());
+						format!("{label}@{id}")
+					}
+					_ => label.to_owned(),
+				}
+			});
+			names.collect::<Vec<_>>()
+		};
+		assert_eq!(found("BOB, zoë! (bob) #bob alice", None), [
+			"BOB=5", "zoë=6", "bob=5", "bob=5"
+		]);
+		assert_eq!(found("@Bob @alice @Zoë.", None), [
+			"@Bob@5", "@alice@?", "@Zoë@6"
+		]);
+		for text in [
+			"bob.tv",
+			"x.bob",
+			"a/bob",
+			"bob-cat",
+			"x-bob",
+			"bobby",
+			"bob@zoe",
+			"@@bob",
+			"_bob",
+			"twitch.tv/bob",
+		] {
+			assert!(
+				found(text, None).iter().all(|label| !label.contains('=')),
+				"{text}"
+			);
+		}
+		assert_eq!(found("hi bob", Some("bob")), ["bob"], "an emote is no name");
 	}
 
 	#[test]
@@ -236,6 +368,6 @@ mod tests {
 			content,
 		}];
 		let body = MessageBody::new("twitch.tv".to_owned(), media);
-		assert_eq!(tokens(&body, |_| None), [emote(0..9, "1")]);
+		assert_eq!(tokens(&body, |_| None, |_| None), [emote(0..9, "1")]);
 	}
 }

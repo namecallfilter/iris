@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use gpui::android::InlineImage;
 use gpui::{Pixels, SharedUri, rgb, size};
 
-use super::super::message::{Badge, Chatter};
+use super::super::message::{Badge, Chatter, KnownChatter, parse_color};
 use super::emote::ChatEmote;
 use crate::api::ChannelChatAssets;
 
@@ -16,7 +16,7 @@ const MAX_EMOTES: usize = 20_000;
 pub struct ChannelAssets {
 	badges: HashMap<Badge, BadgeImage>,
 	/// Whose channel it is.
-	pub broadcaster: Chatter,
+	pub broadcaster: KnownChatter,
 	pub global_emotes: EmoteSet,
 	pub channel_emotes: EmoteSet,
 }
@@ -72,10 +72,13 @@ impl From<ChannelChatAssets> for ChannelAssets {
 		let broadcaster = assets.broadcaster;
 		Self {
 			badges: badges.collect(),
-			broadcaster: Chatter {
-				id: broadcaster.id,
-				login: broadcaster.login,
-				display_name: broadcaster.display_name,
+			broadcaster: KnownChatter {
+				chatter: Chatter {
+					id: broadcaster.id,
+					login: broadcaster.login,
+					display_name: broadcaster.display_name,
+				},
+				color: assets.broadcaster_color.as_deref().and_then(parse_color),
 			},
 			global_emotes: emotes(assets.global_emotes),
 			channel_emotes: emotes(assets.channel_emotes),

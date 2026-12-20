@@ -5,6 +5,7 @@ mod channel;
 mod chat_assets;
 mod emote;
 mod providers;
+mod room_chatters;
 mod store;
 mod worn_cosmetics;
 

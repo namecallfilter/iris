@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::mem;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Subscription, Task};
@@ -10,12 +11,13 @@ use tokio_util::task::AbortOnDropHandle;
 
 use super::super::account::Channel;
 use super::super::backoff::Backoff;
-use super::super::message::{Badge, Chatter};
+use super::super::message::{Badge, ChatMessage, Chatter, KnownChatter};
 use super::emote::{ChatEmote, Provider};
 use super::providers::{
 	BadgeList, LiveServer, Paint, ProviderError, Source, SourceEmotes, Subscription as Interest,
 	UserBadges,
 };
+use super::room_chatters::RoomChatters;
 use super::worn_cosmetics::WornCosmetics;
 use super::{BadgeImage, ChannelAssets, ChatAssetStore, EmoteSet};
 use crate::api::ApiError;
@@ -37,6 +39,7 @@ pub struct ChatAssets {
 	sources: HashMap<Source, Load<Rc<SourceEmotes>>>,
 	badge_lists: HashMap<BadgeList, Load<Rc<UserBadges>>>,
 	seven_tv: WornCosmetics,
+	chatters: RoomChatters,
 	/// Loads the missing ones of `seven_tv`, a few at a time.
 	badge_batches: Option<Task<()>>,
 	live: Live,
@@ -157,6 +160,7 @@ impl ChatAssets {
 			sources: HashMap::new(),
 			badge_lists: HashMap::new(),
 			seven_tv: WornCosmetics::default(),
+			chatters: RoomChatters::default(),
 			badge_batches: None,
 			backoff: Backoff::default(),
 			retry: None,
@@ -197,19 +201,46 @@ impl ChatAssets {
 		cx.notify();
 	}
 
-	/// Loads what 7TV has the users `user_ids`, whose messages are shown, wear, and forgets that of
-	/// others.
-	pub fn observe<'a>(
-		&mut self, user_ids: impl IntoIterator<Item = &'a str>, cx: &mut Context<Self>,
-	) {
+	/// Knows the senders of `messages`, which the chat shows, by name, and loads what 7TV has them,
+	/// those whom they answer and the broadcaster wear, and forgets that of others. Those whom the
+	/// messages mention are among them if the chat knows them.
+	pub fn observe(&mut self, messages: &[Arc<ChatMessage>], cx: &mut Context<Self>) {
+		let senders = messages
+			.iter()
+			.filter_map(|message| message.sender.as_ref());
+		if self.chatters.remember(senders) {
+			cx.notify();
+		}
+		let parents = messages.iter().filter_map(|message| {
+			let parent = message.reply.as_ref()?.parent_sender.as_ref()?;
+			Some(parent.id.as_str())
+		});
+		let known = self.chatters.iter().map(|known| known.chatter.id.as_str());
+		let user_ids = known.chain(parents).chain([self.channel.id.as_str()]);
 		self.seven_tv.observe(user_ids);
 		self.load_badge_batches(cx);
 	}
 
 	/// The broadcaster of the channel, once Twitch has said.
-	pub fn broadcaster(&self) -> Option<&Chatter> {
+	pub fn broadcaster(&self) -> Option<&KnownChatter> {
 		let shared = self.shared.value.as_deref()?;
 		Some(&shared.broadcaster)
+	}
+
+	/// The chatter whose login or display name is `name`, in any case: one whose messages the chat
+	/// shows, or its broadcaster.
+	pub fn chatter(&self, name: &str) -> Option<&KnownChatter> {
+		let broadcaster = || {
+			self.broadcaster()
+				.filter(|known| known.chatter.is_named(name))
+		};
+		self.chatters.find(name).or_else(broadcaster)
+	}
+
+	/// Those whom the chat knows by name: the chatters whose messages it shows, then its
+	/// broadcaster, who may be one of them.
+	pub fn chatters(&self) -> impl Iterator<Item = &KnownChatter> {
+		self.chatters.iter().chain(self.broadcaster())
 	}
 
 	pub fn badge(&self, badge: &Badge) -> Option<&BadgeImage> {

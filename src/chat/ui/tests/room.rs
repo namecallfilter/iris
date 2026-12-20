@@ -83,8 +83,15 @@ impl Room {
 
 	/// Has Bob write `text` as the message `id` with more `tags`.
 	pub fn send_line(&mut self, id: &str, tags: &str, text: &str) {
+		self.send_from("5", "bob", id, tags, text);
+	}
+
+	/// Has the user `user_id`, whose login is `login`, write `text` as the message `id` with more
+	/// `tags`.
+	pub fn send_from(&mut self, user_id: &str, login: &str, id: &str, tags: &str, text: &str) {
 		let line = format!(
-			"@id={id};user-id=5;tmi-sent-ts=1000;{tags} :bob!b@b PRIVMSG #channel :{text}\r\n"
+			"@id={id};user-id={user_id};tmi-sent-ts=1000;{tags} \
+			:{login}!{login}@{login} PRIVMSG #channel :{text}\r\n"
 		);
 		wait(self.irc.send(&line));
 	}
@@ -320,7 +327,8 @@ fn emote(token: &str) -> Value {
 	json!({"id": format!("id-{token}"), "token": token})
 }
 
-fn assets() -> Value {
+/// What Twitch says of the badges and emotes of `#channel`.
+pub fn assets() -> Value {
 	json!({
 		"badges": [{
 			"setID": "vip", "version": "1", "title": "VIP",

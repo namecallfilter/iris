@@ -9,15 +9,13 @@ use gpui::android::{
 use gpui::components::{ColorScheme, Theme, TypeStyleExt};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, Div, Entity, FontWeight, ObjectFit, Pixels, ReadGlobal, Rgba, SharedString,
-	Stateful, Subscription, Task, Window, div, img, px,
+	AnyElement, Div, Entity, HighlightStyle, ObjectFit, Pixels, ReadGlobal, SharedString, Stateful,
+	StyledText, Subscription, Task, Window, div, img, px,
 };
-use tokio::sync::watch;
 
 use super::super::assets::{ChatAssets, ChatEmote, EmoteCategory, EmoteList};
-use super::super::history::ChatHistory;
-use super::super::live::LiveChatState;
-use super::name_color::name_color;
+use super::super::message::KnownChatter;
+use super::message_row::{name_style, plain_name_style};
 use crate::api::{ApiError, ChatterList, Chatters, TwitchClient};
 use crate::ui::{color_scheme, is_dark, radius, spacing};
 
@@ -40,7 +38,6 @@ const EMOTE_CATEGORIES: [EmoteCategory; 5] = [
 /// completes it with what they pick.
 pub struct Autocomplete {
 	input: Entity<TextInputState>,
-	state: watch::Receiver<LiveChatState>,
 	assets: Entity<ChatAssets>,
 	client: TwitchClient,
 	channel_login: String,
@@ -80,21 +77,35 @@ enum WordKind {
 
 /// Somebody who can be mentioned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Mentionable<'a> {
-	/// In lowercase, as Twitch has logins.
-	login: &'a str,
-	display_name: &'a str,
-	/// The color that they chose for their name, if the chat knows.
-	color: Option<u32>,
+enum Mentionable<'a> {
+	/// One whom the chat knows, with their ID and the color of their name.
+	Known(&'a KnownChatter),
+	/// One whom Twitch lists by their login, which is in lowercase.
+	Listed(&'a str),
+}
+
+impl<'a> Mentionable<'a> {
+	fn login(self) -> &'a str {
+		match self {
+			Self::Known(known) => known.chatter.login.as_str(),
+			Self::Listed(login) => login,
+		}
+	}
+
+	fn display_name(self) -> &'a str {
+		match self {
+			Self::Known(known) => known.chatter.display_name.as_str(),
+			Self::Listed(login) => login,
+		}
+	}
 }
 
 impl Autocomplete {
-	/// Suggests chatters from the history in `state` and those that Twitch lists in the chat of
+	/// Suggests chatters whom `assets` know and those that Twitch lists in the chat of
 	/// `channel_login`, and emotes from `assets`.
 	pub fn new(
-		input: Entity<TextInputState>, state: watch::Receiver<LiveChatState>,
-		assets: Entity<ChatAssets>, client: TwitchClient, channel_login: String,
-		cx: &mut Context<Self>,
+		input: Entity<TextInputState>, assets: Entity<ChatAssets>, client: TwitchClient,
+		channel_login: String, cx: &mut Context<Self>,
 	) -> Self {
 		Self {
 			_input: cx.subscribe(&input, |autocomplete, _, event, cx| {
@@ -103,7 +114,6 @@ impl Autocomplete {
 				}
 			}),
 			input,
-			state,
 			assets,
 			client,
 			channel_login,
@@ -174,37 +184,15 @@ impl Autocomplete {
 		window.focus(&focus, cx);
 	}
 
-	/// Those who can be mentioned: who wrote in `history`, the latest first, the broadcaster of
-	/// `assets`, and whom Twitch lists.
-	fn mentionable<'a>(
-		&'a self, history: &'a ChatHistory, assets: &'a ChatAssets,
-	) -> impl Iterator<Item = Mentionable<'a>> {
-		let senders = history.iter().rev().filter_map(|message| {
-			let sender = message.sender.as_ref()?;
-			Some(Mentionable {
-				login: &sender.chatter.login,
-				display_name: &sender.chatter.display_name,
-				color: sender.color,
-			})
-		});
-		let broadcaster = assets.broadcaster().map(|broadcaster| Mentionable {
-			login: &broadcaster.login,
-			display_name: &broadcaster.display_name,
-			color: None,
-		});
+	/// Those who can be mentioned: whom `assets` know, and whom Twitch lists.
+	fn mentionable<'a>(&'a self, assets: &'a ChatAssets) -> impl Iterator<Item = Mentionable<'a>> {
 		let roster = match &self.roster {
 			Roster::Loaded(chatters) => Some(chatters),
 			Roster::Unknown | Roster::Loading | Roster::Failed => None,
 		};
-		let listed = roster
-			.into_iter()
-			.flat_map(listed_logins)
-			.map(|login| Mentionable {
-				login,
-				display_name: login,
-				color: None,
-			});
-		senders.chain(broadcaster).chain(listed)
+		let listed = roster.into_iter().flat_map(listed_logins);
+		let known = assets.chatters().map(Mentionable::Known);
+		known.chain(listed.map(Mentionable::Listed))
 	}
 
 	fn suggestions(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -217,14 +205,20 @@ impl Autocomplete {
 		let background = scheme.surface_container;
 		let rows: Vec<AnyElement> = match word.kind {
 			WordKind::Mention => {
-				let state = self.state.borrow();
-				let chatters = self.mentionable(&state.history, self.assets.read(cx));
-				let found = mentions(chatters, &word.query);
+				let assets = self.assets.read(cx);
+				let preferences = assets.preferences(cx);
+				let found = mentions(self.mentionable(assets), &word.query);
 				let rows = found.into_iter().enumerate().map(|(index, chatter)| {
-					let color = name_color(chatter.color, chatter.login, background);
-					let token = format!("@{}", chatter.login);
+					let style = match chatter {
+						Mentionable::Known(known) => {
+							let (chatter, color) = (&known.chatter, known.color);
+							name_style(assets, &preferences, chatter, color, background)
+						}
+						Mentionable::Listed(login) => plain_name_style(login, None, background),
+					};
+					let token = format!("@{}", chatter.login());
 					let row = Self::row(index, token, &scheme, cx);
-					mention_row(row, chatter.display_name, color)
+					mention_row(row, chatter.display_name(), style)
 				});
 				rows.collect()
 			}
@@ -285,15 +279,10 @@ impl Autocomplete {
 	}
 }
 
-/// The row of a chatter, whose `name` is in `color`.
-fn mention_row(row: Stateful<Div>, name: &str, color: Rgba) -> AnyElement {
-	let name = div()
-		.flex_1()
-		.min_w_0()
-		.truncate()
-		.font_weight(FontWeight::BOLD)
-		.text_color(color)
-		.child(SharedString::from(name.to_owned()));
+/// The row of a chatter, whose `name` is in `style`.
+fn mention_row(row: Stateful<Div>, name: &str, style: HighlightStyle) -> AnyElement {
+	let text = StyledText::new(name.to_owned()).with_highlights([(0..name.len(), style)]);
+	let name = div().flex_1().min_w_0().truncate().child(text);
 	row.child(name).into_any_element()
 }
 
@@ -382,14 +371,13 @@ fn mentions<'a>(
 ) -> Vec<Mentionable<'a>> {
 	let mut logins = HashSet::new();
 	let ranked = chatters.filter_map(|chatter| {
-		if !logins.insert(chatter.login) {
+		let login = chatter.login();
+		if !logins.insert(login) {
 			return None;
 		}
-		let name = chatter.display_name.to_lowercase();
-		let rank = rank(chatter.login, query)
-			.into_iter()
-			.chain(rank(&name, query));
-		Some((rank.min()?, chatter.login, chatter))
+		let name = chatter.display_name().to_lowercase();
+		let rank = rank(login, query).into_iter().chain(rank(&name, query));
+		Some((rank.min()?, login, chatter))
 	});
 	best(ranked.collect())
 }
@@ -423,6 +411,7 @@ fn listed_logins(chatters: &ChatterList) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
 	use super::super::super::assets::Provider;
+	use super::super::super::message::Chatter;
 	use super::*;
 
 	fn word(text: &str, cursor: usize) -> Option<(Range<usize>, WordKind, String)> {
@@ -430,12 +419,17 @@ mod tests {
 		Some((word.range, word.kind, word.query))
 	}
 
-	fn chatter<'a>(login: &'a str, display_name: &'a str) -> Mentionable<'a> {
-		Mentionable {
-			login,
-			display_name,
-			color: None,
-		}
+	fn known(login: &str, display_name: &str, color: Option<u32>) -> KnownChatter {
+		let chatter = Chatter {
+			id: format!("id-{login}"),
+			login: login.to_owned(),
+			display_name: display_name.to_owned(),
+		};
+		KnownChatter { chatter, color }
+	}
+
+	fn logins<'a>(found: &[Mentionable<'a>]) -> Vec<&'a str> {
+		found.iter().map(|chatter| chatter.login()).collect()
 	}
 
 	#[test]
@@ -467,31 +461,32 @@ mod tests {
 
 	#[test]
 	fn mentions_rank_exact_then_prefix_then_contains_then_alphabetical() {
-		let chatters = [
-			chatter("abob", "abob"),
-			chatter("carl", "BobCat"),
-			Mentionable {
-				color: Some(0x00ff_0000),
-				..chatter("bobby", "Bobby")
-			},
-			chatter("bob", "Bob"),
-			chatter("bobby", "bobby"),
-			chatter("dave", "Dave"),
+		let known = [
+			known("abob", "abob", None),
+			known("carl", "BobCat", None),
+			known("bobby", "Bobby", Some(0x00ff_0000)),
+			known("bob", "Bob", None),
 		];
-		let found = mentions(chatters.into_iter(), "bob");
-		let logins: Vec<_> = found.iter().map(|chatter| chatter.login).collect();
-		assert_eq!(logins, ["bob", "bobby", "carl", "abob"]);
-		assert_eq!(found[1].color, Some(0x00ff_0000));
+		let chatters = known
+			.iter()
+			.map(Mentionable::Known)
+			.chain(["bobby", "dave"].map(Mentionable::Listed));
+		let found = mentions(chatters, "bob");
+		assert_eq!(logins(&found), ["bob", "bobby", "carl", "abob"]);
+		assert_eq!(
+			found[1],
+			Mentionable::Known(&known[2]),
+			"one whom the chat knows wins over one whom Twitch lists"
+		);
 	}
 
 	#[test]
 	fn at_most_twenty_chatters_are_suggested() {
-		let logins: Vec<String> = (0..30).rev().map(|n| format!("user{n:02}")).collect();
-		let chatters = logins.iter().map(|login| chatter(login, login));
+		let listed: Vec<String> = (0..30).rev().map(|n| format!("user{n:02}")).collect();
+		let chatters = listed.iter().map(|login| Mentionable::Listed(login));
 		let found = mentions(chatters, "user");
-		let logins: Vec<_> = found.iter().map(|chatter| chatter.login).collect();
 		let expected: Vec<String> = (0..20).map(|n| format!("user{n:02}")).collect();
-		assert_eq!(logins, expected);
+		assert_eq!(logins(&found), expected);
 	}
 
 	#[test]

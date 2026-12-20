@@ -11,7 +11,7 @@ use gpui::{
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::super::assets::{BadgeImage, ChatAssets, Provider, emote_url};
+use super::super::assets::{BadgeImage, ChatAssets, ChatEmote, Provider, emote_url};
 use super::super::message::{ChatMessage, Chatter, MessageBody, MessageKind, PrivateNotice, Reply};
 use super::handlers::Handlers;
 use super::name_color::name_color;
@@ -52,6 +52,16 @@ pub struct MessageLook<'a> {
 struct BodyStyle {
 	text: HighlightStyle,
 	gifs: GifPlace,
+	names: Names,
+}
+
+/// How the names of chatters in a text are written.
+#[derive(Clone, Copy)]
+enum Names {
+	/// In the colors or 7TV paints of the chatters, legible on this background.
+	Colored(Rgba),
+	/// In bold, and otherwise as the rest of the text.
+	Plain,
 }
 
 /// Where the GIFs of a text are drawn.
@@ -97,15 +107,63 @@ impl MessageLook<'_> {
 	pub fn preview(
 		&self, id: impl Into<ElementId>, prefix: &str, reply: Option<&Reply>, body: &MessageBody,
 	) -> AnyElement {
-		let mut tokens = tokens(body, |_| None);
-		tokens.retain(|token| !matches!(token.kind, TokenKind::Link { .. }));
 		let mut text = RichText::default();
 		text.push(prefix);
+		self.push_preview(&mut text, body, None, reply, self.scheme.background);
+		self.line(id, text)
+	}
+
+	/// One line with the badges and the name of the sender of `message`, and the start of what they
+	/// wrote, on `background`. Nothing in it can be tapped.
+	pub fn summary(
+		&self, id: impl Into<ElementId>, message: &ChatMessage, background: Rgba,
+	) -> AnyElement {
+		let mut text = RichText::default();
+		self.push_sender(&mut text, message, background);
+		if message.moderation.is_some() {
+			text.push_styled(DELETED_PARENT, self.muted());
+		} else {
+			let sender = message.sender.as_ref().map(|sender| &sender.chatter);
+			let reply = message.reply.as_ref();
+			self.push_preview(&mut text, &message.body, sender, reply, background);
+		}
+		self.line(id, text)
+	}
+
+	/// The quote of the message that `reply` answers, which says whose it is, on `background`.
+	fn parent_quote(&self, reply: &Reply, background: Rgba) -> AnyElement {
+		let mut text = RichText::default();
+		text.push("Replying to");
+		let parent = reply.parent_sender.as_ref();
+		if let Some(parent) = parent {
+			text.push(" ");
+			let color = self.color_of(parent);
+			let style = self.name_style(parent, color, Names::Colored(background));
+			text.push_styled(&display_name(parent), style);
+		}
+		text.push(": ");
+		self.push_preview(&mut text, &reply.parent_body, parent, None, background);
+		self.line("parent", text)
+	}
+
+	/// Adds `body`, which `sender` wrote in answer to `reply`, as a preview on `background` has it:
+	/// with its emotes and GIFs in the text, and links that look like the rest of it.
+	fn push_preview(
+		&self, text: &mut RichText, body: &MessageBody, sender: Option<&Chatter>,
+		reply: Option<&Reply>, background: Rgba,
+	) {
+		let mut tokens = self.tokens_of(body, sender);
+		tokens.retain(|token| !matches!(token.kind, TokenKind::Link { .. }));
 		let style = BodyStyle {
 			text: HighlightStyle::default(),
 			gifs: GifPlace::Inline(self.emote_size()),
+			names: Names::Colored(background),
 		};
-		self.push_body(&mut text, body, &tokens, reply, style);
+		self.push_body(text, body, &tokens, reply, style);
+	}
+
+	/// `text` on a line of a preview, which nothing on can be tapped.
+	fn line(&self, id: impl Into<ElementId>, text: RichText) -> AnyElement {
 		div()
 			.w_full()
 			.truncate()
@@ -134,7 +192,7 @@ impl MessageLook<'_> {
 			}
 			MessageKind::Private(notice) => {
 				content.push(self.private_label());
-				content.push(self.private_text(notice));
+				content.push(self.private_text(notice, background));
 				return content;
 			}
 			MessageKind::Notice(notice) => {
@@ -177,7 +235,7 @@ impl MessageLook<'_> {
 			} else if is_hidden {
 				self.label(&format!("{prefix}{DELETED_PARENT}"))
 			} else {
-				self.preview("parent", &prefix, None, &reply.parent_body)
+				self.parent_quote(reply, background)
 			};
 			let quote = self.marked(FORMAT_QUOTE.svg_filled(), parent);
 			content.push(self.thread_link(&message.id, quote));
@@ -206,8 +264,10 @@ impl MessageLook<'_> {
 		}
 		self.push_sender(&mut text, message, background);
 		let mut style = HighlightStyle::default();
+		let mut names = Names::Colored(background);
 		if message.moderation.is_some() {
 			style = self.muted();
+			names = Names::Plain;
 		} else if message.kind == MessageKind::Action {
 			style.color = Some(self.name_color(message, background).into());
 		}
@@ -217,6 +277,7 @@ impl MessageLook<'_> {
 		let style = BodyStyle {
 			text: style,
 			gifs: GifPlace::Below,
+			names,
 		};
 		self.push_body(
 			&mut text,
@@ -234,19 +295,12 @@ impl MessageLook<'_> {
 			text.push_image(&badge.title, badge.image(side));
 			text.push(" ");
 		}
-		let mut style = HighlightStyle {
-			color: Some(self.name_color(message, background).into()),
-			font_weight: Some(FontWeight::BOLD),
-			..HighlightStyle::default()
+		let style = match &message.sender {
+			Some(sender) if message.moderation.is_none() => {
+				self.name_style(&sender.chatter, sender.color, Names::Colored(background))
+			}
+			_ => bold(self.muted()),
 		};
-		let sender = message
-			.sender
-			.as_ref()
-			.filter(|_| message.moderation.is_none());
-		let paint = sender.and_then(|sender| self.assets.paint(&sender.chatter, &self.preferences));
-		if let Some(paint) = paint {
-			style = paint.style(style, self.preferences.animated_paints);
-		}
 		let name = sender_name(message);
 		match &message.sender {
 			Some(sender) => {
@@ -274,12 +328,12 @@ impl MessageLook<'_> {
 			&& let [
 				Token {
 					range,
-					kind: TokenKind::Mention { name },
+					kind: TokenKind::Mention { name, .. },
 				},
 				rest @ ..,
 			] = tokens
 			&& range.start == 0
-			&& is_name_of(name, parent)
+			&& parent.is_named(name)
 		{
 			tokens = rest;
 			start = range.end;
@@ -326,15 +380,24 @@ impl MessageLook<'_> {
 					}
 					GifPlace::Below => {}
 				},
-				TokenKind::Mention { name } => {
-					let bold = HighlightStyle {
-						font_weight: Some(FontWeight::BOLD),
-						..style.text.clone()
-					};
-					match login_of(name, parent) {
-						Some(login) => text.push_target(label, bold, Target::User(login)),
-						None => text.push_styled(label, bold),
+				TokenKind::Mention { name, chatter } => {
+					let parent = parent.filter(|parent| parent.is_named(name));
+					let known = chatter
+						.map(|known| (&known.chatter, known.color))
+						.or_else(|| parent.map(|parent| (parent, self.color_of(parent))));
+					if let Some((chatter, color)) = known {
+						self.push_name(text, label, chatter, color, &style);
+						continue;
 					}
+					let unknown = bold(style.text.clone());
+					// Only names in Latin letters are logins as well.
+					match name.is_ascii().then(|| name.to_ascii_lowercase()) {
+						Some(login) => text.push_target(label, unknown, Target::User(login)),
+						None => text.push_styled(label, unknown),
+					}
+				}
+				TokenKind::Name { chatter } => {
+					self.push_name(text, label, &chatter.chatter, chatter.color, &style);
 				}
 				TokenKind::Link { url } => {
 					let link = HighlightStyle {
@@ -380,14 +443,15 @@ impl MessageLook<'_> {
 			.into_any_element()
 	}
 
-	fn private_text(&self, notice: &PrivateNotice) -> AnyElement {
+	fn private_text(&self, notice: &PrivateNotice, background: Rgba) -> AnyElement {
 		let mut text = RichText::default();
 		let body = MessageBody::new(private_notice(notice), Vec::new());
 		let style = BodyStyle {
 			text: HighlightStyle::default(),
 			gifs: GifPlace::Below,
+			names: Names::Colored(background),
 		};
-		self.push_body(&mut text, &body, &tokens(&body, |_| None), None, style);
+		self.push_body(&mut text, &body, &self.tokens_of(&body, None), None, style);
 		if let PrivateNotice::Callout {
 			link: Some(link), ..
 		} = notice
@@ -436,10 +500,16 @@ impl MessageLook<'_> {
 	}
 
 	fn tokens<'a>(&'a self, message: &'a ChatMessage) -> Vec<Token<'a>> {
+		let sender = message.sender.as_ref().map(|sender| &sender.chatter);
+		self.tokens_of(&message.body, sender)
+	}
+
+	/// The tokens of `body`, which `sender` wrote.
+	fn tokens_of<'a>(&'a self, body: &'a MessageBody, sender: Option<&Chatter>) -> Vec<Token<'a>> {
 		// Twitch doesn't say which words are emotes in what the user sends from here.
-		let is_bare = message.body.media().is_empty() && self.is_own(message);
+		let is_bare = body.media().is_empty() && self.is_viewer(sender);
 		let has_twitch_emotes = is_bare && self.shows_emotes();
-		tokens(&message.body, |word| {
+		let find_emote = |word: &str| -> Option<&'a ChatEmote> {
 			let twitch = || {
 				has_twitch_emotes
 					.then(|| self.assets.twitch_emote(word))
@@ -449,7 +519,8 @@ impl MessageLook<'_> {
 			self.assets
 				.third_party_emote(word, preferences)
 				.or_else(twitch)
-		})
+		};
+		tokens(body, find_emote, |name| self.assets.chatter(name))
 	}
 
 	/// The badges of the sender of `message` that are drawn: Twitch's, then those of the other
@@ -474,9 +545,12 @@ impl MessageLook<'_> {
 	}
 
 	fn is_own(&self, message: &ChatMessage) -> bool {
-		let sender = message.sender.as_ref();
+		self.is_viewer(message.sender.as_ref().map(|sender| &sender.chatter))
+	}
+
+	fn is_viewer(&self, chatter: Option<&Chatter>) -> bool {
 		let viewer = self.viewer;
-		sender.is_some_and(|sender| viewer.is_some_and(|viewer| viewer.id == sender.chatter.id))
+		chatter.is_some_and(|chatter| viewer.is_some_and(|viewer| viewer.id == chatter.id))
 	}
 
 	fn is_highlighted(&self, message: &ChatMessage, tokens: &[Token<'_>]) -> bool {
@@ -501,8 +575,38 @@ impl MessageLook<'_> {
 			.and_then(|reply| reply.parent_sender.as_ref());
 		parent.is_some_and(|parent| parent.id == viewer.id)
 			|| tokens.iter().any(
-				|token| matches!(token.kind, TokenKind::Mention { name } if is_name_of(name, viewer)),
+				|token| matches!(token.kind, TokenKind::Mention { name, .. } if viewer.is_named(name)),
 			)
+	}
+
+	/// Adds `label`, which leads to `chatter`, whose own color is `color`, as `style` writes their
+	/// names.
+	fn push_name(
+		&self, text: &mut RichText, label: &str, chatter: &Chatter, color: Option<u32>,
+		style: &BodyStyle,
+	) {
+		let name = HighlightStyle {
+			font_style: style.text.font_style,
+			..self.name_style(chatter, color, style.names)
+		};
+		text.push_target(label, name, Target::User(chatter.login.clone()));
+	}
+
+	/// The style of the name of `chatter`, whose own color is `color`, written as `names` say.
+	fn name_style(&self, chatter: &Chatter, color: Option<u32>, names: Names) -> HighlightStyle {
+		match names {
+			Names::Colored(background) => {
+				name_style(self.assets, &self.preferences, chatter, color, background)
+			}
+			Names::Plain => bold(self.muted()),
+		}
+	}
+
+	/// The color that `chatter` chose for their name, if the chat knows.
+	fn color_of(&self, chatter: &Chatter) -> Option<u32> {
+		let known = self.assets.chatter(&chatter.login);
+		let known = known.filter(|known| known.chatter.id == chatter.id);
+		known.and_then(|known| known.color)
 	}
 
 	fn name_color(&self, message: &ChatMessage, background: Rgba) -> Rgba {
@@ -568,16 +672,32 @@ fn clock_time(at: Timestamp, time_zone: TimeZone, format: TimestampFormat) -> St
 	at.to_zoned_datetime(time_zone).strftime(format).to_string()
 }
 
-fn is_name_of(name: &str, chatter: &Chatter) -> bool {
-	name.eq_ignore_ascii_case(&chatter.login)
-		|| name.to_lowercase() == chatter.display_name.to_lowercase()
+/// The name of `chatter`, whose own color is `color`: bold, in that color made legible on
+/// `background`, or filled with the 7TV paint that they wear if `preferences` show paints.
+pub fn name_style(
+	assets: &ChatAssets, preferences: &ChatPreferences, chatter: &Chatter, color: Option<u32>,
+	background: Rgba,
+) -> HighlightStyle {
+	let style = plain_name_style(&chatter.login, color, background);
+	match assets.paint(chatter, preferences) {
+		Some(paint) => paint.style(style, preferences.animated_paints),
+		None => style,
+	}
 }
 
-/// The login of whom `name` mentions. Only names in Latin letters are logins as well.
-fn login_of(name: &str, parent: Option<&Chatter>) -> Option<String> {
-	match parent {
-		Some(parent) if is_name_of(name, parent) => Some(parent.login.clone()),
-		_ => name.is_ascii().then(|| name.to_ascii_lowercase()),
+/// The name of `login`, whose own color is `color`: bold, in that color made legible on
+/// `background`.
+pub fn plain_name_style(login: &str, color: Option<u32>, background: Rgba) -> HighlightStyle {
+	HighlightStyle {
+		color: Some(name_color(color, login, background).into()),
+		..bold(HighlightStyle::default())
+	}
+}
+
+fn bold(style: HighlightStyle) -> HighlightStyle {
+	HighlightStyle {
+		font_weight: Some(FontWeight::BOLD),
+		..style
 	}
 }
 
