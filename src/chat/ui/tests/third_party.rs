@@ -448,7 +448,7 @@ fn the_paint_of_a_user_fills_their_name_wherever_it_is() {
 }
 
 #[test]
-fn a_name_that_the_user_writes_is_in_the_first_color_of_a_gradient() {
+fn a_name_that_the_user_writes_is_painted_and_in_the_first_color_of_a_gradient() {
 	let red = json!({"r": 255, "g": 0, "b": 0, "a": 255});
 	let blue = json!({"r": 0, "g": 0, "b": 255, "a": 255});
 	let mut room = wearing(json!({
@@ -462,6 +462,14 @@ fn a_name_that_the_user_writes_is_in_the_first_color_of_a_gradient() {
 		color: Some(0xff00_00ff),
 		is_bold: true,
 	})]);
+	assert_eq!(painted_in(room.screen.composer()), [(
+		"@bob".to_owned(),
+		Painted {
+			paint: Some(TextPaintKind::Linear),
+			source: String::new(),
+			shadows: 1,
+		}
+	)]);
 }
 
 #[test]
