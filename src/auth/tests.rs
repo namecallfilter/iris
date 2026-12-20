@@ -21,6 +21,8 @@ const WEBVIEW: &str = "io.github.namecallfilter.gpui.webview.";
 const OFFER: &str = "Welcome to Iris";
 const OAUTH_TOKEN: &str = "oauth-s3cret";
 const INTEGRITY: &str = "integrity-s3cret";
+const LIGHT_BACKGROUND: &str = "#f8f8f8ff";
+const DARK_BACKGROUND: &str = "#000000ff";
 
 /// The app on a phone, whose client sends its requests to a [`Server`].
 struct Phone {
@@ -135,8 +137,12 @@ impl Device {
 				let (_, page) = (self.pages.iter_mut())
 					.find(|(_, page)| page["page"] == arguments["page"])
 					.expect("the app configures an open page");
-				page["theme"] = arguments["theme"].clone();
-				self.done.push("theme");
+				for setting in ["theme", "background_color"] {
+					if !arguments[setting].is_null() {
+						page[setting] = arguments[setting].clone();
+					}
+				}
+				self.done.push("configure");
 			}
 			_ => {}
 		}
@@ -703,13 +709,11 @@ fn back_goes_through_the_pages_of_the_website_and_then_gives_the_sign_in_up() {
 
 #[test]
 fn twitchs_page_opens_in_the_apps_theme_on_the_apps_background() {
-	const LIGHT: &str = "#f8f8f8ff";
-	const DARK: &str = "#000000ff";
 	for (chosen, appearance, theme, background) in [
-		("light", WindowAppearance::Dark, "light", LIGHT),
-		("dark", WindowAppearance::Light, "dark", DARK),
-		("system", WindowAppearance::Light, "light", LIGHT),
-		("system", WindowAppearance::Dark, "dark", DARK),
+		("light", WindowAppearance::Dark, "light", LIGHT_BACKGROUND),
+		("dark", WindowAppearance::Light, "dark", DARK_BACKGROUND),
+		("system", WindowAppearance::Light, "light", LIGHT_BACKGROUND),
+		("system", WindowAppearance::Dark, "dark", DARK_BACKGROUND),
 	] {
 		let device = Device {
 			preferences: Some(json!({"theme": chosen}).to_string()),
@@ -732,6 +736,7 @@ fn twitchs_page_follows_the_system_and_the_theme_that_the_user_chooses() {
 	assert_eq!(phone.page()["theme"], "light");
 	phone.turn(WindowAppearance::Dark);
 	assert_eq!(phone.page()["theme"], "dark");
+	assert_eq!(phone.page()["background_color"], DARK_BACKGROUND);
 
 	phone
 		.screen
@@ -739,8 +744,9 @@ fn twitchs_page_follows_the_system_and_the_theme_that_the_user_chooses() {
 		.update(|cx| set_theme(ThemeMode::Light, cx));
 	phone.sync();
 	assert_eq!(phone.page()["theme"], "light");
+	assert_eq!(phone.page()["background_color"], LIGHT_BACKGROUND);
 	phone.turn(WindowAppearance::Light);
-	assert_eq!(phone.device.done, ["theme", "theme"]);
+	assert_eq!(phone.device.done, ["configure", "configure"]);
 
 	let url = "https://www.twitch.tv/login";
 	phone.tell(&json!({"event": "failed", "url": url, "code": -2, "description": "net::ERR"}));
@@ -748,7 +754,7 @@ fn twitchs_page_follows_the_system_and_the_theme_that_the_user_chooses() {
 	phone.sync();
 	phone.tap("Try again");
 	assert_eq!(phone.page()["theme"], "dark");
-	assert_eq!(phone.page()["background_color"], "#000000ff");
+	assert_eq!(phone.page()["background_color"], DARK_BACKGROUND);
 }
 
 #[test]

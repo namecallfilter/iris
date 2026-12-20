@@ -13,7 +13,7 @@ use gpui::{
 	AnyElement, AsyncApp, Entity, EventEmitter, Hsla, Pixels, ReadGlobal, SharedString, Task,
 	WeakEntity, Window, div, px,
 };
-use gpui_android_webview::{PageEvent, PageTheme, WebPage, WebPageOptions, cookies};
+use gpui_android_webview::{PageEvent, PageTheme, WebPage, WebPageConfig, WebPageOptions, cookies};
 use thiserror::Error;
 
 use super::oauth::{ANSWERS, Authorization, OAuthError};
@@ -51,7 +51,7 @@ enum Stage {
 	/// The user is on Twitch's website.
 	Page {
 		page: WebPage,
-		/// The app's theme, which the page was last given.
+		/// The app's theme, which the page was last given with its background.
 		theme: PageTheme,
 		is_loading: bool,
 		can_go_back: bool,
@@ -282,8 +282,13 @@ impl Render for LoginScreen {
 			} => {
 				if *shown != theme {
 					*shown = theme;
+					let config = WebPageConfig {
+						theme: Some(theme),
+						background_color: Some(scheme.background.into()),
+						..WebPageConfig::default()
+					};
 					(cx.foreground_executor())
-						.spawn(page.set_theme(cx, theme))
+						.spawn(page.configure(cx, &config))
 						.detach_and_log_err(cx);
 				}
 				went_back = can_go_back.then_some(*page);
