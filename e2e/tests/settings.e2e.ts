@@ -5,9 +5,10 @@ test('playback and chat settings outlast the app process', async ({ app, device,
   await device.installApp();
   await app.open();
 
-  // The first match of a slider's label is its title.
-  const chatWidth = screen.getByLabel('Landscape chat width').last();
-  const fontSize = screen.getByLabel('Font size').last();
+  // A slider's title has the slider's label. APKSim gives a node its view's class as its role, which
+  // for a slider is gpui's ContainerView, where accessibility services see a SeekBar.
+  const chatWidth = device.locator('role=containerview label="Landscape chat width"');
+  const fontSize = device.locator('role=containerview label="Font size"');
   // Android takes a tap on a list that is still coasting from a fling, or recoiling from its end,
   // as a grab of the list rather than a click, and the tree shows neither. A scroll of the screen
   // flings this short list into its end, so slow drags, which barely fling, bring a row up until
