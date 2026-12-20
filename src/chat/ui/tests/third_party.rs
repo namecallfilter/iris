@@ -1,11 +1,14 @@
 //! The emotes, badges and paints of 7TV, BetterTTV and FrankerFaceZ.
 
+use gpui::AppContext;
 use gpui_android_wire::TextPaintKind;
 use serde_json::{Value, json};
 
 use super::room::{Room, wait};
 use super::screen::{Painted, Screen, Styled, View};
 use crate::api::test_server::{Reply, Request};
+use crate::api::{ChatUser, TwitchClient};
+use crate::moderation::{BlockedUsersSet, ChatUserCard};
 
 const WIDE: &str = "https://cdn.7tv.app/emote/w1/2x.webp";
 const CAT: &str = "https://cdn.betterttv.net/emote/b1/2x";
@@ -188,6 +191,37 @@ fn zero_width_emotes_of_each_provider_are_drawn_over_the_emote_before_them() {
 }
 
 #[test]
+fn a_tap_on_a_badge_or_an_emote_of_any_provider_opens_it() {
+	let mut room = opened();
+	let text = "catJAM sevenHat  cvMask ffzHat LilZ wideEmote";
+	receive(&mut room, "", text, 6);
+	let stack = "catJAM sevenHat  cvMask ffzHat";
+	let links = [
+		"7TV Subscriber",
+		"BetterTTV Pro",
+		"FFZ Supporter",
+		"Bob",
+		stack,
+		"LilZ",
+		"wideEmote",
+	];
+	assert_eq!(line(&room.screen, text).unwrap().links(), links);
+
+	for link in links {
+		room.screen.tap_link(link);
+	}
+	assert_eq!(*room.taps.borrow(), [
+		"7TV badge 7TV Subscriber https://cdn.7tv.app/badge/s/2x.webp".to_owned(),
+		"BTTV badge BetterTTV Pro https://cdn.betterttv.net/badges/pro.svg".to_owned(),
+		"FFZ badge FFZ Supporter https://cdn.frankerfacez.com/badge/2/1".to_owned(),
+		"user bob".to_owned(),
+		"FFZ emote ffzHat https://cdn.frankerfacez.com/emote/4/2".to_owned(),
+		format!("FFZ emote LilZ {LIL_Z}"),
+		format!("7TV emote wideEmote {WIDE}"),
+	]);
+}
+
+#[test]
 fn the_emote_of_the_closest_provider_wins_and_each_can_be_turned_off() {
 	let mut room = opened();
 	receive(&mut room, "", "dup", 1);
@@ -307,6 +341,47 @@ fn a_7tv_radial_gradient_fills_the_name_of_a_user_who_wears_it() {
 	assert_eq!(painted(&room, "hi"), name, "a gradient doesn't play");
 	room.prefer(|chat| chat.seven_tv_paints = false);
 	assert_eq!(painted(&room, "hi"), []);
+}
+
+#[test]
+fn the_card_of_a_user_writes_their_name_as_the_chat_does() {
+	let mut room = opened();
+	receive(&mut room, "", "hi", 0);
+	room.show_over(|look, cx| {
+		// The card can't load the user, so it knows them from the chat.
+		let client = TwitchClient::with_endpoint("http://127.0.0.1:9").unwrap();
+		let blocked = cx.new(|_| BlockedUsersSet::new(client.clone()));
+		let target = ChatUser {
+			login: "bob".to_owned(),
+			channel_id: "1".to_owned(),
+			channel_login: "channel".to_owned(),
+		};
+		ChatUserCard::new(client, &blocked, target, look, cx)
+	});
+	let painted = || {
+		vec![("Bob".to_owned(), Painted {
+			paint: Some(TextPaintKind::Image),
+			source: PLAYING_PAINT.to_owned(),
+			shadows: 1,
+		})]
+	};
+	room.screen.until(|screen| {
+		let name = screen.view_that_says("Bob");
+		name.is_some_and(|name| painted_in(name) == painted())
+	});
+	let badges = ["7TV Subscriber", "BetterTTV Pro", "FFZ Supporter"];
+	for badge in badges {
+		room.screen.tap(badge);
+	}
+	let taps = room.taps.borrow();
+	let tapped: Vec<_> = (taps.iter())
+		.map(|tap| tap.split(" https").next().unwrap())
+		.collect();
+	assert_eq!(tapped, [
+		"7TV badge 7TV Subscriber",
+		"BTTV badge BetterTTV Pro",
+		"FFZ badge FFZ Supporter",
+	]);
 }
 
 /// The parts of `view` that are painted.

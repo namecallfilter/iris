@@ -81,9 +81,18 @@ struct ActiveEmote {
 
 #[derive(Deserialize)]
 struct EmoteData {
+	/// What its author named it.
+	name: Option<String>,
+	owner: Option<Owner>,
 	host: Option<Host>,
 	#[serde(default)]
 	flags: u64,
+}
+
+#[derive(Deserialize)]
+struct Owner {
+	username: Option<String>,
+	display_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -144,8 +153,11 @@ fn emotes(set: EmoteSetJson, owner: Option<Account>) -> SourceEmotes {
 			.or_else(|| host.files.iter().find(is_drawable))?;
 		let size = PictureSize::new(file.width?, file.height?);
 		let url = format!("{base}/{}", file.name);
+		let author = data
+			.owner
+			.and_then(|owner| owner.display_name.or(owner.username));
 		let emote = ChatEmote::hosted(Provider::SevenTv, token, url, size);
-		Some(emote.zero_width(is_zero_width))
+		Some(emote.zero_width(is_zero_width).credited(data.name, author))
 	});
 	let topics = set.id.map(Topic::EmoteSet).into_iter();
 	let topics = topics.chain(owner.map(|owner| Topic::User(owner.id)));
@@ -259,6 +271,7 @@ fn badge_image(badge: Badge) -> Option<BadgeImage> {
 	Some(BadgeImage {
 		title: badge.name.unwrap_or_else(|| "7TV badge".to_owned()),
 		url: https_url(&file.url)?,
+		provider: Provider::SevenTv,
 		background: None,
 	})
 }
@@ -416,6 +429,24 @@ mod tests {
 		let is_zero_width = |token| read.emotes.find(token).unwrap().is_zero_width;
 		assert!(is_zero_width("inSet") && is_zero_width("always"));
 		assert!(!is_zero_width("face"));
+	}
+
+	#[test]
+	fn an_emote_tells_who_made_it_and_what_they_named_it() {
+		let files = [file("2x.webp", 32, 32)];
+		let mut renamed = emote("ourCat", "r", &files);
+		renamed["data"]["name"] = json!("catJAM");
+		renamed["data"]["owner"] = json!({"username": "maker", "display_name": "Maker"});
+		let mut anonymous = emote("plain", "p", &files);
+		anonymous["data"]["owner"] = json!({"username": "someone", "display_name": null});
+		let set = json!({"id": "set", "emotes": [renamed, anonymous]});
+		let read = read_global(&set.to_string()).unwrap();
+		let renamed = read.emotes.find("ourCat").unwrap();
+		assert_eq!(renamed.original_name.as_deref(), Some("catJAM"));
+		assert_eq!(renamed.author.as_deref(), Some("Maker"));
+		let plain = read.emotes.find("plain").unwrap();
+		assert_eq!(plain.original_name, None, "its own name is no other");
+		assert_eq!(plain.author.as_deref(), Some("someone"));
 	}
 
 	#[test]

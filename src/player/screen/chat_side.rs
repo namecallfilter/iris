@@ -14,8 +14,8 @@ use super::chats::Chats;
 use super::watching::Show;
 use crate::api::{ChatUser, TwitchClient};
 use crate::chat::{
-	Channel, ChatAccount, ChatAssetStore, ChatHistory, ChatPanel, ChatStatus, ChatVideo, LiveChat,
-	VodChat,
+	AssetInfo, AssetSheet, Channel, ChatAccount, ChatAssetStore, ChatHistory, ChatPanel,
+	ChatStatus, ChatVideo, LiveChat, VodChat,
 };
 use crate::engagement::{
 	ChannelPointsBonusButton, EngagementChannel, MilestoneShareBanner, PollCard, PredictionCard,
@@ -35,6 +35,8 @@ pub(super) struct ChatSide {
 	panel: Entity<ChatPanel>,
 	playback: Playback,
 	sheet: Option<Sheet>,
+	/// The sheet of a badge or an emote that the user tapped, over the chat or the card of a user.
+	asset: Option<Entity<AssetSheet>>,
 	/// Takes away the options once they are hidden.
 	options_closing: Task<()>,
 }
@@ -180,6 +182,7 @@ impl ChatSide {
 			panel,
 			playback: Playback::default(),
 			sheet: None,
+			asset: None,
 			options_closing: Task::ready(()),
 		}
 	}
@@ -190,6 +193,7 @@ impl ChatSide {
 		cx: &mut Context<Self>,
 	) -> Entity<ChatPanel> {
 		let open_user = cx.listener(|this, login: &str, _, cx| this.open_user(login, cx));
+		let open_asset = cx.listener(|this, asset: &AssetInfo, _, cx| this.open_asset(asset, cx));
 		let open_login = Self::emits(|| ChatSideEvent::Login, cx);
 		let open_options = cx.listener(|this, (): &(), _, cx| this.open_options(cx));
 		let blocked = chats.blocked.clone();
@@ -197,6 +201,7 @@ impl ChatSide {
 			make(cx)
 				.without_blocked(blocked, cx)
 				.on_tap_username(open_user)
+				.on_open_asset(open_asset)
 				.on_open_url(|url, _, cx| cx.open_custom_tab(url), cx)
 				.on_open_login(open_login, cx)
 				.on_open_options(move |window, cx| open_options(&(), window, cx), cx)
@@ -241,6 +246,9 @@ impl ChatSide {
 	}
 
 	fn open_user(&mut self, login: &str, cx: &mut Context<Self>) {
+		if self.shows_user(login) {
+			return;
+		}
 		let target = ChatUser {
 			login: login.to_owned(),
 			channel_id: self.channel_id.to_string(),
@@ -255,8 +263,9 @@ impl ChatSide {
 		let open_report = cx.listener(|_, login: &str, _, cx| {
 			cx.emit(ChatSideEvent::Report(SharedString::new(login)));
 		});
+		let look = self.panel.read(cx).look();
 		let card = cx.new(|cx| {
-			ChatUserCard::new(client, blocked, target, cx)
+			ChatUserCard::new(client, blocked, target, look, cx)
 				.on_close(close)
 				.on_open_login(open_login)
 				.on_open_channel(open_channel)
@@ -271,6 +280,16 @@ impl ChatSide {
 			card,
 			_messages: messages,
 		});
+		cx.notify();
+	}
+
+	fn open_asset(&mut self, asset: &AssetInfo, cx: &mut Context<Self>) {
+		let close = cx.listener(|this, (): &(), _, cx| {
+			this.asset = None;
+			cx.notify();
+		});
+		let close = move |window: &mut Window, cx: &mut App| close(&(), window, cx);
+		self.asset = Some(cx.new(|cx| AssetSheet::new(asset.clone(), close, cx)));
 		cx.notify();
 	}
 
@@ -445,5 +464,6 @@ impl Render for ChatSide {
 			.children(self.highlights(window, cx))
 			.child(div().flex_1().min_h_0().child(self.panel.clone()))
 			.children(sheet)
+			.children(self.asset.clone())
 	}
 }

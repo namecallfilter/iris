@@ -18,8 +18,8 @@ pub struct Timeline {
 	unread: usize,
 }
 
-impl Timeline {
-	pub fn new() -> Self {
+impl Default for Timeline {
+	fn default() -> Self {
 		Self {
 			messages: Vec::new(),
 			list: ListState::new(0, ListAlignment::Bottom, px(0.)),
@@ -27,21 +27,27 @@ impl Timeline {
 			unread: 0,
 		}
 	}
+}
 
+impl Timeline {
+	#[must_use]
 	pub fn messages(&self) -> &[Arc<ChatMessage>] {
 		&self.messages
 	}
 
+	#[must_use]
 	pub const fn list(&self) -> &ListState {
 		&self.list
 	}
 
 	/// Whether the user scrolled away from the latest message.
+	#[must_use]
 	pub const fn is_away(&self) -> bool {
 		self.is_away
 	}
 
 	/// How many messages came since the user scrolled away.
+	#[must_use]
 	pub const fn unread(&self) -> usize {
 		self.unread
 	}
@@ -163,7 +169,11 @@ const fn is_wanted(kind: &MessageKind, preferences: &ChatPreferences) -> bool {
 	match kind {
 		MessageKind::Text
 		| MessageKind::Action
-		| MessageKind::Private(PrivateNotice::Server { .. } | PrivateNotice::Callout { .. }) => true,
+		| MessageKind::Private(
+			PrivateNotice::Server { .. }
+			| PrivateNotice::System { .. }
+			| PrivateNotice::Callout { .. },
+		) => true,
 		MessageKind::Private(PrivateNotice::WatchStreak { .. }) => {
 			preferences.show_watch_streak_popups
 		}

@@ -13,8 +13,8 @@ use gpui::material_symbols::{
 };
 use gpui::prelude::*;
 use gpui::{
-	App, ClickEvent, Div, Entity, FontWeight, Pixels, ReadGlobal, SharedString, Stateful,
-	Subscription, Svg, Task, Window, div, img, px,
+	App, ClickEvent, Div, Entity, FontWeight, HighlightStyle, Pixels, ReadGlobal, SharedString,
+	Stateful, StyledText, Subscription, Svg, Task, Window, div, img, list, px, rgb,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -23,7 +23,7 @@ use super::{BlockFailed, BlockedUsersSet, Handler, LoginHandler};
 use crate::api::{
 	ChatUser, ChatUserCard as Profile, Subscription as ChannelSubscription, TwitchClient, User,
 };
-use crate::chat::{ChatMessage, MessageKind};
+use crate::chat::{AssetInfo, ChatLook, ChatMessage, Chatter, Timeline, parse_color};
 use crate::ui::{
 	AvatarRing, EmptyMessage, ErrorBanner, SectionHeader, SegmentedGroup, TintedIcon, color_scheme,
 	loading_row, radius, spacing, typography,
@@ -37,19 +37,27 @@ const BADGES_SHOWN: usize = 16;
 const TILE: Pixels = px(56.);
 /// How many of the user's messages are shown at most.
 const MESSAGES: usize = 50;
+/// How much of the window the card takes.
+const HEIGHT: f32 = 0.72;
+/// How much of the window what the card tells of the user takes at most, above their messages.
+const ABOUT_HEIGHT: f32 = 0.4;
 
 /// A sheet that shows who somebody in a chat is and what they wrote, and that blocks them or opens
 /// their channel or the screen to report them.
 ///
 /// It is shown as long as it is rendered. The chat gives it the messages with
-/// [`Self::show_messages`] as it opens and whenever they change.
+/// [`Self::show_messages`] as it opens and whenever they change, and it draws the user and their
+/// messages as the chat does.
 pub struct ChatUserCard {
 	client: TwitchClient,
 	blocked: Entity<BlockedUsersSet>,
 	target: ChatUser,
 	profile: ProfileState,
-	/// The latest messages of the user, newest first.
+	look: ChatLook,
+	/// The latest messages of the user, oldest first.
 	messages: Vec<Arc<ChatMessage>>,
+	/// Those of the messages that the user of the app wants to see.
+	timeline: Timeline,
 	shows_all_badges: bool,
 	asks_to_block: bool,
 	block_failed: Option<BlockFailed>,
@@ -59,6 +67,7 @@ pub struct ChatUserCard {
 	on_open_channel: LoginHandler,
 	on_open_report: LoginHandler,
 	_blocked_changes: [Subscription; 2],
+	_look_changes: [Subscription; 2],
 }
 
 /// The request is aborted as another state takes its place.
@@ -75,10 +84,10 @@ impl fmt::Debug for ChatUserCard {
 }
 
 impl ChatUserCard {
-	/// The card of `target`, which starts to load and blocks them through `blocked`. Its buttons do
-	/// nothing until they are given handlers.
+	/// The card of `target`, which starts to load, blocks them through `blocked`, and draws them and
+	/// their messages with `look`. Its buttons do nothing until they are given handlers.
 	pub fn new(
-		client: TwitchClient, blocked: &Entity<BlockedUsersSet>, target: ChatUser,
+		client: TwitchClient, blocked: &Entity<BlockedUsersSet>, target: ChatUser, look: ChatLook,
 		cx: &mut Context<Self>,
 	) -> Self {
 		Self {
@@ -86,7 +95,10 @@ impl ChatUserCard {
 			client,
 			blocked: blocked.clone(),
 			target,
+			_look_changes: look.observe(cx, Self::refresh),
+			look,
 			messages: Vec::new(),
+			timeline: Timeline::default(),
 			shows_all_badges: false,
 			asks_to_block: false,
 			block_failed: None,
@@ -153,11 +165,19 @@ impl ChatUserCard {
 			sender.is_some_and(|sender| sender.chatter.login.eq_ignore_ascii_case(login))
 		};
 		let latest = history.rev().filter(is_theirs).take(MESSAGES);
-		let messages: Vec<_> = latest.map(Arc::clone).collect();
+		let mut messages: Vec<_> = latest.map(Arc::clone).collect();
+		messages.reverse();
 		if messages != self.messages {
 			self.messages = messages;
-			cx.notify();
+			self.refresh(cx);
 		}
+	}
+
+	/// Shows those of the messages that the user of the app wants to see, as they want to see them.
+	fn refresh(&mut self, cx: &mut Context<Self>) {
+		let shown = self.look.shown(self.messages.iter(), cx);
+		self.timeline.show(shown);
+		cx.notify();
 	}
 
 	fn load(client: &TwitchClient, target: &ChatUser, cx: &mut Context<Self>) -> ProfileState {
@@ -186,16 +206,66 @@ impl ChatUserCard {
 		}
 	}
 
-	/// The name to show, which is the one in the chat until the user is loaded.
-	fn name(&self) -> SharedString {
-		let sender = self
-			.messages
+	/// The user as far as the card knows them, along with the color of their name: as Twitch tells
+	/// once they are loaded, and as the chat knows them until then.
+	fn chatter(&self, cx: &App) -> Option<(Chatter, Option<u32>)> {
+		let known = self.look.chatter(&self.target.login, cx);
+		let known = known.map(|known| (known.chatter, known.color));
+		let sender = || {
+			let mut senders = self.messages.iter().rev();
+			let sender = senders.find_map(|message| message.sender.as_ref())?;
+			Some((sender.chatter.clone(), sender.color))
+		};
+		let seen = known.or_else(sender);
+		let ProfileState::Loaded(profile) = &self.profile else {
+			return seen;
+		};
+		let user = &profile.user;
+		let color = profile.chat_color.as_deref().and_then(parse_color);
+		let chatter = Chatter {
+			id: user.id.clone(),
+			login: user.login.clone(),
+			display_name: user.display_name.clone(),
+		};
+		Some((chatter, color.or_else(|| seen?.1)))
+	}
+
+	/// The name to show, which is the one that the chat knows until the user is loaded.
+	fn name(&self, cx: &App) -> SharedString {
+		let chatter = self.chatter(cx);
+		let name = chatter.map(|(chatter, _)| chatter.display_name);
+		let name = name.filter(|name| !name.is_empty());
+		name.unwrap_or_else(|| self.target.login.clone()).into()
+	}
+
+	/// The name of the user, in their color or the 7TV paint that they wear, as the chat writes it.
+	fn styled_name(&self, window: &Window, cx: &App) -> StyledText {
+		let name = self.name(cx);
+		let Some((chatter, color)) = self.chatter(cx) else {
+			return StyledText::new(name);
+		};
+		let background = color_scheme(window, cx).surface_container_low;
+		let style = HighlightStyle {
+			// The title is bolder than a name in the chat.
+			font_weight: None,
+			..self.look.name_style(&chatter, color, background, cx)
+		};
+		let len = name.len();
+		StyledText::new(name).with_highlights([(0..len, style)])
+	}
+
+	/// The badges of the user: Twitch's, then those of other providers.
+	fn worn_badges(&self, cx: &App) -> Vec<AssetInfo> {
+		let twitch = match &self.profile {
+			ProfileState::Loaded(profile) => profile.badges.as_slice(),
+			ProfileState::Loading { .. } | ProfileState::Failed => &[],
+		};
+		let twitch = twitch
 			.iter()
-			.find_map(|message| message.sender.as_ref());
-		let name = (self.user().map(|user| &user.display_name))
-			.or_else(|| sender.map(|sender| &sender.chatter.display_name))
-			.filter(|name| !name.is_empty());
-		name.unwrap_or(&self.target.login).into()
+			.map(|badge| AssetInfo::twitch_badge(&badge.title, &badge.image_url));
+		let chatter = self.chatter(cx).map(|(chatter, _)| chatter);
+		let others = chatter.map(|chatter| self.look.third_party_badges(&chatter, cx));
+		twitch.chain(others.into_iter().flatten()).collect()
 	}
 
 	fn block(&mut self, cx: &mut Context<Self>) {
@@ -226,9 +296,9 @@ impl ChatUserCard {
 
 	fn identity(&self, window: &Window, cx: &App) -> Div {
 		let scheme = color_scheme(window, cx);
-		let name = self.name();
+		let name = self.name(cx);
 		let picture = self.user().and_then(|user| user.profile_image_url.clone());
-		let avatar = AvatarRing::new(name.clone(), AVATAR).image_url(picture.map(Into::into));
+		let avatar = AvatarRing::new(name, AVATAR).image_url(picture.map(Into::into));
 		div()
 			.flex()
 			.items_center()
@@ -250,7 +320,7 @@ impl ChatUserCard {
 							.text_color(scheme.on_surface)
 							.truncate()
 							.accessibility(|name| name.role(Role::Heading))
-							.child(name),
+							.child(self.styled_name(window, cx)),
 					)
 					.child(
 						div()
@@ -270,12 +340,13 @@ impl ChatUserCard {
 	}
 
 	fn details(&self, window: &Window, cx: &Context<Self>) -> Div {
-		let scheme = color_scheme(window, cx);
-		let details = div().flex().flex_col().gap(spacing::MD);
-		match &self.profile {
-			ProfileState::Loading { .. } => details.child(loading_row("loading", "Loading")),
-			ProfileState::Failed => details
+		let about = match &self.profile {
+			ProfileState::Loading { .. } => loading_row("loading", "Loading").into_any_element(),
+			ProfileState::Failed => div()
+				.flex()
+				.flex_col()
 				.items_center()
+				.gap(spacing::MD)
 				.child(ErrorBanner::new("Couldn't load this user."))
 				.child(
 					Button::tonal("retry", "Try again")
@@ -284,61 +355,98 @@ impl ChatUserCard {
 							this.profile = Self::load(&this.client, &this.target, cx);
 							cx.notify();
 						})),
-				),
+				)
+				.into_any_element(),
 			ProfileState::Loaded(profile) => {
-				let count = profile.badges.len();
-				let shown = if self.shows_all_badges {
-					count
-				} else {
-					count.min(BADGES_SHOWN)
-				};
-				let badges = profile.badges[..shown]
-					.iter()
-					.enumerate()
-					.map(|(at, badge)| {
-						div()
-							.id(("badge", at))
-							.accessibility(|image| image.label(badge.title.clone()))
-							.flex()
-							.items_center()
-							.justify_center()
-							.size(BADGE_TILE)
-							.rounded(radius::SM)
-							.bg(scheme.surface_container_high)
-							.child(
-								img(badge.image_url.clone())
-									.size(BADGE)
-									.cache_policy(ImageCachePolicy::Memory),
-							)
-					});
 				let facts = facts(profile).into_iter().map(|(icon, fact)| {
 					tile(window, cx)
 						.child(TintedIcon::secondary(icon))
 						.child(div().flex_1().min_w_0().child(fact))
 				});
-				let badges = (!profile.badges.is_empty())
-					.then(|| div().flex().flex_wrap().gap(spacing::SM).children(badges));
-				let toggle = (count > BADGES_SHOWN).then(|| {
-					let label = if self.shows_all_badges {
-						SharedString::from("Show fewer badges")
-					} else {
-						format!("Show all {count} badges").into()
-					};
-					let toggle = cx.listener(|this, _, _, cx| {
-						this.shows_all_badges = !this.shows_all_badges;
-						cx.notify();
-					});
-					div()
-						.flex()
-						.justify_center()
-						.child(Button::text("badges", label).on_click(toggle))
-				});
-				details
-					.children(badges)
-					.children(toggle)
-					.child(SegmentedGroup::new().children(facts))
+				SegmentedGroup::new().children(facts).into_any_element()
 			}
+		};
+		div()
+			.flex()
+			.flex_col()
+			.gap(spacing::MD)
+			.children(self.badges(window, cx))
+			.child(about)
+	}
+
+	/// The badges of the user, which open their sheets, with a button that shows all of many.
+	fn badges(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+		let mut badges = self.worn_badges(cx);
+		let count = badges.len();
+		if count == 0 {
+			return None;
 		}
+		if !self.shows_all_badges {
+			badges.truncate(BADGES_SHOWN);
+		}
+		let badges = badges
+			.into_iter()
+			.enumerate()
+			.map(|(at, badge)| self.badge(at, badge, window, cx));
+		let toggle = (count > BADGES_SHOWN).then(|| {
+			let label = if self.shows_all_badges {
+				SharedString::from("Show fewer badges")
+			} else {
+				format!("Show all {count} badges").into()
+			};
+			let toggle = cx.listener(|this, _, _, cx| {
+				this.shows_all_badges = !this.shows_all_badges;
+				cx.notify();
+			});
+			div()
+				.flex()
+				.justify_center()
+				.child(Button::text("badges", label).on_click(toggle))
+		});
+		let badges = div().flex().flex_wrap().gap(spacing::SM).children(badges);
+		Some(
+			div()
+				.flex()
+				.flex_col()
+				.gap(spacing::MD)
+				.child(badges)
+				.children(toggle),
+		)
+	}
+
+	/// The tile of `badge`, the `at`th, which opens its sheet.
+	fn badge(&self, at: usize, badge: AssetInfo, window: &Window, cx: &App) -> Stateful<Div> {
+		let scheme = color_scheme(window, cx);
+		let image = img(badge.url.clone())
+			.size(BADGE)
+			.cache_policy(ImageCachePolicy::Memory);
+		let image = div()
+			.when_some(badge.background, |image, color| image.bg(rgb(color)))
+			.child(image);
+		let open = self.look.open_asset();
+		let label = badge.name.clone();
+		let is_button = open.is_some();
+		div()
+			.id(("badge", at))
+			.accessibility(|tile| {
+				let tile = tile.label(label);
+				if is_button {
+					tile.role(Role::Button)
+				} else {
+					tile
+				}
+			})
+			.flex()
+			.items_center()
+			.justify_center()
+			.size(BADGE_TILE)
+			.rounded(radius::SM)
+			.bg(scheme.surface_container_high)
+			.child(image)
+			.when_some(open, |tile, open| {
+				tile.ripple(scheme.on_surface.alpha(0.1))
+					.on_click(move |_, window, cx| open(&badge, window, cx))
+			})
 	}
 
 	fn actions(&self, window: &Window, cx: &Context<Self>) -> SegmentedGroup {
@@ -370,9 +478,9 @@ impl ChatUserCard {
 	}
 
 	/// Why the user is not blocked although the user of the app asked for it.
-	fn block_failure(&self) -> Option<Div> {
+	fn block_failure(&self, cx: &App) -> Option<Div> {
 		let failed = self.block_failed.as_ref()?;
-		let name = self.name();
+		let name = self.name(cx);
 		let failure = div().flex().flex_col().items_center().gap(spacing::SM);
 		Some(if failed.needs_login {
 			failure
@@ -389,29 +497,30 @@ impl ChatUserCard {
 		})
 	}
 
-	fn recent_messages(&self, window: &Window, cx: &App) -> Div {
-		let scheme = color_scheme(window, cx);
-		let section = div().child(SectionHeader::new("Recent messages"));
-		if self.is_blocked(cx) {
-			return section.child(EmptyMessage::new("Hidden, as you blocked this user."));
-		}
-		if self.messages.is_empty() {
-			return section.child(EmptyMessage::new("No messages in this chat."));
-		}
-		let messages = self.messages.iter().map(|message| {
-			let (text, color) = match &message.moderation {
-				Some(_) => ("Message deleted".into(), scheme.on_surface_variant),
-				None => (text(message), scheme.on_surface),
-			};
+	/// The messages of the user as the chat shows them, which follow the latest one until the user
+	/// of the app scrolls away from it.
+	fn recent_messages(&self, cx: &Context<Self>) -> Div {
+		let section = div().flex().flex_col().flex_1().min_h_0().child(
 			div()
 				.px(spacing::LG)
-				.py(spacing::MD)
-				.bg(scheme.surface_container_high)
-				.type_style(Theme::global(cx).typography.body_medium)
-				.text_color(color)
-				.child(text)
+				.child(SectionHeader::new("Recent messages")),
+		);
+		let empty = if self.is_blocked(cx) {
+			Some("Hidden, as you blocked this user.")
+		} else if self.timeline.messages().is_empty() {
+			Some("No messages in this chat.")
+		} else {
+			None
+		};
+		if let Some(empty) = empty {
+			return section.child(div().px(spacing::LG).child(EmptyMessage::new(empty)));
+		}
+		let rows = cx.processor(|this: &mut Self, index: usize, window, cx| {
+			let message = &this.timeline.messages()[index];
+			this.look.history_row(message, window, cx)
 		});
-		section.child(SegmentedGroup::new().children(messages))
+		let messages = list(self.timeline.list().clone(), rows).flex_1().min_h_0();
+		section.child(messages)
 	}
 
 	fn is_blocked(&self, cx: &App) -> bool {
@@ -435,7 +544,7 @@ impl ChatUserCard {
 				Button::filled("confirm-block", "Block user").on_click(block),
 			)
 			.dismiss_button(Button::text("cancel-block", "Cancel").on_click(cancel))
-			.title(format!("Block {}?", self.name()))
+			.title(format!("Block {}?", self.name(cx)))
 			.text("This blocks them on your Twitch account and hides their chat messages."),
 		)
 	}
@@ -449,24 +558,32 @@ impl ChatUserCard {
 impl Render for ChatUserCard {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let on_close = Rc::clone(&self.on_close);
-		let content = div()
+		let height = window.viewport_size().height;
+		let about = div()
 			.id("chat-user")
 			.flex()
 			.flex_col()
+			.flex_none()
 			.gap(spacing::LG)
-			.min_h_0()
+			.max_h(height * ABOUT_HEIGHT)
 			.overflow_y_scroll()
 			.px(spacing::LG)
 			.pb(spacing::LG)
 			.child(self.identity(window, cx))
 			.child(self.details(window, cx))
-			.children(self.block_failure())
-			.child(self.actions(window, cx))
-			.child(self.recent_messages(window, cx));
+			.children(self.block_failure(cx))
+			.child(self.actions(window, cx));
+		let content = div()
+			.flex()
+			.flex_col()
+			.h(height * HEIGHT)
+			.pb(spacing::SM)
+			.child(about)
+			.child(self.recent_messages(cx));
 		div()
 			.child(
 				ModalBottomSheet::new(&self.sheet, move |_, window, cx| on_close(window, cx))
-					.pane_title(self.name())
+					.pane_title(self.name(cx))
 					.child(content),
 			)
 			.children(self.block_dialog(cx))
@@ -562,18 +679,6 @@ fn subscription(profile: &Profile) -> String {
 fn date(at: Timestamp, time_zone: TimeZone) -> String {
 	let at = at.to_zoned_datetime(time_zone);
 	at.strftime("%B %-d, %Y").to_string()
-}
-
-/// What `message` says, with what Twitch says about it if it is a notice.
-fn text(message: &ChatMessage) -> SharedString {
-	let body = message.body.text();
-	match &message.kind {
-		MessageKind::Notice(notice) if body.is_empty() => notice.text.clone().into(),
-		MessageKind::Notice(notice) if !notice.text.is_empty() => {
-			format!("{} {body}", notice.text).into()
-		}
-		_ => SharedString::new(body),
-	}
 }
 
 #[cfg(test)]

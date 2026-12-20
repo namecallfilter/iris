@@ -88,11 +88,14 @@ pub enum NoticeKind {
 	Other(String),
 }
 
-/// What Twitch tells only the signed-in user. Its `Debug` output doesn't say what.
+/// What only the signed-in user sees: what Twitch tells them, or the app itself. Its `Debug` output
+/// doesn't say what.
 #[derive(Clone, PartialEq, Eq)]
 pub enum PrivateNotice {
 	/// An answer of the chat server, such as why a message was refused.
 	Server { text: String },
+	/// What the app says of the chat, such as when it catches up with the video.
+	System { text: String },
 	Callout {
 		text: String,
 		link: Option<CalloutLink>,

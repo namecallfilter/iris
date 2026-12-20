@@ -15,6 +15,16 @@ pub enum Provider {
 }
 
 impl Provider {
+	/// What the user knows it by.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Twitch => "Twitch",
+			Self::SevenTv => "7TV",
+			Self::Bttv => "BTTV",
+			Self::Ffz => "FFZ",
+		}
+	}
+
 	pub const fn shows_emotes(self, preferences: &ChatPreferences) -> bool {
 		preferences.show_emotes
 			&& match self {
@@ -43,6 +53,9 @@ pub struct ChatEmote {
 	pub provider: Provider,
 	/// Whether it is drawn over the emote before it, as a hat on a face, and takes no room.
 	pub is_zero_width: bool,
+	/// What its author named it, where the channel calls it otherwise.
+	pub original_name: Option<String>,
+	pub author: Option<String>,
 	picture: Picture,
 }
 
@@ -78,6 +91,8 @@ impl ChatEmote {
 			token: emote.token,
 			provider: Provider::Twitch,
 			is_zero_width: false,
+			original_name: None,
+			author: None,
 			picture: Picture::Twitch { id: emote.id },
 		}
 	}
@@ -91,8 +106,18 @@ impl ChatEmote {
 			token,
 			provider,
 			is_zero_width: false,
+			original_name: None,
+			author: None,
 			picture: Picture::Hosted { url, size },
 		}
+	}
+
+	/// The emote, which `author` made and named `original_name`.
+	#[must_use]
+	pub fn credited(mut self, original_name: Option<String>, author: Option<String>) -> Self {
+		self.original_name = original_name.filter(|name| *name != self.token);
+		self.author = author.filter(|author| !author.is_empty());
+		self
 	}
 
 	/// The emote, drawn over the one before it if `is_zero_width`.

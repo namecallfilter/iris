@@ -76,6 +76,7 @@ mod tests {
 		let badge = |title: &str| BadgeImage {
 			title: title.to_owned(),
 			url: format!("https://cdn.test/{title}.png"),
+			provider: Provider::Bttv,
 			background: None,
 		};
 		let first = badges.add(badge("first"));

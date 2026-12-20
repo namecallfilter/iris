@@ -107,7 +107,7 @@ fn a_hidden_message_is_not_readable_as_the_one_to_answer() {
 	let timeout = "@target-user-id=5;ban-duration=600;tmi-sent-ts=2000 \
 		:tmi.twitch.tv CLEARCHAT #channel :bob\r\n";
 	wait(room.irc.send(timeout));
-	let notice = "Bob was timed out for 10 minutes.";
+	let notice = "Bob was timed out for 600s";
 	room.screen.until(|screen| screen.says(notice));
 	assert_eq!(room.screen.texts_in("reply"), [
 		"Replying to",

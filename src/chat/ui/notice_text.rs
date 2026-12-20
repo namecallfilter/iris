@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use super::super::message::{
-	ChatMessage, Chatter, Moderation, ModerationAction, ModerationEvent, ModerationTarget,
-	NoticeKind, PrivateNotice, UserNotice,
+	ChatMessage, Chatter, ModerationAction, ModerationEvent, ModerationTarget, NoticeKind,
+	PrivateNotice, UserNotice,
 };
 
 /// The name that a chatter goes by, with their login if it isn't the same.
@@ -40,46 +40,54 @@ pub fn user_notice(notice: &UserNotice) -> String {
 
 pub fn private_notice(notice: &PrivateNotice) -> String {
 	match notice {
-		PrivateNotice::Server { text } | PrivateNotice::Callout { text, .. } => text.clone(),
+		PrivateNotice::Server { text }
+		| PrivateNotice::System { text }
+		| PrivateNotice::Callout { text, .. } => text.clone(),
 		PrivateNotice::WatchStreak { streams } => {
 			format!("You have watched {streams} streams in a row.")
 		}
 	}
 }
 
+/// What a moderator did, as a notice of its own says where the chat shows none of the messages
+/// that it is about.
 pub fn moderation_event(event: &ModerationEvent) -> String {
-	let login = event.login.as_deref().unwrap_or("Somebody");
-	match event.target {
-		ModerationTarget::Everyone => "A moderator cleared the chat.".to_owned(),
-		ModerationTarget::Message { .. } => format!("A message from {login} was deleted."),
-		ModerationTarget::Chatter { .. } => restriction(login, event.moderation.action),
+	let name = event.login.as_deref().unwrap_or("A chatter");
+	let action = match event.target {
+		ModerationTarget::Everyone => ModerationAction::Clear,
+		ModerationTarget::Message { .. } => ModerationAction::Delete,
+		ModerationTarget::Chatter { .. } => event.moderation.action,
+	};
+	match action {
+		ModerationAction::Timeout(duration) => {
+			let seconds = duration.as_secs();
+			format!("{name} was timed out for {seconds} seconds.")
+		}
+		ModerationAction::Ban => format!("{name} was permanently banned."),
+		ModerationAction::Delete => format!("{name}\u{2019}s message was deleted."),
+		ModerationAction::Clear => "Chat was cleared.".to_owned(),
 	}
 }
 
-/// What was done to the chatter `name`.
-pub fn restriction(name: &str, action: ModerationAction) -> String {
+/// What was done to the chatter `name` that keeps them from chatting, as the line under their last
+/// message says.
+pub fn restriction(name: &str, action: ModerationAction) -> Option<String> {
 	match action {
 		ModerationAction::Timeout(duration) => {
-			format!("{name} was timed out for {}.", duration_text(duration))
+			Some(format!("{name} was timed out for {}s", duration.as_secs()))
 		}
-		ModerationAction::Ban => format!("{name} was banned."),
-		ModerationAction::Delete | ModerationAction::Clear => {
-			format!("Messages from {name} were deleted.")
-		}
+		ModerationAction::Ban => Some(format!("{name} was permanently banned")),
+		ModerationAction::Delete | ModerationAction::Clear => None,
 	}
+}
+
+/// What takes the place of a message of the chatter `name` that should no longer be read.
+pub fn hidden_message(name: &str, action: ModerationAction) -> String {
+	restriction(name, action).unwrap_or_else(|| format!("Messages from {name} were deleted."))
 }
 
 /// Stands for the text of a message that should no longer be read, where somebody answers it.
 pub const DELETED_PARENT: &str = "Message deleted";
-
-/// Why a message that is shown all the same should not be read.
-pub fn moderation_label(moderation: &Moderation) -> String {
-	match moderation.action {
-		ModerationAction::Delete | ModerationAction::Clear => "Deleted".to_owned(),
-		ModerationAction::Timeout(duration) => format!("Timed out for {}", duration_text(duration)),
-		ModerationAction::Ban => "Banned".to_owned(),
-	}
-}
 
 /// Tells `duration` in the largest unit that it is a multiple of.
 pub fn duration_text(duration: Duration) -> String {
@@ -102,6 +110,7 @@ pub fn counted(count: u64, name: &str) -> String {
 mod tests {
 	use jiff::Timestamp;
 
+	use super::super::super::message::Moderation;
 	use super::*;
 
 	#[test]
@@ -149,7 +158,7 @@ mod tests {
 		for (event, text) in [
 			(
 				event(ModerationTarget::Chatter { id: id() }, Some("bob"), timeout),
-				"bob was timed out for 10 minutes.",
+				"bob was timed out for 600 seconds.",
 			),
 			(
 				event(
@@ -157,7 +166,7 @@ mod tests {
 					None,
 					ModerationAction::Ban,
 				),
-				"Somebody was banned.",
+				"A chatter was permanently banned.",
 			),
 			(
 				event(
@@ -165,14 +174,30 @@ mod tests {
 					Some("bob"),
 					ModerationAction::Delete,
 				),
-				"A message from bob was deleted.",
+				"bob\u{2019}s message was deleted.",
 			),
 			(
 				event(ModerationTarget::Everyone, None, ModerationAction::Clear),
-				"A moderator cleared the chat.",
+				"Chat was cleared.",
 			),
 		] {
 			assert_eq!(moderation_event(&event), text);
+		}
+	}
+
+	#[test]
+	fn the_line_under_a_message_tells_only_what_keeps_its_sender_from_chatting() {
+		let timeout = ModerationAction::Timeout(Duration::from_mins(10));
+		assert_eq!(
+			restriction("Bob", timeout).as_deref(),
+			Some("Bob was timed out for 600s")
+		);
+		assert_eq!(
+			restriction("Bob", ModerationAction::Ban).as_deref(),
+			Some("Bob was permanently banned")
+		);
+		for action in [ModerationAction::Delete, ModerationAction::Clear] {
+			assert_eq!(restriction("Bob", action), None);
 		}
 	}
 

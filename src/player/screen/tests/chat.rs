@@ -446,3 +446,65 @@ fn the_chat_follows_the_latest_message_where_the_phone_shows_it_anew() {
 	phone.until_says("Bob: four");
 	assert!(phone.tagged("jump-to-latest").is_none());
 }
+
+#[test]
+fn a_tapped_emote_tells_what_it_is_and_copies_or_opens_it() {
+	let mut phone = Phone::watching_stream();
+	let mut irc = phone.join_chat();
+	let line = "@id=1;user-id=5;display-name=Bob;tmi-sent-ts=1000;emotes=25:0-4 \
+		:bob!b@b PRIVMSG #channel :Kappa hi\r\n";
+	wait(irc.send(line));
+	phone.until_says("Bob: Kappa hi");
+	let row = phone.screen().only(|view| view.text == "Bob: Kappa hi");
+	// The second part that takes taps, after the name.
+	phone.screen().app.click_text(row, 1);
+	phone.sync();
+	assert!(phone.says("Kappa") && phone.says("Twitch emote"));
+	let url = "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0";
+	let clipboard = |phone: &mut Phone| {
+		let item = phone.screen().app.update(|cx| cx.read_from_clipboard());
+		item.and_then(|item| item.text())
+	};
+
+	phone.host.take_calls();
+	phone.tap("Copy name");
+	assert_eq!(clipboard(&mut phone).as_deref(), Some("Kappa"));
+	phone.tap("Copy image URL");
+	assert_eq!(clipboard(&mut phone).as_deref(), Some(url));
+	let toasts = phone.host.calls("show_toast");
+	let toasts: Vec<_> = toasts.iter().map(|toast| &toast["text"]).collect();
+	assert_eq!(toasts, ["Name copied", "Image URL copied"]);
+	phone.tap("Open in browser");
+	assert_eq!(phone.host.calls("open_url")[0]["url"], url);
+	assert!(phone.says("Twitch emote"), "the sheet stays open");
+
+	phone.back();
+	assert!(!phone.says("Twitch emote"));
+}
+
+#[test]
+fn the_card_of_a_chatter_shows_their_messages_as_the_chat_does() {
+	let mut phone = Phone::with_twitch(twitch_with_bob);
+	phone.watch(stream());
+	phone.plays();
+	let mut irc = phone.join_chat();
+	bob_says(&mut irc, "1", "one");
+	phone.until_says("Bob: one");
+	let row = phone.screen().only(|view| view.text == "Bob: one");
+	phone.screen().app.click_text(row, 0);
+	phone.sync();
+	phone.until_says("Account created · March 5, 2019");
+	let rows = |phone: &Phone| -> Vec<String> {
+		let texts = phone.host.app.texts().into_iter();
+		// The card tells when each was sent before it.
+		let rows = texts.filter(|text| text.contains(" Bob: "));
+		rows.map(str::to_owned).collect()
+	};
+	assert_eq!(rows(&phone).len(), 1, "{:?}", phone.host.app.texts());
+
+	bob_says(&mut irc, "2", "two");
+	phone.until("the card to show the new message", |phone| {
+		rows(phone).len() == 2
+	});
+	assert!(rows(&phone)[1].ends_with("Bob: two"), "the newest is last");
+}

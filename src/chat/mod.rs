@@ -27,15 +27,15 @@ mod worker;
 pub(crate) mod mock_twitch;
 
 pub use account::{AccessToken, Channel, ChatAccount, InvalidAccount, InvalidChannel};
-pub use assets::{ChatAssetStore, Providers};
+pub use assets::{AssetInfo, AssetKind, ChatAssetStore, Providers};
 pub use connector::ChatConnector;
 pub use gql_source::TwitchChatSource;
 pub use history::ChatHistory;
 pub use live::{AccountStatus, LiveChat, LiveChatState, Raid, RaidPhase, RoomModes, SendError};
 pub use message::{
-	Badge, CalloutLink, ChatMessage, Chatter, InlineMedia, Media, MessageBody, MessageKind,
-	Moderation, ModerationAction, ModerationEvent, ModerationTarget, NoticeKind, PrivateNotice,
-	Reply, Sender, UserNotice, parse_color,
+	Badge, CalloutLink, ChatMessage, Chatter, InlineMedia, KnownChatter, Media, MessageBody,
+	MessageKind, Moderation, ModerationAction, ModerationEvent, ModerationTarget, NoticeKind,
+	PrivateNotice, Reply, Sender, UserNotice, parse_color,
 };
 pub use source::{
 	FetchError, LiveChatSource, PinnedMessage, VodChatSource, VodComment, VodCommentPage,
@@ -43,7 +43,7 @@ pub use source::{
 };
 #[cfg(test)]
 pub(crate) use ui::tests::room as test_room;
-pub use ui::{ChatPanel, ChatVideo, StatusChip};
+pub use ui::{AssetSheet, ChatLook, ChatPanel, ChatVideo, StatusChip, Timeline};
 pub use vod::{VodChat, VodChatState};
 
 /// How a chat gets on with Twitch.

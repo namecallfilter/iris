@@ -1,7 +1,9 @@
 //! What chats look like.
 
+mod asset_sheet;
 mod autocomplete;
 mod banners;
+mod chat_look;
 mod composer;
 mod delay;
 mod emote_picker;
@@ -19,9 +21,12 @@ mod thread_sheet;
 mod timeline;
 mod tokens;
 
+pub use asset_sheet::AssetSheet;
+pub use chat_look::ChatLook;
 pub use delay::ChatVideo;
 pub use panel::ChatPanel;
 pub use room_modes::StatusChip;
+pub use timeline::Timeline;
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use gpui_android_wire::PropId;
 use jiff::{SignedDuration, Timestamp};
 
 use super::super::ChatVideo;
@@ -37,6 +38,16 @@ fn messages_wait_for_the_video_and_the_chat_says_when_it_is_in_sync() {
 	receive(&mut room, "1", "hello", Timestamp::now());
 	room.screen.until(counts_down);
 	assert!(!room.screen.says("Bob: hello"));
+	let texts = room.screen.texts();
+	let notice = texts
+		.iter()
+		.find(|text| text.starts_with("Chat will sync in "));
+	let notice = (*notice.unwrap()).to_owned();
+	assert!(
+		!room.screen.is_within(&notice, PropId::BorderLeftWidth)
+			&& !room.screen.says("Only visible to you"),
+		"what the app says of the chat is plain"
+	);
 	room.screen
 		.until(|screen| screen.says("Bob: hello") && !counts_down(screen));
 

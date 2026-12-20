@@ -2,21 +2,25 @@ use std::rc::Rc;
 
 use gpui::android::{Accessibility, AccessibleElement, InlineImage, RippleElement, Role};
 use gpui::components::{ColorScheme, TypeStyleExt};
-use gpui::material_symbols::{AUTO_AWESOME, FORMAT_QUOTE, LOCK, STAR};
+use gpui::material_symbols::{
+	AUTO_AWESOME, CAMPAIGN, CROWN, DOMINO_MASK, FORMAT_QUOTE, LOCK, MODE_HEAT, REDEEM, STAR, Symbol,
+};
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, SharedUri,
-	Size, Stateful, Svg, UnderlineStyle, div, img, px, size,
+	Size, Stateful, Svg, UnderlineStyle, div, img, px, rgb, size,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::super::assets::{BadgeImage, ChatAssets, ChatEmote, Provider, emote_url};
-use super::super::message::{ChatMessage, Chatter, MessageBody, MessageKind, PrivateNotice, Reply};
+use super::super::assets::{AssetInfo, BadgeImage, ChatAssets, ChatEmote, Provider, emote_url};
+use super::super::message::{
+	ChatMessage, Chatter, MessageBody, MessageKind, NoticeKind, PrivateNotice, Reply,
+};
 use super::handlers::Handlers;
 use super::name_color::name_color;
 use super::notice_text::{
-	DELETED_PARENT, display_name, moderation_event, moderation_label, private_notice, restriction,
+	DELETED_PARENT, display_name, hidden_message, moderation_event, private_notice, restriction,
 	sender_name, user_notice,
 };
 use super::rich_text::{RichText, Target};
@@ -30,6 +34,22 @@ const LINE_HEIGHT: f32 = 1.4;
 const EMOTE_HEIGHT: f32 = 1.7;
 const BADGE_HEIGHT: f32 = 1.2;
 const GIF_HEIGHT: f32 = 140.;
+/// The width of the line along a row that stands out.
+const HIGHLIGHT_BORDER: Pixels = px(3.);
+/// The room above and below what a row that stands out says.
+const HIGHLIGHT_PADDING: Pixels = px(6.);
+/// The green that Twitch marks its moderators with.
+const MODERATOR_GREEN: u32 = 0x00_ad03;
+/// How faint a message is that should no longer be read.
+const MODERATED_OPACITY: f32 = 0.5;
+/// Twitch's moderator sword, which Material Symbols doesn't have.
+pub(super) const MODERATOR_SWORD: Symbol = Symbol::new(
+	"moderator_sword",
+	[0, 0, 24, 24],
+	"M15.504 2H22v6.496L10.35 17.35 12 19l-1.5 1.5-2.785-2.785L3.5 22 2 20.5l4.285-4.215L3.5 \
+	 13.5 5 12l1.65 1.65L15.504 2Z",
+	None,
+);
 
 /// What the look of messages depends on, apart from the messages.
 pub struct MessageLook<'a> {
@@ -64,6 +84,13 @@ enum Names {
 	Plain,
 }
 
+/// How a row stands out from the others.
+#[derive(Clone, Copy)]
+struct Highlight {
+	border: Rgba,
+	background: Rgba,
+}
+
 /// Where the GIFs of a text are drawn.
 #[derive(Clone, Copy)]
 enum GifPlace {
@@ -77,27 +104,29 @@ impl MessageLook<'_> {
 	/// The row of `message` in the chat.
 	pub fn row(&self, message: &ChatMessage) -> Stateful<Div> {
 		let tokens = self.tokens(message);
-		let is_highlighted = self.is_highlighted(message, &tokens);
-		let background = if is_highlighted {
-			let tint = self.scheme.primary_container.alpha(0.45);
-			self.scheme.background.blend(tint)
-		} else {
-			self.scheme.background
-		};
+		let highlight = self.highlight(message, &tokens);
+		let background = highlight.map_or(self.scheme.background, |highlight| highlight.background);
+		let spacing = px(self.preferences.message_spacing / 2.);
 		div()
 			.id(ElementId::Name(message.id.clone().into()))
 			.flex()
 			.flex_col()
 			.w_full()
 			.px(spacing::MD)
-			.py(px(self.preferences.message_spacing / 2.))
 			.text_size(px(self.font_size()))
 			.line_height(px(self.font_size() * LINE_HEIGHT))
 			.text_color(self.scheme.on_surface)
-			.when(is_highlighted, |row| {
-				row.bg(background)
-					.border_l(px(3.))
-					.border_color(self.scheme.primary)
+			.map(|row| match highlight {
+				// The line takes the room of the padding, so the text stays where it is in a row
+				// that doesn't stand out.
+				Some(highlight) => row
+					.my(spacing)
+					.py(HIGHLIGHT_PADDING)
+					.pl(spacing::MD - HIGHLIGHT_BORDER)
+					.bg(highlight.background)
+					.border_l(HIGHLIGHT_BORDER)
+					.border_color(highlight.border),
+				None => row.py(spacing),
 			})
 			.children(self.content(message, &tokens, background))
 	}
@@ -177,48 +206,70 @@ impl MessageLook<'_> {
 	/// What takes the place of `message` if the user should not read it.
 	pub fn restriction(&self, message: &ChatMessage) -> Option<AnyElement> {
 		let moderation = message.moderation.as_ref()?;
-		let label = || self.label(&restriction(&sender_name(message), moderation.action));
-		(!self.preferences.show_deleted_messages).then(label)
+		let line = || self.footer(hidden_message(&sender_name(message), moderation.action));
+		(!self.preferences.show_deleted_messages).then(line)
 	}
 
+	/// What the row of `message` says. One that should no longer be read is faint, over what keeps
+	/// its sender from chatting if the user wants to know.
 	fn content(
+		&self, message: &ChatMessage, tokens: &[Token<'_>], background: Rgba,
+	) -> Vec<AnyElement> {
+		if let Some(restriction) = self.restriction(message) {
+			return vec![restriction];
+		}
+		let content = self.parts(message, tokens, background);
+		let Some(moderation) = &message.moderation else {
+			return content;
+		};
+		let faint = div()
+			.flex()
+			.flex_col()
+			.opacity(MODERATED_OPACITY)
+			.children(content);
+		let restriction = (self.preferences.show_moderation_notices)
+			.then(|| restriction(&sender_name(message), moderation.action))
+			.flatten();
+		let footer = restriction.map(|text| self.footer(text));
+		[faint.into_any_element()]
+			.into_iter()
+			.chain(footer)
+			.collect()
+	}
+
+	fn parts(
 		&self, message: &ChatMessage, tokens: &[Token<'_>], background: Rgba,
 	) -> Vec<AnyElement> {
 		let mut content = Vec::new();
 		match &message.kind {
 			MessageKind::Moderation(event) => {
-				content.push(self.label(&moderation_event(event)));
+				content.push(self.notice(None, &moderation_event(event), message));
+				return content;
+			}
+			MessageKind::Private(PrivateNotice::System { text }) => {
+				content.push(self.notice(None, text, message));
 				return content;
 			}
 			MessageKind::Private(notice) => {
 				content.push(self.private_label());
-				content.push(self.private_text(notice, background));
+				content.push(self.private_text(message, notice, background));
 				return content;
 			}
 			MessageKind::Notice(notice) => {
-				let text = user_notice(notice);
-				if !text.is_empty() {
-					let text = div().font_weight(FontWeight::MEDIUM).child(text);
-					content.push(text.into_any_element());
-				}
+				let icon = notice_icon(&notice.kind);
+				content.push(self.notice(icon, &user_notice(notice), message));
 				if message.body.text().is_empty() {
 					return content;
 				}
 			}
 			MessageKind::Text | MessageKind::Action => {}
 		}
-		if let Some(restriction) = self.restriction(message) {
-			return vec![restriction];
-		}
-		if let Some(moderation) = &message.moderation {
-			content.push(self.label(&moderation_label(moderation)));
-		}
 		if message.is_first && self.preferences.highlight_first_messages {
-			let sparkle = AUTO_AWESOME.svg();
-			content.push(self.marked(sparkle, self.label("First message in this chat")));
+			let sparkle = Some(AUTO_AWESOME.svg());
+			content.push(self.notice(sparkle, "First-time chatter", message));
 		}
 		if message.is_highlighted {
-			content.push(self.marked(STAR.svg(), self.label("Highlighted message")));
+			content.push(self.notice(None, "Highlighted message", message));
 		}
 		if self.quotes_parents
 			&& let Some(reply) = &message.reply
@@ -254,14 +305,7 @@ impl MessageLook<'_> {
 		&self, message: &ChatMessage, tokens: &[Token<'_>], background: Rgba,
 	) -> RichText {
 		let mut text = RichText::default();
-		if self.preferences.show_timestamps {
-			let time = clock_time(
-				message.sent_at,
-				TimeZone::system(),
-				self.preferences.timestamp_format,
-			);
-			text.push_styled(&format!("{time} "), self.muted());
-		}
+		self.push_time(&mut text, message);
 		self.push_sender(&mut text, message, background);
 		let mut style = HighlightStyle::default();
 		let mut names = Names::Colored(background);
@@ -289,10 +333,23 @@ impl MessageLook<'_> {
 		text
 	}
 
+	/// Adds when `message` was sent, if the user wants to see it.
+	fn push_time(&self, text: &mut RichText, message: &ChatMessage) {
+		if self.preferences.show_timestamps {
+			text.push_styled(&format!("{} ", self.time(message)), self.muted());
+		}
+	}
+
+	fn time(&self, message: &ChatMessage) -> String {
+		let format = self.preferences.timestamp_format;
+		clock_time(message.sent_at, TimeZone::system(), format)
+	}
+
 	fn push_sender(&self, text: &mut RichText, message: &ChatMessage, background: Rgba) {
 		let side = self.scaled(BADGE_HEIGHT * self.preferences.badge_scale);
 		for badge in self.badges(message) {
-			text.push_image(&badge.title, badge.image(side));
+			let target = Target::Asset(AssetInfo::badge(badge));
+			text.push_image_target(&badge.title, badge.image(side), target);
 			text.push(" ");
 		}
 		let style = match &message.sender {
@@ -339,7 +396,6 @@ impl MessageLook<'_> {
 			start = range.end;
 		}
 		let body = body.text();
-		let emote_height = self.emote_size().height;
 		for (index, token) in tokens.iter().enumerate() {
 			let before = &body[start..token.range.start];
 			if let TokenKind::KnownEmote { emote } = token.kind
@@ -349,8 +405,8 @@ impl MessageLook<'_> {
 			{
 				// The space before it is in its range: gpui-android draws an overlay over the
 				// picture whose range ends where its own starts.
-				let overlay = &body[start..token.range.end];
-				text.push_image(overlay, emote.image(emote_height, self.is_dark));
+				let (image, target) = self.emote(emote);
+				text.push_overlay_target(&body[start..token.range.end], image, target);
 				start = token.range.end;
 				continue;
 			}
@@ -367,11 +423,14 @@ impl MessageLook<'_> {
 			match &token.kind {
 				TokenKind::Emote { id } if self.shows_emotes() => {
 					let url = SharedUri::from(emote_url(id, self.is_dark));
-					text.push_image(label, InlineImage::new(url, self.emote_size()));
+					let image = InlineImage::new(url, self.emote_size());
+					let target = Target::Asset(AssetInfo::twitch_emote(label, id, self.is_dark));
+					text.push_image_target(label, image, target);
 				}
 				TokenKind::Emote { .. } => text.push_styled(label, style.text.clone()),
 				TokenKind::KnownEmote { emote } => {
-					text.push_image(label, emote.image(emote_height, self.is_dark));
+					let (image, target) = self.emote(emote);
+					text.push_image_target(label, image, target);
 				}
 				TokenKind::Gif { url } => match style.gifs {
 					GifPlace::Inline(size) => {
@@ -443,8 +502,11 @@ impl MessageLook<'_> {
 			.into_any_element()
 	}
 
-	fn private_text(&self, notice: &PrivateNotice, background: Rgba) -> AnyElement {
+	fn private_text(
+		&self, message: &ChatMessage, notice: &PrivateNotice, background: Rgba,
+	) -> AnyElement {
 		let mut text = RichText::default();
+		self.push_time(&mut text, message);
 		let body = MessageBody::new(private_notice(notice), Vec::new());
 		let style = BodyStyle {
 			text: HighlightStyle::default(),
@@ -470,6 +532,48 @@ impl MessageLook<'_> {
 
 	fn private_label(&self) -> AnyElement {
 		self.marked(LOCK.svg(), self.label("Only visible to you"))
+	}
+
+	/// The line of a notice, which says `text` after `icon` if it has one, and after the time of
+	/// `message` if the user wants to see it and the notice says nothing else.
+	fn notice(&self, icon: Option<Svg>, text: &str, message: &ChatMessage) -> AnyElement {
+		let is_system = matches!(
+			message.kind,
+			MessageKind::Private(PrivateNotice::System { .. })
+		);
+		let color = if is_system {
+			self.scheme.on_surface_variant
+		} else {
+			self.scheme.on_surface
+		};
+		let time = (self.preferences.show_timestamps && message.body.text().is_empty())
+			.then(|| self.time(message));
+		let text = time.map_or_else(|| text.to_owned(), |time| format!("{time} {text}"));
+		let line = self.small(text).text_color(color).into_any_element();
+		let Some(icon) = icon else {
+			return line;
+		};
+		let icon = icon
+			.size(px(self.font_size()))
+			.text_color(self.scheme.on_surface);
+		beside(icon.into_any_element(), line)
+	}
+
+	/// What keeps the sender of a message from chatting, under it.
+	fn footer(&self, text: String) -> AnyElement {
+		self.small(text)
+			.pt(px(2.))
+			.text_color(self.scheme.on_surface_variant)
+			.into_any_element()
+	}
+
+	/// `text` a little smaller than that of the messages.
+	fn small(&self, text: String) -> Div {
+		let size = self.font_size() - 2.;
+		div()
+			.text_size(px(size))
+			.line_height(px(size * LINE_HEIGHT))
+			.child(text)
 	}
 
 	/// `line` after `icon`, which says what it is about.
@@ -554,15 +658,37 @@ impl MessageLook<'_> {
 		chatter.is_some_and(|chatter| viewer.is_some_and(|viewer| viewer.id == chatter.id))
 	}
 
-	fn is_highlighted(&self, message: &ChatMessage, tokens: &[Token<'_>]) -> bool {
+	/// How the row of `message` stands out, if it does: in Twitch's green for a moderator's
+	/// anniversary, and otherwise in the primary color.
+	fn highlight(&self, message: &ChatMessage, tokens: &[Token<'_>]) -> Option<Highlight> {
 		let is_hidden = message.moderation.is_some() && !self.preferences.show_deleted_messages;
-		!is_hidden
-			&& (matches!(
-				message.kind,
-				MessageKind::Notice(_) | MessageKind::Private(_)
-			) || message.is_highlighted
-				|| self.preferences.highlight_first_messages && message.is_first
-				|| self.preferences.highlight_mentions && self.is_to_viewer(message, tokens))
+		let stands_out = match &message.kind {
+			MessageKind::Notice(_) | MessageKind::Moderation(_) => true,
+			MessageKind::Private(notice) => !matches!(notice, PrivateNotice::System { .. }),
+			MessageKind::Text | MessageKind::Action => {
+				message.is_highlighted
+					|| self.preferences.highlight_first_messages && message.is_first
+					|| self.preferences.highlight_mentions && self.is_to_viewer(message, tokens)
+			}
+		};
+		if is_hidden || !stands_out {
+			return None;
+		}
+		let is_anniversary = matches!(
+			&message.kind,
+			MessageKind::Notice(notice) if matches!(notice.kind, NoticeKind::ModeratorAnniversary { .. })
+		);
+		let (border, tint) = if is_anniversary {
+			let green = rgb(MODERATOR_GREEN);
+			(green, green.alpha(0.1))
+		} else {
+			let tint = self.scheme.primary_container.alpha(0.45);
+			(self.scheme.primary, tint)
+		};
+		Some(Highlight {
+			border,
+			background: self.scheme.background.blend(tint),
+		})
 	}
 
 	/// Whether `message` mentions the user or answers them.
@@ -630,6 +756,12 @@ impl MessageLook<'_> {
 		Provider::Twitch.shows_emotes(&self.preferences)
 	}
 
+	/// The picture of `emote` in a message, and what tapping it does.
+	fn emote(&self, emote: &ChatEmote) -> (InlineImage, Target) {
+		let image = emote.image(self.emote_size().height, self.is_dark);
+		(image, Target::Asset(AssetInfo::emote(emote, self.is_dark)))
+	}
+
 	fn emote_size(&self) -> Size<Pixels> {
 		let side = self.scaled(EMOTE_HEIGHT * self.preferences.emote_scale);
 		size(side, side)
@@ -649,6 +781,36 @@ impl MessageLook<'_> {
 	fn font_size(&self) -> f32 {
 		self.preferences.font_size * self.preferences.message_scale
 	}
+}
+
+/// `line` after `icon`, at the top of the line.
+fn beside(icon: AnyElement, line: AnyElement) -> AnyElement {
+	div()
+		.flex()
+		.items_start()
+		.gap(spacing::XS)
+		.child(
+			div()
+				.flex_none()
+				.accessibility(Accessibility::hidden)
+				.child(icon),
+		)
+		.child(div().flex_1().min_w_0().child(line))
+		.into_any_element()
+}
+
+/// What marks a notice of `kind`, as Flow marks it.
+fn notice_icon(kind: &NoticeKind) -> Option<Svg> {
+	Some(match kind {
+		NoticeKind::Subscription { is_prime: true, .. } => CROWN.svg(),
+		NoticeKind::Subscription { .. } | NoticeKind::Other(_) => STAR.svg_filled(),
+		NoticeKind::Gift { is_anonymous: true } => DOMINO_MASK.svg(),
+		NoticeKind::Gift { .. } => REDEEM.svg_filled(),
+		NoticeKind::WatchStreak => MODE_HEAT.svg(),
+		NoticeKind::ModeratorAnniversary { .. } => MODERATOR_SWORD.svg(),
+		NoticeKind::Announcement => CAMPAIGN.svg_filled(),
+		NoticeKind::Raid { .. } => return None,
+	})
 }
 
 /// The GIF at `url`, which a screen reader reads as `label`, under the text of its message.

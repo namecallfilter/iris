@@ -6,7 +6,7 @@ use tokio::runtime::Builder;
 
 use super::super::super::message::Badge;
 use super::super::super::mock_twitch::MockTwitch;
-use super::super::BadgeImage;
+use super::super::{BadgeImage, Provider};
 use super::*;
 use crate::api::test_server::{Reply, Server};
 use crate::api::{Emote, Session};
@@ -266,6 +266,7 @@ fn seven_tv_cosmetics_are_asked_for_together_and_kept() {
 	let subscriber = BadgeImage {
 		title: "Subscriber".to_owned(),
 		url: "https://cdn.7tv.app/badge/s/2x.webp".to_owned(),
+		provider: Provider::SevenTv,
 		background: None,
 	};
 	let worn: Vec<_> = badges(worn).collect();

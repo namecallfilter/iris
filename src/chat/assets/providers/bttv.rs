@@ -96,6 +96,7 @@ pub fn read_badges(body: &str) -> Result<UserBadges, ProviderError> {
 			badges.add(BadgeImage {
 				title,
 				url,
+				provider: Provider::Bttv,
 				background: None,
 			})
 		});
@@ -212,6 +213,7 @@ mod tests {
 		assert_eq!(night, [&BadgeImage {
 			title: "BetterTTV Developer".to_owned(),
 			url: "https://cdn.betterttv.net/badges/developer.svg".to_owned(),
+			provider: Provider::Bttv,
 			background: None,
 		}]);
 		assert_eq!(badges.of("day").count(), 1);

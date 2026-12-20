@@ -121,6 +121,7 @@ pub fn read_badges(body: &str) -> Result<UserBadges, ProviderError> {
 		let place = worn.add(BadgeImage {
 			title,
 			url,
+			provider: Provider::Ffz,
 			background,
 		});
 		for login in logins {

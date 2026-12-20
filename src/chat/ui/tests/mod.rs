@@ -2,6 +2,7 @@ mod banners;
 mod composing;
 mod emotes;
 mod mentions;
+mod notices;
 mod reading;
 pub mod room;
 mod room_modes;
