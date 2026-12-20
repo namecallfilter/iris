@@ -66,8 +66,12 @@ fn plays_a_live_stream() {
 
 	phone.update(|player, cx| player.open(live("chess"), cx));
 	assert_eq!(phone.state(), Some(PlayerState::Buffering));
-	assert_eq!(phone.media_session()["title"], "chess plays chess");
-	assert_eq!(phone.media_session()["state"], "buffering");
+	let controls = phone
+		.media_controls()
+		.expect("Android's media controls are open");
+	assert_eq!(controls["metadata"]["title"], "chess plays chess");
+	assert_eq!(controls["commands"], "intercept");
+	assert_eq!(phone.timeline()["state"], "buffering");
 	phone.wait_for_player();
 	assert_eq!(phone.request().body["variables"]["login"], "chess");
 	assert_eq!(master_url(&phone).host_str(), Some("127.0.0.1"));
@@ -75,8 +79,12 @@ fn plays_a_live_stream() {
 	assert_eq!(player["playing"], true);
 	assert_eq!(
 		player["audio"],
-		json!({"focus": true, "pause_when_noisy": true, "content_type": null, "usage": null}),
+		json!({"focus": true, "pause_when_noisy": true, "content_type": "movie", "usage": "media"}),
 		"it gives way to calls and pauses as the headphones go"
+	);
+	assert_eq!(
+		player["wake_mode"], "network",
+		"it streams on with the screen off"
 	);
 	assert_eq!(player["id3_emsg_schemes"], json!(["urn:twitch:id3"]));
 	assert_eq!(player["buffering"]["max_millis"], 6_000);
@@ -85,9 +93,14 @@ fn plays_a_live_stream() {
 
 	phone.host.plays(&json!({}));
 	assert_eq!(phone.state(), Some(PlayerState::Playing));
-	let session = phone.media_session();
-	assert_eq!(session["state"], "playing");
-	assert_eq!(session["duration"], Value::Null);
+	let player = phone.host.stream("playback").unwrap()["player"].clone();
+	assert_eq!(
+		phone.host.calls("session_set_player").last().unwrap()["player"],
+		player
+	);
+	let timeline = phone.timeline();
+	assert_eq!(timeline["state"], "playing");
+	assert_eq!(timeline["duration_millis"], Value::Null);
 	assert_eq!(phone.read(|player, _| player.position()), None);
 	assert_eq!(phone.read(PlayerController::duration), None);
 	assert_eq!(
@@ -108,9 +121,9 @@ fn plays_a_live_stream() {
 		calls.ends_with(&[
 			"seek_to_live",
 			"set_playing",
-			"set_media_session",
 			"set_keep_screen_on",
-			"set_picture_in_picture_on_leave"
+			"set_picture_in_picture_on_leave",
+			"session_set_timeline"
 		]),
 		"{calls:?}"
 	);
@@ -150,18 +163,21 @@ fn plays_a_video_from_where_the_user_left_it() {
 	}));
 	let duration = Duration::from_hours(1);
 	assert_eq!(phone.read(PlayerController::duration), Some(duration));
-	assert_eq!(phone.media_session()["position"]["secs"], 90);
-	assert_eq!(phone.media_session()["duration"]["secs"], 3_600);
+	assert_eq!(phone.timeline()["position_millis"], 90_000);
+	assert_eq!(phone.timeline()["duration_millis"], 3_600_000);
 
 	phone.host.take_calls();
-	phone.host.emit(
-		"media_actions",
-		&json!({"seek_to": {"secs": 1_800, "nanos": 0}}),
-	);
+	phone.ask(&json!({"command": "seek_to", "position_millis": 1_800_000}));
 	assert_eq!(phone.host.calls("seek_to")[0]["millis"], 1_800_000);
 	let position = Some(Duration::from_mins(30));
 	assert_eq!(phone.read(|player, _| player.position()), position);
-	assert_eq!(phone.media_session()["position"]["secs"], 1_800);
+	assert_eq!(phone.timeline()["position_millis"], 1_800_000);
+	phone.host.take_calls();
+	phone.ask(&json!({"command": "seek_back"}));
+	phone.ask(&json!({"command": "seek_forward"}));
+	let seeks = phone.host.calls("seek_to").into_iter();
+	let seeks: Vec<&Value> = seeks.map(|seek| &seek["millis"]).collect();
+	assert_eq!(seeks, [1_790_000, 1_800_000]);
 
 	phone.update(|player, cx| player.seek_to(Duration::from_hours(2), cx));
 	assert_eq!(phone.read(|player, _| player.position()), Some(duration));
@@ -239,7 +255,7 @@ fn a_video_that_a_call_silences_is_paused_until_then() {
 	phone.watch(video(Duration::ZERO));
 	phone.host.plays(&json!({"is_playing": false}));
 	assert_eq!(phone.state(), Some(PlayerState::Paused));
-	assert_eq!(phone.media_session()["state"], "paused");
+	assert_eq!(phone.timeline()["state"], "paused");
 	phone.host.take_calls();
 	phone.update(PlayerController::toggle_playing);
 	assert_eq!(phone.host.calls("set_playing")[0]["playing"], true);
@@ -268,19 +284,35 @@ fn another_program_takes_the_place_of_the_one_before() {
 	let mut phone = Phone::watching("chess");
 	phone.request();
 	let before = master_url(&phone);
+	let controls = phone.media_controls().cloned();
 
 	phone.update(|player, cx| player.open(live("go"), cx));
 	assert_eq!(phone.host.streams(), [
-		"media_actions",
 		"picture_in_picture_changes",
-		"audio_playback"
+		"background_session"
 	]);
+	assert_eq!(
+		phone.media_controls().cloned(),
+		controls,
+		"the same media session goes on"
+	);
+	assert_eq!(phone.metadata()["title"], "go plays chess");
+	let players = |phone: &Phone| {
+		let calls = phone.host.calls("session_set_player").into_iter();
+		calls.map(|call| call["player"].clone()).collect::<Vec<_>>()
+	};
+	assert_eq!(
+		players(&phone),
+		[Value::Null],
+		"it waits for the next player"
+	);
 	wait_until_closed(&mut phone, &before);
 	phone.wait_for_player();
 	assert_eq!(phone.request().body["variables"]["login"], "go");
-	assert_eq!(phone.media_session()["title"], "go plays chess");
 	phone.host.plays(&json!({}));
 	assert_eq!(phone.state(), Some(PlayerState::Playing));
+	let player = phone.host.stream("playback").unwrap()["player"].clone();
+	assert_eq!(players(&phone).last(), Some(&player));
 }
 
 #[test]
@@ -294,11 +326,8 @@ fn a_program_that_is_closed_while_it_loads_never_plays() {
 	phone.request();
 	phone.update(PlayerController::close);
 	assert_eq!(phone.state(), None);
-	assert_eq!(phone.media_session(), Value::Null);
-	assert_eq!(phone.host.streams(), [
-		"media_actions",
-		"picture_in_picture_changes"
-	]);
+	assert_eq!(phone.media_controls(), None);
+	assert_eq!(phone.host.streams(), ["picture_in_picture_changes"]);
 }
 
 #[test]
@@ -316,7 +345,7 @@ fn a_failure_shows_until_the_user_tries_again() {
 	let message = phone.read(|player, _| player.error().unwrap().to_string());
 	assert!(message.contains("2004"), "{message}");
 	assert_eq!(phone.host.stream("playback"), None);
-	assert_eq!(phone.host.stream("audio_playback"), None);
+	assert_eq!(phone.media_controls(), None);
 	wait_until_closed(&mut phone, &failed);
 
 	phone.host.take_calls();
@@ -419,6 +448,7 @@ fn the_quality_stays_for_the_next_program_that_has_it() {
 #[test]
 fn nothing_shows_the_secrets_of_the_playback() {
 	let mut phone = Phone::watching("chess");
+	let controls = phone.media_controls().unwrap().to_string();
 	let url = master_url(&phone);
 	let secret = url.path_segments().unwrap().next().unwrap().to_owned();
 	assert!(secret.len() >= 32);
@@ -433,9 +463,8 @@ fn nothing_shows_the_secrets_of_the_playback() {
 			player.error().unwrap()
 		)
 	});
-	let session = phone.media_session().to_string();
 	for hidden in [TOKEN, SIGNATURE, &secret] {
 		assert!(!shown.contains(hidden), "{shown}");
-		assert!(!session.contains(hidden), "{session}");
+		assert!(!controls.contains(hidden), "{controls}");
 	}
 }

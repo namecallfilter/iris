@@ -28,7 +28,7 @@ use crate::auth::AuthStore;
 use crate::chat::{ChatConnector, ChatVideo};
 use crate::moderation::BlockFailed;
 use crate::player::hls::QualitySelection;
-use crate::player::{PlayerController, PlayerEvent, PlayerState};
+use crate::player::{PlayerController, PlayerEvent, PlayerState, Program};
 use crate::settings::PreferencesStore;
 use crate::ui::{AvatarRing, color_scheme, radius, show_system_bar_icons, spacing, typography};
 
@@ -246,7 +246,16 @@ impl PlayerScreen {
 		});
 		self.watched = Some(Watched {
 			_subscriptions: [
-				cx.observe_in(&watching, window, |this, _, window, cx| {
+				cx.observe_in(&watching, window, |this, watching, window, cx| {
+					let Program {
+						title,
+						channel,
+						artwork,
+						..
+					} = watching.read(cx).show().program(Duration::ZERO);
+					(this.player).update(cx, |player, cx| {
+						player.describe(title, channel, artwork, cx);
+					});
 					this.open_chat(window, cx);
 					cx.notify();
 				}),

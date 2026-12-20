@@ -14,11 +14,10 @@ use gpui::{
 use super::format::clock;
 use super::storyboard::Storyboard;
 use crate::api::{MutedSegment, TwitchClient, VodSeekMetadata};
+use crate::player::controller::SKIP;
 use crate::player::{PlayerController, PlayerState};
 use crate::ui::{color_scheme, live_red, radius, spacing, typography};
 
-/// How far a double tap or an accessibility service's step moves a video.
-const STEP: Duration = Duration::from_secs(10);
 const PREVIEW_WIDTH: Pixels = px(160.);
 /// The handle on the line, which stands up from it as Material's expressive slider's does.
 const HANDLE: Size<Pixels> = size(px(4.), px(28.));
@@ -105,8 +104,8 @@ impl SeekBar {
 	pub fn skip(&mut self, skip: Skip, cx: &mut Context<Self>) {
 		let at = self.position(cx);
 		let to = match skip {
-			Skip::Back => at.saturating_sub(STEP),
-			Skip::Ahead => at + STEP,
+			Skip::Back => at.saturating_sub(SKIP),
+			Skip::Ahead => at + SKIP,
 		};
 		self.go_to(to, cx);
 	}

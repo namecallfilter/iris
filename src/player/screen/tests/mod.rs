@@ -566,10 +566,10 @@ fn picture_in_picture_grows_out_of_where_the_video_is() {
 fn android_shows_the_channel_s_picture_with_what_plays() {
 	let mut phone = Phone::new();
 	phone.watch(stream());
-	let sessions = told(&mut phone, "set_media_session");
+	let controls = phone.host.stream("background_session").unwrap();
 	assert_eq!(
-		sessions.last().unwrap()["artwork"],
-		"https://images.test/channel.png"
+		controls["metadata"]["artwork"],
+		json!({"uri": "https://images.test/channel.png"})
 	);
 }
 
@@ -580,7 +580,7 @@ fn the_player_closes_once_android_ends_its_audio_in_the_background() {
 	phone.tap("Audio only");
 	phone.screen().app.activity_resumed(false);
 	phone.screen().app.activity_started(false);
-	phone.host.end("audio_playback");
+	phone.host.end("background_session");
 	phone.screen().app.activity_started(true);
 	phone.screen().app.activity_resumed(true);
 	phone.sync();
@@ -790,9 +790,18 @@ fn a_linked_video_shows_whose_it_is_once_twitch_says() {
 	});
 	phone.watch(Show::linked_video("123"));
 	assert!(phone.says("Video 123"));
+	let controls = phone.host.stream("background_session").unwrap();
+	assert_eq!(controls["metadata"]["title"], "Video 123");
+	phone.host.take_calls();
 	drop(answer);
 	phone.until_says("Chess yesterday");
 	assert!(phone.says("Channel"));
+	let told = told(&mut phone, "session_set_metadata");
+	assert_eq!(
+		told.last().unwrap()["metadata"],
+		json!({"title": "Chess yesterday", "artist": "Channel", "artwork": null}),
+		"Android's media controls name the video too"
+	);
 	phone.until("the replay's opening", |phone| {
 		phone.tagged("chat").is_some()
 	});

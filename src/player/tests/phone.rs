@@ -156,10 +156,30 @@ impl Phone {
 		self.host.emit("picture_in_picture_changes", &json!(true));
 	}
 
-	/// The media session that Android shows last.
-	pub fn media_session(&self) -> Value {
-		let sessions = self.host.calls("set_media_session");
-		sessions.last().expect("the app tells of a media session")["session"].clone()
+	/// What Android's media controls were opened with, while they are open.
+	pub fn media_controls(&self) -> Option<&Value> {
+		self.host.stream("background_session")
+	}
+
+	/// What Android's media controls show of the program last: its title, artist and artwork.
+	pub fn metadata(&self) -> Value {
+		let told = self.host.calls("session_set_metadata");
+		match told.last() {
+			Some(call) => call["metadata"].clone(),
+			None => self.media_controls().expect("the media controls are open")["metadata"].clone(),
+		}
+	}
+
+	/// Where Android's media controls show the program last, since the last
+	/// [`take_calls`](Host::take_calls).
+	pub fn timeline(&self) -> Value {
+		let timelines = self.host.calls("session_set_timeline");
+		timelines.last().expect("the app tells of a timeline")["timeline"].clone()
+	}
+
+	/// What the user asks of the program in Android's media controls.
+	pub fn ask(&mut self, command: &Value) {
+		self.host.emit("background_session", command);
 	}
 }
 
