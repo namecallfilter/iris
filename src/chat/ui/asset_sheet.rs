@@ -135,3 +135,33 @@ impl Render for AssetSheet {
 			.child(content)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use gpui::WindowAppearance;
+
+	use super::super::super::assets::{AssetKind, Provider};
+	use super::*;
+	use crate::ui::tests::screen::Screen;
+
+	#[test]
+	fn a_sheet_tells_who_made_an_emote_and_what_they_named_it() {
+		let asset = AssetInfo {
+			kind: AssetKind::Emote,
+			name: "wide".to_owned(),
+			provider: Provider::SevenTv,
+			url: "https://cdn.7tv.app/emote/w1/4x.webp".to_owned(),
+			original_name: Some("wideEmote".to_owned()),
+			author: Some("Maker".to_owned()),
+			background: None,
+		};
+		let screen = Screen::with_state(
+			WindowAppearance::Dark,
+			|cx| cx.new(|cx| AssetSheet::new(asset, |_, _| {}, cx)),
+			|sheet, _, _| div().size_full().child(sheet.clone()),
+		);
+		for text in ["wide", "7TV emote", "Original name: wideEmote", "By Maker"] {
+			assert!(screen.says(text), "{text:?} in {:?}", screen.texts());
+		}
+	}
+}
