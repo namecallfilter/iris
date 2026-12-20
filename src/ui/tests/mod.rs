@@ -326,8 +326,8 @@ fn holding_a_stream_s_title_shows_it_whole_for_a_moment_or_until_another_is_held
 			assert_eq!(screen.misfits(&phone), [] as [String; 0], "{font_scale}x");
 		}
 
-		screen.long_press(other);
 		let held = Instant::now();
+		screen.long_press(other);
 		assert_eq!(shown(&screen, title), 1, "one title shows whole at a time");
 		assert_eq!(shown(&screen, other), 2);
 		screen.until(|screen| shown(screen, other) == 1);
