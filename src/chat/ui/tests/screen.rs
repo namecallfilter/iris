@@ -56,6 +56,12 @@ pub struct View {
 	pub hint: String,
 	pub role: Option<Role>,
 	pub image: String,
+	/// The path of the icon that it draws.
+	pub icon: String,
+	/// As `0xRRGGBBAA`.
+	pub background: Option<u32>,
+	/// As `0xRRGGBBAA`.
+	pub border_color: Option<u32>,
 	/// The height that it is set to have at least, in dp.
 	pub height: Option<f32>,
 	/// The parts of the text that are drawn as an image.
@@ -134,6 +140,12 @@ impl View {
 				self.turn(PropId::Selected, selected == Some(true));
 			}
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
+			PropChange::Set(Prop::SvgPath(path)) => {
+				self.icon = path.map_or_else(String::new, |path| path.data.to_owned());
+			}
+			PropChange::Set(Prop::Background(color)) => self.background = Some(color.0),
+			PropChange::Set(Prop::BorderColor(color)) => self.border_color = Some(color.0),
+			PropChange::Set(Prop::Opacity(opacity)) => self.turn(PropId::Opacity, opacity < 1.),
 			PropChange::Set(
 				Prop::Height(Length::Dp(height)) | Prop::MinHeight(Length::Dp(height)),
 			) => {
@@ -166,6 +178,9 @@ impl View {
 			PropChange::Set(Prop::Disabled(on)) => self.turn(PropId::Disabled, on),
 			PropChange::Set(Prop::InputDisabled(on)) => self.turn(PropId::InputDisabled, on),
 			PropChange::Reset(PropId::Text) => self.text.clear(),
+			PropChange::Reset(PropId::SvgPath) => self.icon.clear(),
+			PropChange::Reset(PropId::Background) => self.background = None,
+			PropChange::Reset(PropId::BorderColor) => self.border_color = None,
 			PropChange::Reset(PropId::AccessibilityLabel) => self.label.clear(),
 			PropChange::Reset(PropId::TextRuns) => {
 				self.images.clear();
@@ -420,6 +435,15 @@ impl Screen {
 					.chain(around)
 					.any(|node| self.view(node).is(prop))
 		})
+	}
+
+	/// The views in the innermost one with `prop` on that `text` is in, from that one on.
+	pub fn views_around(&self, text: &str, prop: PropId) -> Vec<&View> {
+		let around = self.within(self.target(text, prop));
+		around
+			.into_iter()
+			.map(|(node, _)| self.view(node))
+			.collect()
 	}
 
 	/// Whether the button that says `text` can't be used.

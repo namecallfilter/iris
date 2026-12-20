@@ -5,6 +5,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use gpui::android::Role;
+use gpui_android_wire::PropId;
 
 use super::super::super::assets::{ChatAssetStore, Providers};
 use super::super::super::mock_twitch::{MockTwitch, message};
@@ -34,15 +35,18 @@ fn a_message_has_its_badges_emotes_links_and_names() {
 		("VIP".to_owned(), "https://images.test/vip.png"),
 		("Kappa".to_owned(), emote),
 	]);
-	assert_eq!(row.links(), ["Bob", "twitch.tv/a", "@Ann"]);
+	let links = ["VIP", "Bob", "Kappa", "twitch.tv/a", "@Ann"];
+	assert_eq!(row.links(), links);
 
-	for link in ["Bob", "twitch.tv/a", "@Ann"] {
+	for link in links {
 		room.screen.tap_link(link);
 	}
 	assert_eq!(*room.taps.borrow(), [
-		"user bob",
-		"open https://twitch.tv/a",
-		"user ann"
+		"Twitch badge VIP https://images.test/vip.png".to_owned(),
+		"user bob".to_owned(),
+		format!("Twitch emote Kappa {emote}"),
+		"open https://twitch.tv/a".to_owned(),
+		"user ann".to_owned(),
 	]);
 }
 
@@ -158,16 +162,16 @@ fn what_was_deleted_while_the_chat_was_away_does_not_come_back() {
 
 	room.prefer(|chat| chat.show_deleted_messages = true);
 	let shown = room.screen.texts();
-	let messages = shown.into_iter();
-	let messages = messages.filter(|text| text.contains("secret") || *text == "Deleted");
+	let messages = shown.into_iter().filter(|text| text.contains("secret"));
 	let shown: Vec<_> = messages.collect();
 	assert_eq!(shown, [
-		"Deleted",
 		"Cat: a secret",
-		"Deleted",
 		"Cat: another secret",
 		"Cat: no secret"
 	]);
+	let is_faint = |text| room.screen.is_within(text, PropId::Opacity);
+	assert!(is_faint("Cat: a secret") && is_faint("Cat: another secret"));
+	assert!(!is_faint("Cat: no secret"));
 }
 
 #[test]

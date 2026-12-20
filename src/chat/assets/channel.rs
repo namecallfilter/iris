@@ -5,7 +5,7 @@ use gpui::android::InlineImage;
 use gpui::{Pixels, SharedUri, rgb, size};
 
 use super::super::message::{Badge, Chatter, KnownChatter, parse_color};
-use super::emote::ChatEmote;
+use super::emote::{ChatEmote, Provider};
 use crate::api::ChannelChatAssets;
 
 /// How many emotes a set keeps. Twitch lets a user unlock more than anybody could look through.
@@ -25,6 +25,7 @@ pub struct ChannelAssets {
 pub struct BadgeImage {
 	pub title: String,
 	pub url: String,
+	pub provider: Provider,
 	/// The color that it is drawn on, as `0xRRGGBB`, as FrankerFaceZ draws its badges.
 	pub background: Option<u32>,
 }
@@ -63,6 +64,7 @@ impl From<ChannelChatAssets> for ChannelAssets {
 			let image = BadgeImage {
 				title: badge.title,
 				url: badge.image_url,
+				provider: Provider::Twitch,
 				background: None,
 			};
 			(badge.key.into(), image)

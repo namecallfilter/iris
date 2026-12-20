@@ -126,6 +126,7 @@ fn user_notice(line: &IrcLine<'_>, now: Timestamp) -> Option<ChatMessage> {
 fn notice_kind(line: &IrcLine<'_>, login: &str) -> NoticeKind {
 	// Twitch shows gifts without a name as gifts of this account.
 	const ANONYMOUS_GIFTER: &str = "ananonymousgifter";
+	const ANONYMOUS_GIFTER_ID: &str = "274598607";
 
 	let id = line.tag("msg-id").unwrap_or_default();
 	let id = match line.tag("source-msg-id") {
@@ -158,7 +159,11 @@ fn notice_kind(line: &IrcLine<'_>, login: &str) -> NoticeKind {
 			months: line.number("msg-param-months"),
 		},
 		gift if gift.contains("gift") => NoticeKind::Gift {
-			is_anonymous: gift.starts_with("anon") || login.eq_ignore_ascii_case(ANONYMOUS_GIFTER),
+			is_anonymous: gift.starts_with("anon")
+				|| login.eq_ignore_ascii_case(ANONYMOUS_GIFTER)
+				|| line
+					.tag("user-id")
+					.is_some_and(|id| id == ANONYMOUS_GIFTER_ID),
 		},
 		other => NoticeKind::Other(other.to_owned()),
 	}
@@ -509,6 +514,16 @@ mod tests {
 			assert_eq!(message.body.text(), "Great!");
 			assert_eq!(message.sender, None);
 		}
+	}
+
+	#[test]
+	fn a_gift_from_twitch_s_anonymous_account_is_anonymous() {
+		let line = "@id=1;msg-id=subgift;login=gifter;user-id=274598607 \
+			:tmi.twitch.tv USERNOTICE #channel";
+		let MessageKind::Notice(notice) = decode_message(line).kind else {
+			panic!("{line} is a notice");
+		};
+		assert_eq!(notice.kind, NoticeKind::Gift { is_anonymous: true });
 	}
 
 	#[test]

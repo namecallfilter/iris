@@ -153,12 +153,13 @@ impl<V: Render> Phone<V> {
 			});
 		}
 		self.screen.sync();
+		self.screen.fill_lists();
 	}
 
 	fn update(&mut self, change: impl FnOnce(&mut V, &mut Context<V>)) {
 		let view = self.view.clone();
 		self.screen.app.update(|cx| view.update(cx, change));
-		self.screen.sync();
+		self.sync();
 	}
 
 	/// Replaces what is in the field whose label starts with `label`.

@@ -70,12 +70,14 @@ impl WornCosmetics {
 
 #[cfg(test)]
 mod tests {
+	use super::super::emote::Provider;
 	use super::*;
 
 	fn badge(title: &str) -> BadgeImage {
 		BadgeImage {
 			title: title.to_owned(),
 			url: format!("https://cdn.7tv.app/badge/{title}/2x"),
+			provider: Provider::SevenTv,
 			background: None,
 		}
 	}

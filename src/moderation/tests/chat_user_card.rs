@@ -4,9 +4,10 @@ use gpui::Subscription;
 
 use super::*;
 use crate::api::ChatUser;
+use crate::chat::test_room::look;
 use crate::chat::{
-	self, ChatMessage, Chatter, MessageBody, MessageKind, Moderation, ModerationAction, NoticeKind,
-	Sender as MessageSender, UserNotice,
+	self, ChatLook, ChatMessage, Chatter, MessageBody, MessageKind, Moderation, ModerationAction,
+	NoticeKind, Sender as MessageSender, UserNotice,
 };
 use crate::moderation::{BlockedUsersSet, ChatUserCard};
 
@@ -19,6 +20,7 @@ const HIDDEN: &str = "Hidden, as you blocked this user.";
 /// A chat as the app has it, with the card of a user over it.
 struct Chat {
 	twitch: TwitchClient,
+	look: ChatLook,
 	messages: Vec<Arc<ChatMessage>>,
 	blocked: Entity<BlockedUsersSet>,
 	card: Option<Entity<ChatUserCard>>,
@@ -29,8 +31,16 @@ struct Chat {
 impl Chat {
 	fn new(twitch: TwitchClient, opened: &Opened, cx: &mut Context<Self>) -> Self {
 		let blocked = cx.new(|_| BlockedUsersSet::new(twitch.clone()));
+		let tapped = opened.clone();
+		let open_asset = move |asset: &chat::AssetInfo, _: &mut Window, _: &mut App| {
+			tapped
+				.0
+				.borrow_mut()
+				.push(format!("{} {}", asset.origin(), asset.name));
+		};
 		let mut this = Self {
 			twitch,
+			look: look(open_asset, cx),
 			messages: vec![
 				message("1", "ann", "First"),
 				message("2", "bob", "Hi Ann"),
@@ -54,7 +64,8 @@ impl Chat {
 		let this = cx.weak_entity();
 		let closed = self.opened.open("close");
 		self.card = Some(cx.new(|cx| {
-			let mut card = ChatUserCard::new(self.twitch.clone(), &self.blocked, target, cx)
+			let (twitch, look) = (self.twitch.clone(), self.look.clone());
+			let mut card = ChatUserCard::new(twitch, &self.blocked, target, look, cx)
 				.on_close(move |window, cx| {
 					closed(window, cx);
 					this.update(cx, Self::close).unwrap();
@@ -100,6 +111,14 @@ impl Phone<Chat> {
 	fn confirm_block(&mut self) {
 		self.tap(BLOCK);
 		self.tap(BLOCK_USER);
+	}
+
+	/// The messages that the card shows, as the chat writes them after the time they were sent.
+	fn card_messages(&self) -> Vec<&str> {
+		let texts = self.screen.texts().into_iter();
+		let rows = texts
+			.filter_map(|text| Some(&text[text.find(" ANN: ").or(text.find(" BOB: "))? + 1..]));
+		rows.collect()
 	}
 
 	/// How many buttons take taps.
@@ -168,8 +187,14 @@ fn a_card_shows_who_a_user_is_and_what_they_wrote() {
 	let badge = phone.screen.only(|view| !view.image.is_empty());
 	let badge = &phone.screen.view(badge).image;
 	assert_eq!(badge, "https://images.test/moderator.png");
-	assert!(phone.screen.has(|view| view.label == "Moderator"));
-	assert!(phone.screen.texts().ends_with(&["Second", "First"]));
+	assert_eq!(phone.card_messages(), ["ANN: First", "ANN: Second"]);
+
+	phone.tap("Moderator");
+	assert_eq!(phone.opened.take(), ["Twitch badge Moderator"]);
+	assert!(
+		phone.says("ANN"),
+		"the card stays open under the badge's sheet"
+	);
 	assert_eq!(
 		server.received().body["variables"],
 		json!({"login": "Ann", "channelID": "id-channel", "channelLogin": "channel"})
@@ -205,7 +230,7 @@ fn a_card_shows_all_of_many_badges_only_when_asked() {
 }
 
 #[test]
-fn a_card_follows_the_chat_and_does_not_show_deleted_messages() {
+fn a_card_follows_the_chat_as_the_chat_shows_it() {
 	let server = Server::script([profile("ann")]);
 	let mut phone = Phone::signed_out(&server, Chat::new);
 	phone.until_says(CREATED);
@@ -229,11 +254,8 @@ fn a_card_follows_the_chat_and_does_not_show_deleted_messages() {
 		let card = chat.card.as_ref().unwrap();
 		card.update(cx, |card, cx| card.show_messages(history.iter(), cx));
 	});
-	assert!(phone.screen.texts().ends_with(&[
-		"Announcement: So happy",
-		"Message deleted",
-		"First"
-	]));
+	assert_eq!(phone.card_messages(), ["ANN: First", "ANN: So happy"]);
+	assert!(phone.says("Announcement:"));
 }
 
 #[test]
@@ -242,14 +264,23 @@ fn a_card_that_did_not_load_can_be_loaded_again() {
 	let mut phone = Phone::signed_out(&server, Chat::new);
 	answer.send(Reply::Status(503)).unwrap();
 	phone.until_says("Couldn't load this user.");
-	assert!(phone.says("Second"), "the messages come from the chat");
+	assert!(phone.says("ANN"), "the name comes from the chat");
+	assert_eq!(
+		phone.card_messages(),
+		["ANN: First", "ANN: Second"],
+		"the messages come from the chat"
+	);
 
 	phone.tap(TRY_AGAIN);
 	assert!(phone.screen.has(|view| view.label == "Loading"));
 	let buttons = phone.buttons();
 	answer.send(profile("ann")).unwrap();
 	phone.until_says(CREATED);
-	assert_eq!(phone.buttons(), buttons + 1, "nobody can be blocked before");
+	assert_eq!(
+		phone.buttons(),
+		buttons + 2,
+		"nobody can be blocked, nor a badge opened, before"
+	);
 	phone.tap(BLOCK);
 }
 
@@ -261,7 +292,7 @@ fn another_user_or_no_card_aborts_what_loads() {
 	phone.update(|chat, cx| chat.tap_user("bob", cx));
 	server.aborted();
 	assert_eq!(server.received().body["variables"]["login"], "bob");
-	assert!(phone.says("Hi Ann") && !phone.says("Second"));
+	assert_eq!(phone.card_messages(), ["BOB: Hi Ann"]);
 
 	phone.update(Chat::close);
 	server.aborted();
@@ -295,7 +326,7 @@ fn a_block_hides_the_messages_before_twitch_answers() {
 	let buttons = phone.buttons();
 	phone.confirm_block();
 	assert_eq!(phone.chat(), ["> Hi Ann"], "Twitch has not answered");
-	assert!(phone.says(HIDDEN) && !phone.says("Second"));
+	assert!(phone.says(HIDDEN) && phone.card_messages().is_empty());
 	assert!(phone.says("Blocked"));
 	assert_eq!(
 		phone.buttons(),
@@ -329,7 +360,7 @@ fn a_block_that_twitch_refuses_is_undone_and_can_be_tried_again() {
 	phone.until_says(NOT_BLOCKED);
 	assert!(phone.screen.has(|view| view.is(PropId::LiveRegion)));
 	assert_eq!(phone.chat(), ["> First", "> Hi Ann", "> Second"]);
-	assert!(phone.says("Second") && !phone.says(HIDDEN));
+	assert!(!phone.card_messages().is_empty() && !phone.says(HIDDEN));
 
 	phone.confirm_block();
 	assert!(!phone.says(NOT_BLOCKED));

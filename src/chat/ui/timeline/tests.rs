@@ -20,7 +20,7 @@ fn ids(messages: &[Arc<ChatMessage>]) -> Vec<&str> {
 
 /// A timeline that shows `ids`, and whose row `at` is the first in sight.
 fn scrolled_to(shown: &str, at: usize) -> Timeline {
-	let mut timeline = Timeline::new();
+	let mut timeline = Timeline::default();
 	timeline.show(messages(shown));
 	timeline.list().scroll_to(ListOffset {
 		item_ix: at,
@@ -54,7 +54,7 @@ fn the_message_in_sight_stays_there_whatever_changes_around_it() {
 
 #[test]
 fn only_what_comes_while_the_user_reads_back_is_unread() {
-	let mut timeline = Timeline::new();
+	let mut timeline = Timeline::default();
 	timeline.show(messages("a b"));
 	assert_eq!((timeline.is_away(), timeline.unread()), (false, 0));
 

@@ -8,18 +8,19 @@ use std::time::{Duration, Instant};
 
 use gpui::android::TestApp;
 use gpui::prelude::*;
-use gpui::{Entity, SharedString, Window, WindowOptions, div};
+use gpui::{AnyView, App, Entity, SharedString, Window, WindowOptions, div};
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
 use super::super::super::account::{Channel, ChatAccount};
-use super::super::super::assets::{ChatAssetStore, Providers};
+use super::super::super::assets::{AssetInfo, ChatAssetStore, ChatAssets, Providers};
 use super::super::super::gql_source::TwitchChatSource;
 use super::super::super::live::LiveChat;
 use super::super::super::mock_twitch::{MockSocket, MockTwitch};
 use super::super::super::worker;
-use super::super::ChatPanel;
 use super::super::delay::ChatVideo;
+use super::super::handlers::Handlers;
+use super::super::{ChatLook, ChatPanel};
 use super::screen::Screen;
 use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient};
@@ -48,6 +49,7 @@ pub struct Room {
 pub struct Shown {
 	panel: Entity<ChatPanel>,
 	preferences: Entity<PreferencesStore>,
+	window: Entity<Highlighted>,
 }
 
 impl Room {
@@ -153,6 +155,23 @@ impl Room {
 		}
 	}
 
+	/// Shows over the chat the view that `make` makes with how the chat draws its messages, as the
+	/// player shows the card of a chatter.
+	pub fn show_over<V: Render>(
+		&mut self, make: impl FnOnce(ChatLook, &mut Context<V>) -> V + 'static,
+	) {
+		let Shown { panel, window, .. } = &self.shown;
+		self.screen.app.update(|cx| {
+			let look = panel.read(cx).look();
+			let over = cx.new(|cx| make(look, cx));
+			window.update(cx, |window, cx| {
+				window.over = Some(over.into());
+				cx.notify();
+			});
+		});
+		self.screen.sync();
+	}
+
 	/// Plays `video` along with the chat.
 	pub fn play(&mut self, video: ChatVideo) {
 		let panel = &self.shown.panel;
@@ -190,9 +209,13 @@ pub fn enter(
 			preferences,
 			cx,
 		);
-		let [users, urls, logins, options] = [&told; 4].map(Rc::clone);
+		let [users, urls, logins, options, assets] = [&told; 5].map(Rc::clone);
 		panel
 			.on_tap_username(move |login, _, _| users.borrow_mut().push(format!("user {login}")))
+			.on_open_asset(move |asset, _, _| {
+				let tapped = format!("{} {} {}", asset.origin(), asset.name, asset.url);
+				assets.borrow_mut().push(tapped);
+			})
 			.on_open_url(
 				move |url, _, _| urls.borrow_mut().push(format!("open {url}")),
 				cx,
@@ -209,18 +232,23 @@ pub fn enter(
 	(Screen::new(app), twitch, taps, shown, server)
 }
 
-/// The panel under the cards of what happens in its chat, one under the other.
-struct Highlighted(Entity<ChatPanel>);
+/// The panel under the cards of what happens in its chat, one under the other, and what is shown
+/// over it.
+struct Highlighted {
+	panel: Entity<ChatPanel>,
+	over: Option<AnyView>,
+}
 
 impl Render for Highlighted {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let highlights = self.0.update(cx, |panel, cx| panel.highlights(window, cx));
+		let highlights = (self.panel).update(cx, |panel, cx| panel.highlights(window, cx));
 		div()
 			.flex()
 			.flex_col()
 			.size_full()
 			.children(highlights.into_iter().map(|highlight| highlight.card))
-			.child(div().flex_1().min_h_0().child(self.0.clone()))
+			.child(div().flex_1().min_h_0().child(self.panel.clone()))
+			.children(self.over.clone())
 	}
 }
 
@@ -234,19 +262,50 @@ pub fn open_window(
 		set_theme(ThemeMode::System, cx);
 		let preferences = cx.new(|_| PreferencesStore::default());
 		let given = preferences.clone();
-		let mut panel = None;
+		let mut shown = None;
 		cx.open_window(WindowOptions::default(), |_, cx| {
-			let view = cx.new(|cx| make(given, cx));
-			panel = Some(view.clone());
-			cx.new(|_| Highlighted(view))
+			let panel = cx.new(|cx| make(given, cx));
+			let window = cx.new(|_| Highlighted {
+				panel: panel.clone(),
+				over: None,
+			});
+			shown = Some((panel, window.clone()));
+			window
 		})
 		.unwrap();
+		let (panel, window) = shown.expect("the window shows the panel");
 		Shown {
-			panel: panel.expect("the window shows the panel"),
+			panel,
 			preferences,
+			window,
 		}
 	});
 	(app, shown)
+}
+
+/// How the chat of `#channel` draws its messages for a user who has the default preferences, with
+/// badges and emotes that never load, and with `open_asset` called with the badge or emote that the
+/// user taps.
+pub fn look(
+	open_asset: impl Fn(&AssetInfo, &mut Window, &mut App) + 'static, cx: &mut App,
+) -> ChatLook {
+	// Nothing answers there.
+	let nowhere = "http://127.0.0.1:9";
+	let client = TwitchClient::with_endpoint(nowhere).unwrap();
+	let (_, dial) = MockTwitch::new();
+	let store = ChatAssetStore::new(client, Providers::local(nowhere, dial));
+	let preferences = cx.new(|_| PreferencesStore::default());
+	let given = preferences.clone();
+	ChatLook {
+		assets: cx.new(|cx| ChatAssets::new(store, channel(), given, cx)),
+		preferences,
+		viewer: None,
+		blocked: None,
+		handlers: Handlers {
+			open_asset: Some(Rc::new(open_asset)),
+			..Handlers::default()
+		},
+	}
 }
 
 pub fn channel() -> Channel {

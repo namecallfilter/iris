@@ -2,9 +2,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::android::{
-	AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role, WindowExt,
-};
+use gpui::android::{AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role};
 use gpui::components::{IconButton, LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::{ARROW_DOWNWARD, MORE_VERT};
 use gpui::prelude::*;
@@ -13,13 +11,14 @@ use tokio::sync::watch;
 
 use super::super::ChatStatus;
 use super::super::account::{Channel, ChatAccount};
-use super::super::assets::{ChatAssetStore, ChatAssets};
+use super::super::assets::{AssetInfo, ChatAssetStore, ChatAssets};
 use super::super::history::ChatHistory;
 use super::super::live::{AccountStatus, LiveChat, LiveChatState, Raid, can_be_replied_to};
 use super::super::message::{ChatMessage, Chatter};
 use super::super::source::PinnedMessage;
 use super::super::vod::{VodChat, VodChatState};
 use super::banners::{pin_highlight, raid_highlight};
+use super::chat_look::ChatLook;
 use super::composer::{Composer, FIELD_HEIGHT, MessageSent, Room};
 use super::delay::{ChatVideo, Delay, Hold};
 use super::gate::{ChatGate, Gate};
@@ -32,7 +31,7 @@ use super::timeline::{Timeline, shown_messages};
 use crate::api::TwitchClient;
 use crate::moderation::BlockedUsersSet;
 use crate::settings::PreferencesStore;
-use crate::ui::{EmptyMessage, Highlight, color_scheme, is_dark, radius, spacing, typography};
+use crate::ui::{EmptyMessage, Highlight, color_scheme, radius, spacing, typography};
 
 /// A chat with everything around it: its messages, and where to write one if it is live. What is
 /// pinned or happens in it are [highlights](Self::highlights) for its owner to show above it.
@@ -41,12 +40,7 @@ use crate::ui::{EmptyMessage, Highlight, color_scheme, is_dark, radius, spacing,
 pub struct ChatPanel {
 	source: Source,
 	channel: Channel,
-	viewer: Option<Chatter>,
-	assets: Entity<ChatAssets>,
-	preferences: Entity<PreferencesStore>,
-	/// Whose messages are left out.
-	blocked: Option<Entity<BlockedUsersSet>>,
-	handlers: Handlers,
+	look: ChatLook,
 	open_options: Option<Handler>,
 	status: ChatStatus,
 	timeline: Timeline,
@@ -146,7 +140,7 @@ impl ChatPanel {
 			cx,
 		);
 		let open_thread = cx.listener(|panel, id: &str, _, cx| panel.open_thread(id, cx));
-		panel.handlers.open_thread = Some(Rc::new(open_thread));
+		panel.look.handlers.open_thread = Some(Rc::new(open_thread));
 		panel
 	}
 
@@ -174,7 +168,7 @@ impl ChatPanel {
 		source: Source, updates: Task<()>, channel: Channel, viewer: Option<Chatter>,
 		assets: Entity<ChatAssets>, preferences: Entity<PreferencesStore>, cx: &mut Context<Self>,
 	) -> Self {
-		let timeline = Timeline::new();
+		let timeline = Timeline::default();
 		let scrolled = cx.listener(|panel: &mut Self, event: &ListScrollEvent, _, cx| {
 			if panel.timeline.scrolled(event.is_scrolled) {
 				cx.notify();
@@ -184,13 +178,15 @@ impl ChatPanel {
 		let mut panel = Self {
 			source,
 			channel,
-			viewer,
 			_assets: cx.observe(&assets, |_, _, cx| cx.notify()),
-			assets,
 			_preferences: cx.observe(&preferences, |panel, _, cx| panel.refresh(cx)),
-			preferences,
-			blocked: None,
-			handlers: Handlers::default(),
+			look: ChatLook {
+				assets,
+				preferences,
+				viewer,
+				blocked: None,
+				handlers: Handlers::default(),
+			},
 			open_options: None,
 			status: ChatStatus::default(),
 			timeline,
@@ -207,7 +203,7 @@ impl ChatPanel {
 	) -> Self {
 		cx.observe(&blocked, |panel, _, cx| panel.refresh(cx))
 			.detach();
-		self.blocked = Some(blocked);
+		self.look.blocked = Some(blocked);
 		self.refresh(cx);
 		self
 	}
@@ -217,8 +213,26 @@ impl ChatPanel {
 	pub fn on_tap_username(
 		mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static,
 	) -> Self {
-		self.handlers.tap_username = Some(Rc::new(handler));
+		self.look.handlers.tap_username = Some(Rc::new(handler));
 		self
+	}
+
+	/// Called with the badge or emote that the user taps.
+	#[must_use]
+	pub fn on_open_asset(
+		mut self, handler: impl Fn(&AssetInfo, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.look.handlers.open_asset = Some(Rc::new(handler));
+		self
+	}
+
+	/// How the chat draws its messages and what tapping them does, to draw them elsewhere. The quotes
+	/// of replies don't lead to threads there.
+	#[must_use]
+	pub fn look(&self) -> ChatLook {
+		let mut look = self.look.clone();
+		look.handlers.open_thread = None;
+		look
 	}
 
 	/// Called with the HTTP or HTTPS address of a link that is tapped.
@@ -232,7 +246,7 @@ impl ChatPanel {
 			live.composer
 				.update(cx, |composer, cx| composer.set_on_open_url(handler, cx));
 		}
-		self.handlers.open_url = Some(handler);
+		self.look.handlers.open_url = Some(handler);
 		self
 	}
 
@@ -332,8 +346,7 @@ impl ChatPanel {
 			}
 		};
 		let messages = self.release(messages, status, cx);
-		self.assets
-			.update(cx, |assets, cx| assets.observe(&messages, cx));
+		(self.look.assets).update(cx, |assets, cx| assets.observe(&messages, cx));
 		self.timeline.show(messages);
 		self.status = status;
 		cx.notify();
@@ -348,7 +361,7 @@ impl ChatPanel {
 		let Source::Live(live) = &mut self.source else {
 			return messages;
 		};
-		let viewer = self.viewer.as_ref();
+		let viewer = self.look.viewer.as_ref();
 		let is_connected = status == ChatStatus::Connected;
 		let released = (live.hold).release(messages, viewer, delay, is_connected, live.video.now());
 		live.release = match released.next_change {
@@ -367,12 +380,15 @@ impl ChatPanel {
 		let Source::Live(live) = &self.source else {
 			return None;
 		};
-		Delay::of(live.video, &self.preferences.read(cx).preferences().chat)
+		Delay::of(
+			live.video,
+			&self.look.preferences.read(cx).preferences().chat,
+		)
 	}
 
 	/// Those of `history` that the user wants to see.
 	fn shown(&self, history: &ChatHistory, cx: &App) -> Vec<Arc<ChatMessage>> {
-		let preferences = self.preferences.read(cx).preferences().chat;
+		let preferences = self.look.preferences.read(cx).preferences().chat;
 		let messages = history
 			.iter()
 			.filter(|message| !self.is_hidden(message, cx));
@@ -381,27 +397,13 @@ impl ChatPanel {
 
 	/// Whether a user whom the user of the app has blocked wrote `message`.
 	fn is_hidden(&self, message: &ChatMessage, cx: &App) -> bool {
-		let blocked = self.blocked.as_ref();
+		let blocked = self.look.blocked.as_ref();
 		blocked.is_some_and(|blocked| blocked.read(cx).hides(message))
-	}
-
-	fn look<'a>(&'a self, window: &Window, cx: &'a App) -> MessageLook<'a> {
-		MessageLook {
-			preferences: self.preferences.read(cx).preferences().chat,
-			assets: self.assets.read(cx),
-			viewer: self.viewer.as_ref(),
-			blocked: self.blocked.as_ref().map(|blocked| blocked.read(cx)),
-			handlers: &self.handlers,
-			quotes_parents: true,
-			scheme: color_scheme(window, cx),
-			is_dark: is_dark(window, cx),
-			font_scale: window.font_scale(),
-		}
 	}
 
 	fn row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
 		let message = &self.timeline.messages()[index];
-		let row = self.look(window, cx).row(message);
+		let row = self.look.message_look(window, cx).row(message);
 		let can_reply = match &self.source {
 			Source::Live(live) => {
 				let account = live.state.borrow().account;
@@ -444,7 +446,7 @@ impl ChatPanel {
 		let thread = live.thread.as_ref()?;
 		let look = MessageLook {
 			quotes_parents: false,
-			..self.look(window, cx)
+			..self.look.message_look(window, cx)
 		};
 		let can_reply = live.state.borrow().account == AccountStatus::SignedIn;
 		let on_reply = can_reply.then(|| {
@@ -580,8 +582,13 @@ impl ChatPanel {
 				panel.with_live(cx, |live| live.closed_raid = Some(id.clone()));
 			});
 			let scheme = color_scheme(window, cx);
-			let highlight =
-				raid_highlight(&scheme, &self.channel.login, raid, &self.handlers, close);
+			let highlight = raid_highlight(
+				&scheme,
+				&self.channel.login,
+				raid,
+				&self.look.handlers,
+				close,
+			);
 			highlights.push(highlight);
 		}
 		let pin = live.pin.as_ref().filter(|pin| {
@@ -595,7 +602,7 @@ impl ChatPanel {
 			let toggle = cx.listener(|panel: &mut Self, _: &_, _, cx| {
 				panel.with_live(cx, |live| live.is_pin_expanded = !live.is_pin_expanded);
 			});
-			let look = self.look(window, cx);
+			let look = self.look.message_look(window, cx);
 			highlights.push(pin_highlight(
 				&look,
 				pin,

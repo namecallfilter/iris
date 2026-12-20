@@ -214,7 +214,7 @@ fn until_then(now: Timestamp, then: Timestamp) -> Duration {
 
 fn sync_notice(seconds: u64, now: Timestamp) -> ChatMessage {
 	let text = format!("Chat will sync in {seconds}s…");
-	let kind = MessageKind::Private(PrivateNotice::Server { text });
+	let kind = MessageKind::Private(PrivateNotice::System { text });
 	ChatMessage::new(SYNC_NOTICE.to_owned(), now, kind)
 }
 
@@ -373,7 +373,7 @@ mod tests {
 		assert_eq!(notice.id, SYNC_NOTICE);
 		assert!(matches!(
 			&notice.kind,
-			MessageKind::Private(PrivateNotice::Server { text }) if text == "Chat will sync in 3s…"
+			MessageKind::Private(PrivateNotice::System { text }) if text == "Chat will sync in 3s…"
 		));
 		assert_eq!(released.next_change, Some(Duration::from_millis(800)));
 
@@ -381,7 +381,7 @@ mod tests {
 		assert_eq!(released.messages.len(), 1);
 		assert!(matches!(
 			&released.messages[0].kind,
-			MessageKind::Private(PrivateNotice::Server { text }) if text == "Chat will sync in 2s…"
+			MessageKind::Private(PrivateNotice::System { text }) if text == "Chat will sync in 2s…"
 		));
 		assert_eq!(ids(&release(&mut hold, &messages, Some(delay(3)), 13.)), [
 			"a"
