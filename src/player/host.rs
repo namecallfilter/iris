@@ -2,14 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::android::{
-	AppExt, HostCall, HostError, HostItems, HostStream, MediaSession, PictureInPicture,
-	PlaybackState,
-};
+use gpui::android::{AppExt, HostCall, HostError, HostItems, PictureInPicture};
 use gpui::prelude::*;
-use gpui::{App, Bounds, Pixels, Task, TaskExt, size};
-use gpui_android_video::decoders;
-use serde::Serialize;
+use gpui::{App, Bounds, Pixels, SharedString, Task, TaskExt, size};
+use gpui_android_video::{
+	Artwork, Background, BackgroundSession, BackgroundSessionOptions, CommandHandling, Player,
+	SessionCommand, SessionPlaybackState, SessionTimeline, decoders,
+};
 use serde::de::DeserializeOwned;
 
 use super::hls::SupportedCodecs;
@@ -33,21 +32,104 @@ pub(super) fn supported_codecs(
 	}
 }
 
-/// Runs the app's `AudioPlaybackService` while it is open, which lets the app play on without a
-/// window. It ends when Android ends the service.
-#[derive(Debug, Serialize)]
-pub(super) struct AudioPlayback;
-
-impl HostStream for AudioPlayback {
-	type Item = ();
-
-	const NAME: &'static str = "io.github.namecallfilter.iris.audio_playback";
+/// What Android's media controls show of the program that plays.
+#[derive(Debug)]
+pub(super) struct NowPlaying {
+	pub metadata: Metadata,
+	/// The player of the program, once it has opened.
+	pub player: Option<Player>,
+	/// Where the program is, which for a video with ads in it is not where its player is.
+	pub timeline: SessionTimeline,
 }
 
-/// What Android shows of the playback, and does for it. Nothing plays by default.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// What Android's media controls name the program by.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Metadata {
+	pub title: SharedString,
+	/// The name of the channel.
+	pub artist: SharedString,
+	/// The address of the channel's picture.
+	pub artwork: Option<SharedString>,
+}
+
+impl Metadata {
+	fn background(&self) -> Background<'_> {
+		Background {
+			artwork: self.artwork.as_deref().map(Artwork::Uri),
+			..Background::new(&self.title, &self.artist)
+		}
+	}
+}
+
+/// Android's media controls of what the app plays: one media session in the video plugin's
+/// `AudioPlaybackService`, which lets the app play on without a window. What the user asks of them
+/// comes in the stream that [`MediaControls::open`] returns, and they close once that is dropped.
+#[derive(Debug)]
+pub(super) struct MediaControls {
+	session: BackgroundSession,
+	told: NowPlaying,
+	/// When `told.timeline` was told.
+	at: Instant,
+}
+
+impl MediaControls {
+	pub(super) fn open(now_playing: NowPlaying, cx: &mut App) -> (Self, HostItems<SessionCommand>) {
+		let (session, commands) = BackgroundSession::open(cx, &BackgroundSessionOptions {
+			metadata: now_playing.metadata.background(),
+			player: now_playing.player,
+			// The controller plays on a live stream from its live edge, and moves a video in its
+			// program.
+			commands: CommandHandling::Intercept,
+			..BackgroundSessionOptions::default()
+		});
+		tell(cx, session.set_timeline(cx, Some(now_playing.timeline)));
+		let controls = Self {
+			session,
+			told: now_playing,
+			at: Instant::now(),
+		};
+		(controls, commands)
+	}
+
+	/// Tells Android of each change of what `now_playing` says.
+	pub(super) fn show(&mut self, now_playing: &NowPlaying, cx: &App) {
+		let told = &mut self.told;
+		if told.metadata != now_playing.metadata {
+			let metadata = &now_playing.metadata;
+			tell(cx, self.session.set_metadata(cx, &metadata.background()));
+			told.metadata.clone_from(metadata);
+		}
+		if told.player != now_playing.player {
+			told.player = now_playing.player;
+			tell(cx, self.session.set_player(cx, now_playing.player));
+		}
+		if !self.shows(&now_playing.timeline) {
+			self.told.timeline = now_playing.timeline;
+			self.at = Instant::now();
+			tell(
+				cx,
+				self.session.set_timeline(cx, Some(now_playing.timeline)),
+			);
+		}
+	}
+
+	/// Whether Android shows `timeline`, whose position it moves on by itself.
+	fn shows(&self, timeline: &SessionTimeline) -> bool {
+		let told = &self.told.timeline;
+		let moved = match told.state {
+			SessionPlaybackState::Playing => self.at.elapsed().mul_f32(told.speed),
+			_ => Duration::ZERO,
+		};
+		let mut from_told = *timeline;
+		from_told.position = told.position;
+		(told.position + moved).abs_diff(timeline.position) < POSITION_TOLERANCE
+			&& *told == from_told
+	}
+}
+
+/// What Android does for the video. It does nothing by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Presentation {
-	pub session: Option<MediaSession>,
 	/// Whether the screen stays on for the video.
 	pub keeps_screen_on: bool,
 	/// How the video goes on in picture-in-picture as the user leaves the app, if it does.
@@ -55,26 +137,13 @@ pub(super) struct Presentation {
 }
 
 /// Tells Android of each change of a [`Presentation`].
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Presenter {
 	told: Presentation,
-	at: Instant,
 }
 
 impl Presenter {
-	pub(super) fn new() -> Self {
-		Self {
-			told: Presentation::default(),
-			at: Instant::now(),
-		}
-	}
-
 	pub(super) fn present(&mut self, presentation: &Presentation, cx: &App) {
-		if !self.shows(presentation) {
-			cx.set_media_session(presentation.session.as_ref());
-			self.told.session.clone_from(&presentation.session);
-			self.at = Instant::now();
-		}
 		if presentation.keeps_screen_on != self.told.keeps_screen_on {
 			self.told.keeps_screen_on = presentation.keeps_screen_on;
 			cx.set_keep_screen_on(presentation.keeps_screen_on);
@@ -83,22 +152,6 @@ impl Presenter {
 			self.told.picture_in_picture = presentation.picture_in_picture;
 			cx.set_picture_in_picture_on_leave(presentation.picture_in_picture);
 		}
-	}
-
-	/// Whether Android shows the session of `presentation`, whose position it moves on by itself.
-	fn shows(&self, presentation: &Presentation) -> bool {
-		let (told, session) = match (&self.told.session, &presentation.session) {
-			(Some(told), Some(session)) => (told, session),
-			(None, None) => return true,
-			_ => return false,
-		};
-		let moved = match told.state {
-			PlaybackState::Playing => self.at.elapsed().mul_f32(told.speed),
-			PlaybackState::Paused | PlaybackState::Buffering => Duration::ZERO,
-		};
-		let position = told.position + moved;
-		position.abs_diff(session.position) < POSITION_TOLERANCE
-			&& *told == session.clone().with_position(told.position)
 	}
 }
 

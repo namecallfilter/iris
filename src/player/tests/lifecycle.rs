@@ -7,10 +7,10 @@ use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState};
 
 /// The streams that the controller has open while nothing plays.
-const IDLE: [&str; 2] = ["media_actions", "picture_in_picture_changes"];
+const IDLE: [&str; 1] = ["picture_in_picture_changes"];
 
 fn plays_in_the_background(phone: &Phone) -> bool {
-	phone.host.stream("audio_playback").is_some()
+	phone.media_controls().is_some()
 }
 
 fn set_playing(phone: &Phone) -> Vec<bool> {
@@ -28,7 +28,7 @@ fn obey(phone: &mut Phone) {
 }
 
 fn assert_nothing_is_left(phone: &Phone) {
-	assert_eq!(phone.media_session(), Value::Null);
+	assert_eq!(phone.media_controls(), None);
 	assert_eq!(
 		phone.host.calls("set_keep_screen_on").last().unwrap()["keep_on"],
 		false
@@ -62,14 +62,12 @@ fn a_video_waits_for_the_user_to_come_back() {
 	let mut phone = Phone::watching("chess");
 	phone.leave();
 	assert_eq!(set_playing(&phone), [false]);
-	assert!(!plays_in_the_background(&phone));
+	assert!(
+		!plays_in_the_background(&phone),
+		"no media controls play what the user can't see"
+	);
 	obey(&mut phone);
 	assert_eq!(phone.state(), Some(PlayerState::Paused));
-
-	// A headset's button does not play what the user can't see.
-	phone.host.emit("media_actions", &json!("play"));
-	assert_eq!(set_playing(&phone), [false]);
-	phone.host.take_calls();
 
 	phone.enter();
 	assert!(plays_in_the_background(&phone));
@@ -116,11 +114,17 @@ fn audio_plays_on_in_the_background() {
 	assert!(plays_in_the_background(&phone));
 	assert_eq!(phone.state(), Some(PlayerState::Playing));
 
-	phone.host.emit("media_actions", &json!("pause"));
+	phone.ask(&json!({"command": "pause"}));
 	assert_eq!(set_playing(&phone), [false]);
+	assert_eq!(phone.timeline()["state"], "paused");
 	obey(&mut phone);
 	assert!(plays_in_the_background(&phone));
-	phone.host.emit("media_actions", &json!("play"));
+	phone.ask(&json!({"command": "play"}));
+	assert_eq!(
+		phone.host.calls("seek_to_live").len(),
+		1,
+		"the stream plays on from its live edge"
+	);
 	assert_eq!(set_playing(&phone), [true]);
 }
 
@@ -129,7 +133,7 @@ fn audio_stops_with_the_service_that_android_ends() {
 	let mut phone = Phone::watching("chess");
 	phone.select(QualitySelection::AudioOnly);
 	phone.leave();
-	phone.host.end("audio_playback");
+	phone.host.end("background_session");
 	assert_eq!(phone.state(), None);
 	assert_eq!(phone.host.streams(), IDLE);
 	assert_nothing_is_left(&phone);
@@ -139,7 +143,7 @@ fn audio_stops_with_the_service_that_android_ends() {
 fn a_service_that_ends_in_front_of_the_user_is_not_missed_until_they_leave() {
 	let mut phone = Phone::watching("chess");
 	phone.select(QualitySelection::AudioOnly);
-	phone.host.end("audio_playback");
+	phone.host.end("background_session");
 	phone.host.plays(&json!({}));
 	assert_eq!(phone.state(), Some(PlayerState::Playing));
 	assert!(!plays_in_the_background(&phone));

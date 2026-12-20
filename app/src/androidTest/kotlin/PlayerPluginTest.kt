@@ -1,6 +1,8 @@
 package io.github.namecallfilter.iris
 
 import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.SystemClock
 import android.security.NetworkSecurityPolicy
@@ -12,10 +14,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSessionService
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.namecallfilter.gpui.GpuiActivity
+import io.github.namecallfilter.gpui.video.AudioPlaybackService
 import io.github.namecallfilter.gpui.video.MediaContext
 import io.github.namecallfilter.gpui.video.VideoPlugin
 import org.junit.Assert.assertEquals
@@ -93,6 +97,16 @@ class PlayerPluginTest {
 			assertFalse(host, policy.isCleartextTrafficPermitted(host))
 		}
 		assertFalse(policy.isCleartextTrafficPermitted)
+	}
+
+	@Test
+	fun mediaControllersFindTheServiceThatPlaysInTheBackground() {
+		val context = instrumentation.targetContext
+		val intent = Intent(MediaSessionService.SERVICE_INTERFACE).setPackage(context.packageName)
+		val service = context.packageManager.queryIntentServices(intent, 0).single().serviceInfo
+		assertEquals(AudioPlaybackService::class.java.name, service.name)
+		assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, service.foregroundServiceType)
+		assertFalse("only the app binds it", service.exported)
 	}
 
 	@EmulatorOnly

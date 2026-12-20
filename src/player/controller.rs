@@ -1,21 +1,27 @@
 use std::time::Duration;
 
-use gpui::android::{
-	AppExt, ContextExt, MediaAction, MediaSession, PlaybackState as SessionState, WindowExt,
-};
+use gpui::android::{AppExt, ContextExt, WindowExt};
 use gpui::prelude::*;
-use gpui::{App, Bounds, Entity, EventEmitter, ImageSource, Pixels, Subscription, Task, Window};
-use gpui_android_video::{Playback, PlaybackState, Player};
+use gpui::{App, Bounds, Entity, EventEmitter, Pixels, SharedString, Subscription, Task, Window};
+use gpui_android_video::{
+	Playback, PlaybackState, Player, SessionCommand, SessionPlaybackState, SessionTimeline,
+};
 use jiff::SignedDuration;
 
 use super::engine::{Engine, Mode};
 use super::error::PlayerError;
 use super::hls::{AdProgress, HlsSession, Quality, QualitySelection};
-use super::host::{self, AudioPlayback, Presentation, Presenter, follow, log_end};
+use super::host::{
+	self, MediaControls, Metadata, NowPlaying, Presentation, Presenter, follow, log_end,
+};
 use super::program::{Access, Program, ProgramSource};
 use super::watch_time::WatchTime;
 use crate::api::TwitchClient;
 use crate::settings::PreferencesStore;
+
+/// How far a double tap, an accessibility service's step or a skip in Android's media controls
+/// moves a video.
+pub(super) const SKIP: Duration = Duration::from_secs(10);
 
 /// What the player does with its program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,10 +61,10 @@ pub struct PlayerController {
 	/// Where the [`view`](Self::view) is in the window, once that is known.
 	video_bounds: Option<Bounds<Pixels>>,
 	presenter: Presenter,
-	audio_service: AudioService,
+	media_controls: Controls,
 	pub(super) watch_time: WatchTime,
 	_subscriptions: [Subscription; 4],
-	_streams: [Task<()>; 2],
+	_picture_in_picture: Task<()>,
 }
 
 #[derive(Debug)]
@@ -102,14 +108,16 @@ enum PictureInPicture {
 	Leaving,
 }
 
-/// The service that Android lets an app play without a window for.
+/// Android's media controls of the program, in the service that Android lets an app play without a
+/// window for.
 #[derive(Debug)]
-enum AudioService {
+enum Controls {
 	Off,
 	On {
-		_running: Task<()>,
+		controls: MediaControls,
+		_commands: Task<()>,
 	},
-	/// Android ended it.
+	/// Android ended them.
 	Ended,
 }
 
@@ -143,8 +151,8 @@ impl PlayerController {
 			activity: Activity::of(window),
 			picture_in_picture: PictureInPicture::Closed,
 			video_bounds: None,
-			presenter: Presenter::new(),
-			audio_service: AudioService::Off,
+			presenter: Presenter::default(),
+			media_controls: Controls::Off,
 			_subscriptions: [
 				cx.observe_activity_start(window, |this, window, cx| {
 					this.activity_changed(Activity::of(window), cx);
@@ -155,15 +163,12 @@ impl PlayerController {
 				cx.observe(&preferences, |this, _, cx| this.present(cx)),
 				cx.on_release(|this, cx| this.presenter.present(&Presentation::default(), cx)),
 			],
-			_streams: [
-				follow(cx, cx.media_actions(), Self::act, log_end),
-				follow(
-					cx,
-					cx.picture_in_picture_changes(),
-					Self::picture_in_picture_changed,
-					log_end,
-				),
-			],
+			_picture_in_picture: follow(
+				cx,
+				cx.picture_in_picture_changes(),
+				Self::picture_in_picture_changed,
+				log_end,
+			),
 			preferences,
 		}
 	}
@@ -183,6 +188,19 @@ impl PlayerController {
 	pub fn close(&mut self, cx: &mut Context<Self>) {
 		if self.current.take().is_some() {
 			self.changed(cx);
+		}
+	}
+
+	/// Names the program that plays as more becomes known of it, such as whose video it is, which
+	/// Android's media controls then show.
+	pub fn describe(
+		&mut self, title: SharedString, channel: SharedString, artwork: Option<SharedString>,
+		cx: &mut Context<Self>,
+	) {
+		if let Some(current) = &mut self.current {
+			let program = &mut current.program;
+			(program.title, program.channel, program.artwork) = (title, channel, artwork);
+			self.present(cx);
 		}
 	}
 
@@ -480,12 +498,19 @@ impl PlayerController {
 		self.changed(cx);
 	}
 
-	fn act(&mut self, action: MediaAction, cx: &mut Context<Self>) {
-		match action {
-			MediaAction::Play => self.set_playing(true, cx),
-			MediaAction::Pause | MediaAction::Stop => self.set_playing(false, cx),
-			MediaAction::SeekTo(position) => self.seek_to(position, cx),
-			// The media session offers no other.
+	fn act(&mut self, command: SessionCommand, cx: &mut Context<Self>) {
+		let position = self.position();
+		match command {
+			SessionCommand::Play => self.set_playing(true, cx),
+			SessionCommand::Pause | SessionCommand::Stop => self.set_playing(false, cx),
+			SessionCommand::SeekTo(position) => self.seek_to(position, cx),
+			SessionCommand::SeekBack if let Some(position) = position => {
+				self.seek_to(position.saturating_sub(SKIP), cx);
+			}
+			SessionCommand::SeekForward if let Some(position) = position => {
+				self.seek_to(position + SKIP, cx);
+			}
+			// The media controls offer no other.
 			_ => {}
 		}
 	}
@@ -529,7 +554,7 @@ impl PlayerController {
 	fn may_play(&self) -> bool {
 		self.activity != Activity::Stopped
 			|| (self.quality == QualitySelection::AudioOnly
-				&& matches!(self.audio_service, AudioService::On { .. }))
+				&& matches!(self.media_controls, Controls::On { .. }))
 	}
 
 	/// Pauses the program if it may not play now, and plays it on once it may again.
@@ -557,57 +582,60 @@ impl PlayerController {
 		let presentation = self.presentation(cx);
 		self.presenter.present(&presentation, cx);
 
-		let is_on = matches!(
-			self.state(cx),
-			Some(PlayerState::Buffering | PlayerState::Playing | PlayerState::Paused)
-		);
-		if !is_on || !self.may_play() {
-			self.audio_service = AudioService::Off;
-		} else if matches!(self.audio_service, AudioService::Off) {
-			// Android lets an app start the service only while the user sees the app, and wants it to
-			// show a media session, which the presenter has made.
-			self.audio_service = AudioService::On {
-				_running: follow(
-					cx,
-					cx.open_host_stream(&AudioPlayback),
-					|_, (), _| {},
-					|this, reason, cx| {
+		let now_playing = self.now_playing(cx).filter(|_| self.may_play());
+		match (&mut self.media_controls, now_playing) {
+			(_, None) => self.media_controls = Controls::Off,
+			(Controls::On { controls, .. }, Some(now_playing)) => controls.show(&now_playing, cx),
+			(Controls::Ended, Some(_)) => {}
+			(Controls::Off, Some(now_playing)) => {
+				// Android lets an app start the service only while the user sees the app.
+				let (controls, commands) = MediaControls::open(now_playing, cx);
+				self.media_controls = Controls::On {
+					controls,
+					_commands: follow(cx, commands, Self::act, |this, reason, cx| {
 						log_end(this, reason, cx);
-						this.audio_service = AudioService::Ended;
+						this.media_controls = Controls::Ended;
 						if this.activity == Activity::Stopped {
 							this.close(cx);
 						}
-					},
-				),
-			};
+					}),
+				};
+			}
 		}
 	}
 
 	fn presentation(&self, cx: &App) -> Presentation {
-		let Some((current, state)) = self.current.as_ref().zip(self.state(cx)) else {
-			return Presentation::default();
-		};
-		let shows_video = matches!(state, PlayerState::Buffering | PlayerState::Playing)
-			&& self.quality != QualitySelection::AudioOnly;
+		let shows_video = matches!(
+			self.state(cx),
+			Some(PlayerState::Buffering | PlayerState::Playing)
+		) && self.quality != QualitySelection::AudioOnly;
 		let preferences = self.preferences.read(cx).preferences().playback;
-		let mut session = MediaSession::new(
-			current.program.title.clone(),
-			current.program.channel.clone(),
-		)
-		.with_duration(self.duration(cx))
-		.with_state(match state {
-			PlayerState::Buffering => SessionState::Buffering,
-			PlayerState::Playing => SessionState::Playing,
-			PlayerState::Paused | PlayerState::Ended | PlayerState::Failed => SessionState::Paused,
-		})
-		.with_position(self.position().unwrap_or_default());
-		session.artwork = current.program.artwork.clone().map(ImageSource::from);
 		Presentation {
-			session: Some(session),
 			keeps_screen_on: shows_video,
 			picture_in_picture: (shows_video && preferences.picture_in_picture)
 				.then(|| host::picture_in_picture(self.video_bounds)),
 		}
+	}
+
+	/// What Android's media controls show of the program, while it plays or is paused.
+	fn now_playing(&self, cx: &App) -> Option<NowPlaying> {
+		let state = match self.state(cx)? {
+			PlayerState::Buffering => SessionPlaybackState::Buffering,
+			PlayerState::Playing => SessionPlaybackState::Playing,
+			PlayerState::Paused => SessionPlaybackState::Paused,
+			PlayerState::Ended | PlayerState::Failed => return None,
+		};
+		let program = self.program()?;
+		Some(NowPlaying {
+			metadata: Metadata {
+				title: program.title.clone(),
+				artist: program.channel.clone(),
+				artwork: program.artwork.clone(),
+			},
+			player: self.video(cx),
+			timeline: SessionTimeline::new(self.position().unwrap_or_default(), state)
+				.with_duration(self.duration(cx)),
+		})
 	}
 }
 

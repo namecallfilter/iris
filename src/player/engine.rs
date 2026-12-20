@@ -7,7 +7,8 @@ use gpui::android::HostError;
 use gpui::prelude::*;
 use gpui::{Task, TaskExt};
 use gpui_android_video::{
-	Media, Playback, Player, TimedMetadata, Track, TrackKind, TrackSelection,
+	Audio, AudioContentType, AudioUsage, Media, Playback, Player, TimedMetadata, Track, TrackKind,
+	TrackSelection, WakeMode,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -76,6 +77,13 @@ impl Engine {
 			playing,
 			buffering: low_latency.then_some(LOW_LATENCY_BUFFERING),
 			id3_emsg_schemes: EMSG_SCHEMES,
+			audio: Audio {
+				content_type: Some(AudioContentType::Movie),
+				usage: Some(AudioUsage::Media),
+				..Audio::new()
+			},
+			// The player streams on in the background while the screen is off.
+			wake_mode: Some(WakeMode::Network),
 			..Media::new(playlists.master_url())
 		});
 		let tracks = player.tracks(cx, TrackKind::Video);

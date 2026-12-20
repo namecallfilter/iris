@@ -2,36 +2,20 @@ package io.github.namecallfilter.iris
 
 import android.content.Context
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import io.github.namecallfilter.gpui.GpuiHost
 import io.github.namecallfilter.gpui.GpuiPlugin
 import io.github.namecallfilter.gpui.video.VideoPlugin
 
-/** Sets up what `src/player/` needs of Media3 and Android. */
+/** Sets up what `src/player/` needs of Media3 that `gpui-android-video`'s `Media` does not say. */
 @OptIn(UnstableApi::class)
 class PlayerPlugin : GpuiPlugin {
 	override fun register(context: Context) {
 		Log.setLogger(RedactingLogger)
-		VideoPlugin.playerBuilder = { context, _ -> playerBuilder(context) }
 		VideoPlugin.dataSourceFactory = { ResolvingDataSource.Factory(DefaultDataSource.Factory(context), ::withoutPrefetchMark) }
-		GpuiHost.registerStream("io.github.namecallfilter.iris.audio_playback") {
-			AudioPlaybackService.run(context, checkNotNull(GpuiHost.mediaSessionToken) { "the app has no media session" })
-		}
-	}
-
-	private fun playerBuilder(context: Context): ExoPlayer.Builder {
-		val audio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
-		// VideoPlugin takes the audio focus as the player's `Media::audio` says, whatever the builder has.
-		return ExoPlayer.Builder(context)
-			.setAudioAttributes(audio, /* handleAudioFocus= */ false)
-			.setWakeMode(C.WAKE_MODE_NETWORK)
 	}
 }
 
