@@ -494,8 +494,9 @@ impl Render for FollowingScreen {
 	}
 }
 
-/// What keeps the channels of a store fresh while the screen is in sight and its Activity is
-/// resumed.
+/// What keeps the channels of a store fresh while the Activity is resumed. It goes on while another
+/// tab or screen hides this one, as the navigators of gpui-android keep it mounted and tell it
+/// nothing.
 struct AutoRefresh {
 	store: Entity<FollowingStore>,
 	keeping_fresh: Option<Task<()>>,

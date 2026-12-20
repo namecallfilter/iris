@@ -865,3 +865,44 @@ fn a_quiet_load_keeps_the_pages_after_the_first() {
 	let ids: Vec<String> = iter::once("bob".to_owned()).chain(ids).collect();
 	assert_eq!(tab.live_channels(), ids);
 }
+
+#[test]
+fn a_quiet_load_keeps_the_pages_after_the_first_in_the_order_chosen() {
+	let first = [
+		watched([("Ann", 5), ("Bob", 1)], true),
+		watched([("Cat", 9)], false),
+	];
+	let again = iter::repeat_with(|| watched([("Ann", 5), ("Dan", 3)], true));
+	let server = serve_all(first.into_iter().chain(again), [], []);
+	let kept = Preferences {
+		following_sort: StreamSort::ViewersHighToLow,
+		..Preferences::default()
+	};
+	let mut tab = Tab::of(&server, None, kept);
+	tab.wait_for_text("Cat plays");
+
+	tab.resume(true);
+	tab.wait_for_text("Dan plays");
+	assert_eq!(tab.live_channels(), ["cat", "ann", "dan"]);
+}
+
+#[test]
+fn a_followed_channel_that_goes_offline_is_not_lost_between_the_pages_kept() {
+	let mut lives = iter::once(live(&["1"])).chain(iter::repeat_with(|| live(&[])));
+	let server = Server::start(move |request| {
+		let variables = &request.body["variables"];
+		match request.body["operationName"].as_str() {
+			Some("FollowedLiveUsers") => lives.next().unwrap(),
+			_ if variables["after"] == "a" => followed(["1", "4"], None),
+			_ => followed(["2", "3"], Some("a")),
+		}
+	});
+	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
+	tab.wait_for_text("Name4");
+	assert_eq!(tab.offline(), ["2", "3", "4"]);
+
+	tab.resume(true);
+	tab.wait_for(|screen| !screen.says("Title1") && screen.says("Name1"));
+	assert_eq!(tab.offline(), ["2", "3", "1", "4"]);
+}

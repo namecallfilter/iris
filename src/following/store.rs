@@ -71,8 +71,8 @@ pub(super) struct Followed {
 pub(super) struct Paged<O: PageOf> {
 	pub items: Vec<O::Item>,
 	pub rest: Rest<O>,
-	/// How many of the items came with the first page.
-	first_page: usize,
+	/// The keys of the items that came with the first page.
+	first_page: HashSet<String>,
 	/// The keys of the items, and of those that the list leaves out.
 	listed: HashSet<String>,
 	/// The cursors that Twitch gave. One that comes up again would lead around in circles.
@@ -310,7 +310,7 @@ impl FollowingStore {
 				if let Shown::Following { feed, .. } = &mut self.shown {
 					let mut fresh = Followed::new(&live, followed, self.sort);
 					if let (Load::Quiet, Some(old)) = (load, feed.take()) {
-						fresh.offline.keep_later_pages(old.offline);
+						fresh.keep_later_pages(old);
 					}
 					*feed = Some(fresh);
 				}
@@ -392,6 +392,20 @@ impl Followed {
 		self.live.clone_from(&self.relevant);
 		sort.sort(&mut self.live);
 	}
+
+	/// Takes the channels that are not live from the pages after the first that `old`, the feed
+	/// before this one, had loaded, unless a channel that was live then would be missing between
+	/// them now that it is not.
+	fn keep_later_pages(&mut self, old: Self) {
+		let listed = &self.offline.listed;
+		let lost = old
+			.relevant
+			.iter()
+			.any(|channel| !listed.contains(&*channel.id));
+		if !lost {
+			self.offline.keep_later_pages(old.offline);
+		}
+	}
 }
 
 impl<O: PageOf> Paged<O> {
@@ -400,7 +414,7 @@ impl<O: PageOf> Paged<O> {
 		Self {
 			items: Vec::new(),
 			rest: Rest::Nothing,
-			first_page: 0,
+			first_page: HashSet::new(),
 			listed: left_out.into_iter().collect(),
 			cursors: HashSet::new(),
 		}
@@ -412,7 +426,8 @@ impl<O: PageOf> Paged<O> {
 		let items = page.items.into_iter().map(O::item);
 		(self.items).extend(items.filter(|item| listed.insert(O::key(item).to_owned())));
 		if self.cursors.is_empty() {
-			self.first_page = self.items.len();
+			let keys = self.items.iter().map(|item| O::key(item).to_owned());
+			self.first_page = keys.collect();
 		}
 		self.rest = if page.has_next_page {
 			let cursor = page.next_cursor;
@@ -429,18 +444,21 @@ impl<O: PageOf> Paged<O> {
 	/// `old` had loaded after the first, without the items that this has, and the rest after them.
 	fn keep_later_pages(&mut self, old: Self) {
 		let Self {
-			mut items,
+			items,
 			rest,
 			first_page,
 			cursors,
 			..
 		} = old;
-		let has_later_pages = items.len() > first_page || matches!(rest, Rest::Loading { .. });
+		let has_later_pages =
+			items.len() > first_page.len() || matches!(rest, Rest::Loading { .. });
 		if !has_later_pages {
 			return;
 		}
 		let listed = &mut self.listed;
-		let later = items.drain(first_page..);
+		let later = items
+			.into_iter()
+			.filter(|item| !first_page.contains(O::key(item)));
 		(self.items).extend(later.filter(|item| listed.insert(O::key(item).to_owned())));
 		self.rest = rest;
 		self.cursors.extend(cursors);
