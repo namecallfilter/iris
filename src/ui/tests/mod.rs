@@ -256,6 +256,24 @@ fn each_part_of_a_stream_card_opens_its_own_screen() {
 }
 
 #[test]
+fn a_stream_card_s_category_beside_its_uptime_is_only_as_wide_as_its_name() {
+	let live = StreamChannel {
+		started_at: Some(SystemTime::now()),
+		..channel()
+	};
+	let mut screen = Screen::new(move |_, _| card(live.clone(), &Log::default()).with_uptime());
+	let phone = phone_screen(412., 640., 1.);
+	let category = screen.taps("Food").expect("the category opens");
+	let uptime = screen.only(|view| view.label == "Live for 0m");
+	let (category, uptime) = (screen.area(&phone, category), screen.area(&phone, uptime));
+	// "Food" takes about 30 dp, and the room up to the uptime over 200.
+	assert!(
+		category.right - category.left < 60.,
+		"{category:?} stretches toward {uptime:?}"
+	);
+}
+
+#[test]
 fn a_stream_without_a_category_has_none_to_open() {
 	let log = Log::default();
 	let screen = Screen::new({
@@ -274,37 +292,44 @@ fn a_stream_without_a_category_has_none_to_open() {
 }
 
 #[test]
-fn holding_a_stream_s_title_shows_it_whole_until_a_tap_elsewhere() {
+fn holding_a_stream_s_title_shows_it_whole_for_a_moment_or_until_another_is_held() {
 	let title = "Cooking with fire from breakfast to a midnight feast, with recipes from the chat";
+	let other = "Baking bread all afternoon, then a pie, then whatever the chat asks for next";
+	let shown = |screen: &Screen, text: &str| screen.all(|view| view.text == text).len();
 	for layout in [convert::identity, StreamCard::without_category] as [fn(_) -> _; 2] {
 		let log = Log::default();
 		let mut screen = Screen::new({
 			let log = Rc::clone(&log);
 			move |_, _| {
-				let held = StreamChannel {
-					id: "2".into(),
-					title: title.into(),
-					..channel()
+				let titled = |id: &str, title: &str| {
+					let held = StreamChannel {
+						id: id.into(),
+						title: title.into(),
+						..channel()
+					};
+					layout(card(held, &log))
 				};
 				div()
-					.child(layout(card(held, &log)))
+					.child(titled("2", title))
+					.child(titled("3", other))
 					.child(layout(card(channel(), &log)))
 			}
 		});
 		screen.long_press(title);
-		assert_eq!(screen.all(|view| view.text == title).len(), 2);
-		let other = screen.all(|view| view.text == "Cooking with fire");
-		assert_eq!(other.len(), 1, "only the title held shows twice");
+		assert_eq!(shown(&screen, title), 2);
+		assert_eq!(shown(&screen, other), 1, "only the title held shows twice");
+		assert_eq!(shown(&screen, "Cooking with fire"), 1);
 		// The largest font scale on a phone as wide as most, and a large one on a small phone.
 		for (width, font_scale) in [(412., 2.), (360., 1.5)] {
 			let phone = phone_screen(width, 640., font_scale);
 			assert_eq!(screen.misfits(&phone), [] as [String; 0], "{font_scale}x");
 		}
 
-		let tooltip = screen.only(|view| view.kind == Some(NodeKind::Overlay));
-		screen.app.click_outside(tooltip);
-		screen.sync();
-		assert_eq!(screen.all(|view| view.text == title).len(), 1);
+		screen.long_press(other);
+		assert_eq!(shown(&screen, title), 1, "one title shows whole at a time");
+		assert_eq!(shown(&screen, other), 2);
+		screen.until(|screen| shown(screen, other) == 1);
+		assert!(log.borrow().is_empty(), "holding a title opens nothing");
 	}
 }
 

@@ -17,7 +17,7 @@ pub use browse::{
 pub use channels::{
 	BlockUser, Channel, ChannelDetails, ChannelSubscription, ChannelSummary, CurrentUser,
 	FollowUser, FollowedChannel, FollowedLiveUsers, FollowedUsers, Game, Stream,
-	SubscribedChannels, UnfollowUser, User, UserKeys, Users, Video,
+	SubscribedChannels, UnfollowUser, User, UserKeys, Users, Video, VideoStatus,
 };
 pub use chat::{
 	Badge, ChannelChatAssets, ChatAccess, ChatAssets, ChatBan, ChatFollow, ChatRoom, ChatSelf,

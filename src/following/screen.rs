@@ -2,15 +2,15 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui::android::{
-	Accessibility, AccessibleElement, RippleElement, Role, SafeAreaElement, Sides,
-	TouchTargetElement,
+	Accessibility, AccessibleElement, ContextExt, RippleElement, Role, SafeAreaElement, Sides,
+	TouchTargetElement, WindowExt,
 };
 use gpui::components::{Button, IconButton};
 use gpui::material_symbols::PERSON;
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ClickEvent, Div, Entity, Hsla, ListAlignment, ListScrollEvent, ListState,
-	SharedString, Subscription, Window, div, list, px,
+	SharedString, Subscription, Task, Window, div, list, px,
 };
 
 use super::channel_row::{ChannelHandler, ChannelRow};
@@ -461,6 +461,10 @@ impl FollowingScreen {
 
 impl Render for FollowingScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let store = self.store.clone();
+		window.use_keyed_state("auto-refresh", cx, |window, cx| {
+			AutoRefresh::new(store, window, cx)
+		});
 		let rows = cx.processor(|this, row, _, cx| {
 			let is_last = row + 1 == this.rows.len();
 			div()
@@ -487,6 +491,32 @@ impl Render for FollowingScreen {
 			.bg(color_scheme(window, cx).background)
 			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
 			.child(ScrollChrome::new(&self.scroll, header).child(list))
+	}
+}
+
+/// What keeps the channels of a store fresh while the screen is in sight and its Activity is
+/// resumed.
+struct AutoRefresh {
+	store: Entity<FollowingStore>,
+	keeping_fresh: Option<Task<()>>,
+	_resumption: Subscription,
+}
+
+impl AutoRefresh {
+	fn new(store: Entity<FollowingStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let mut refresh = Self {
+			store,
+			keeping_fresh: None,
+			_resumption: cx.observe_activity_resumption(window, |refresh, window, cx| {
+				refresh.keep_fresh_while(window.is_activity_resumed(), cx);
+			}),
+		};
+		refresh.keep_fresh_while(window.is_activity_resumed(), cx);
+		refresh
+	}
+
+	fn keep_fresh_while(&mut self, resumed: bool, cx: &mut Context<Self>) {
+		self.keeping_fresh = resumed.then(|| self.store.update(cx, FollowingStore::keep_fresh));
 	}
 }
 

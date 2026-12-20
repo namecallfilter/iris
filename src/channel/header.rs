@@ -1,23 +1,30 @@
 //! Who a channel is, at the top of its page.
 
-use gpui::android::{Accessibility, AccessibleElement};
-use gpui::components::{Theme, TypeStyleExt};
+use std::rc::Rc;
+
+use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role, TouchTargetElement};
+use gpui::components::{RichTooltip, Theme, TooltipBox, TooltipState, TypeStyleExt};
 use gpui::material_symbols::STAR;
 use gpui::prelude::*;
-use gpui::{App, Div, FontWeight, Pixels, ReadGlobal, SharedString, Window, div, px};
+use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px};
 
 use crate::api::{Channel, Stream, User};
 use crate::ui::{
-	AvatarRing, Skeleton, color_scheme, compact_count, radius, spacing, typography, verified_icon,
+	AvatarRing, Skeleton, StreamChannel, color_scheme, compact_count, radius, spacing, typography,
+	verified_icon,
 };
 
 const AVATAR: Pixels = px(72.);
 
+/// What opens the category of a channel's stream.
+pub type CategoryHandler = Rc<dyn Fn(&StreamChannel, &mut Window, &mut App)>;
+
 /// `channel` without its stream and videos, over `follow_button` if there is one. Says whether the
-/// user `is_subscribed` if that is known.
+/// user `is_subscribed` if that is known. A tap on the category of its stream gives the stream to
+/// `on_open_category`, if there is one.
 pub fn channel_header(
 	channel: &Channel, is_subscribed: Option<bool>, follow_button: Option<impl IntoElement>,
-	window: &Window, cx: &App,
+	on_open_category: Option<CategoryHandler>, window: &Window, cx: &App,
 ) -> Div {
 	let scheme = color_scheme(window, cx);
 	let type_scale = &Theme::global(cx).typography;
@@ -36,7 +43,7 @@ pub fn channel_header(
 	});
 	let subscription = is_subscribed.map(|is_subscribed| subscription(is_subscribed, window, cx));
 	panel(window, cx)
-		.child(identity(channel, window, cx))
+		.child(identity(channel, on_open_category, window, cx))
 		.children(description)
 		.child(
 			div()
@@ -52,7 +59,9 @@ pub fn channel_header(
 }
 
 /// The channel's picture, with a badge over it while it is live, its name, and what it streams.
-fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
+fn identity(
+	channel: &Channel, on_open_category: Option<CategoryHandler>, window: &Window, cx: &App,
+) -> Div {
 	let scheme = color_scheme(window, cx);
 	let name = name(&channel.user);
 	let badge = channel.user.is_partner.then(|| {
@@ -79,7 +88,7 @@ fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 		.image_url(channel.user.profile_image_url.clone().map(Into::into))
 		.live_badge(channel.stream.is_some());
 	let status = match &channel.stream {
-		Some(stream) => live_status(stream, window, cx),
+		Some(stream) => live_status(stream, on_open_category, window, cx),
 		None => offline_status(channel, window, cx),
 	};
 	div()
@@ -104,38 +113,53 @@ fn identity(channel: &Channel, window: &Window, cx: &App) -> Div {
 		)
 }
 
-/// What `stream` is in and how many watch it, as in "Chess with 1.2K viewers".
-fn live_status(stream: &Stream, window: &Window, cx: &App) -> Div {
+/// What `stream` is in, which a tap gives to `on_open_category` if there is one, and how many
+/// watch it, as in "Chess with 1.2K viewers".
+fn live_status(
+	stream: &Stream, on_open_category: Option<CategoryHandler>, window: &Window, cx: &App,
+) -> Div {
 	let scheme = color_scheme(window, cx);
-	let category = stream.game.as_ref().map(|game| game.name.clone());
 	let viewers = stream.viewers_count.map(|count| {
 		let noun = if count == 1 { "viewer" } else { "viewers" };
 		let viewers = format!("{} {noun}", compact_count(count));
-		if category.is_some() {
+		if stream.game.is_some() {
 			format!("with {viewers}")
 		} else {
 			viewers
+		}
+	});
+	let category = stream.game.as_ref().map(|game| {
+		let category = div()
+			.id("live-category")
+			.rounded(radius::XS)
+			.child(status_text(game.name.clone(), window, cx).text_color(scheme.primary));
+		match on_open_category {
+			Some(open) => {
+				let channel = StreamChannel::from(stream);
+				category
+					.touch_target(px(48.))
+					.ripple(Hsla::from(scheme.on_surface).alpha(0.1))
+					.accessibility(|category| {
+						category.role(Role::Button).click_label("Open category")
+					})
+					.on_click(move |_, window, cx| open(&channel, window, cx))
+			}
+			None => category,
 		}
 	});
 	div()
 		.flex()
 		.flex_wrap()
 		.gap_x(spacing::XS)
-		.children(
-			category.map(|category| status_text(category, window, cx).text_color(scheme.primary)),
-		)
+		.children(category)
 		.children(viewers.map(|viewers| status_text(viewers, window, cx)))
 }
 
-/// That the channel is offline, and the title of its last stream.
+/// That the channel is offline, and the title of its last stream, which a long press shows whole.
 fn offline_status(channel: &Channel, window: &Window, cx: &App) -> Div {
-	let title = nonblank(channel.title.as_ref()).map(|title| {
-		div()
-			.type_style(typography::CARD_TITLE)
-			.text_color(color_scheme(window, cx).on_surface_variant)
-			.line_clamp(2)
-			.text_ellipsis()
-			.child(title)
+	let title = nonblank(channel.title.as_ref()).map(|title| OfflineTitle {
+		title: title.into(),
+		color: color_scheme(window, cx).on_surface_variant.into(),
 	});
 	div()
 		.flex()
@@ -143,6 +167,31 @@ fn offline_status(channel: &Channel, window: &Window, cx: &App) -> Div {
 		.gap(spacing::XS)
 		.child(status_text("Offline", window, cx))
 		.children(title)
+}
+
+/// The title of the last stream of a channel that is offline, in `color` on up to two lines, which
+/// a long press shows whole in a tooltip that hides itself.
+#[derive(IntoElement)]
+struct OfflineTitle {
+	title: SharedString,
+	color: Hsla,
+}
+
+impl RenderOnce for OfflineTitle {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let tooltip = window.use_keyed_state("offline-title", cx, |_, _| {
+			TooltipState::new(/* persistent= */ false)
+		});
+		let shown = div()
+			.type_style(typography::CARD_TITLE)
+			.text_color(self.color)
+			.line_clamp(2)
+			.text_ellipsis()
+			.child(self.title.clone());
+		TooltipBox::new(&tooltip, RichTooltip::new().child(self.title))
+			.max_w_full()
+			.child(shown)
+	}
 }
 
 fn status_text(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {

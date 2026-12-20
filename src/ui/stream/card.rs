@@ -32,7 +32,7 @@ type ChannelHandler = Rc<dyn Fn(&StreamChannel, &mut Window, &mut App)>;
 /// A tap on the picture of the stream opens the stream, one on the channel's picture, name or badge
 /// the channel, and one on the category the category, for as many of them as the app gives a
 /// handler. A tap on the title opens nothing, and a long press on it shows the whole title in a
-/// tooltip.
+/// tooltip that hides itself, or that another card's shows in its place.
 #[derive(IntoElement)]
 #[must_use]
 pub struct StreamCard {
@@ -74,8 +74,7 @@ impl StreamCard {
 		self
 	}
 
-	/// Adds how long the stream has been live beside its category, for a list where channels that
-	/// are not live follow.
+	/// Adds how long the stream has been live beside its category.
 	pub fn with_uptime(mut self) -> Self {
 		self.show_uptime = true;
 		self
@@ -203,7 +202,8 @@ impl RenderOnce for StreamCard {
 }
 
 /// The title of `channel`'s stream in `color`, on a line above its category if the card
-/// `shows_category`, or on two lines in its place, which a long press shows whole in a tooltip.
+/// `shows_category`, or on two lines in its place, which a long press shows whole in a tooltip that
+/// hides itself.
 fn title(
 	channel: &StreamChannel, shows_category: bool, color: Hsla, window: &mut Window, cx: &mut App,
 ) -> TooltipBox {
@@ -223,7 +223,7 @@ fn title(
 	// A key alone would share the state with the other cards that the view shows.
 	let tooltip = window.with_id(channel.id.clone(), |window| {
 		window.use_keyed_state("title", cx, |_, _| {
-			TooltipState::new(/* persistent= */ true)
+			TooltipState::new(/* persistent= */ false)
 		})
 	});
 	TooltipBox::new(&tooltip, RichTooltip::new().child(title))
@@ -231,13 +231,21 @@ fn title(
 		.child(shown)
 }
 
-/// `category` with `uptime`, how long the stream has been live, at the end of its line.
+/// `category`, as wide as its name, with `uptime`, how long the stream has been live, at the end of
+/// its line.
 fn beside_uptime(category: impl IntoElement, uptime: String, color: Hsla) -> Div {
 	div()
 		.flex()
 		.w_full()
 		.gap(spacing::SM)
-		.child(div().flex_1().min_w_0().child(category))
+		.child(
+			div()
+				.flex()
+				.items_start()
+				.flex_1()
+				.min_w_0()
+				.child(category),
+		)
 		.child(
 			div()
 				.flex_none()

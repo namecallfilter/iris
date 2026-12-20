@@ -1,10 +1,10 @@
 use std::cell::RefCell;
-use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+use std::{iter, thread};
 
 use gpui::prelude::*;
 use gpui::{App, Entity, WindowAppearance};
@@ -18,7 +18,7 @@ use crate::api::{Session, TwitchClient, User};
 use crate::browse::tests as browse;
 use crate::settings::{Preferences, PreferencesStore};
 use crate::ui::StreamSort;
-use crate::ui::tests::screen::Screen;
+use crate::ui::tests::screen::{Screen, View};
 
 /// What the tab of a user who is signed out shows while the live channels load.
 const OFFER: [&str; 5] = [
@@ -122,6 +122,19 @@ impl Tab {
 
 	fn sign_out(&mut self) {
 		self.update_store(|store, cx| store.set_account(None, cx));
+	}
+
+	/// Has Android resume the app's Activity, as the user comes back to it, or pause it if not
+	/// `resumed`.
+	fn resume(&mut self, resumed: bool) {
+		self.screen.app.activity_resumed(resumed);
+		self.sync();
+	}
+
+	/// The address of the one picture whose address starts with `start`.
+	fn picture(&self, start: &str) -> String {
+		let picture = self.screen.only(|view| view.image.starts_with(start));
+		self.screen.view(picture).image.clone()
 	}
 
 	fn update_store(
@@ -442,7 +455,12 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 		"login3",
 		"Following",
 	]);
-	for image in ["2-320x180.jpg", "2.png", "1.png", "3.png"] {
+	let stream = |view: &View| {
+		view.image
+			.starts_with("https://images.test/2-320x180.jpg?t=")
+	};
+	assert_eq!(tab.screen.all(stream).len(), 1, "the stream's picture");
+	for image in ["2.png", "1.png", "3.png"] {
 		let image = format!("https://images.test/{image}");
 		assert_eq!(
 			tab.screen.all(|view| view.image == image).len(),
@@ -769,4 +787,81 @@ fn a_session_that_ends_in_the_client_signs_the_user_out() {
 	tab.client.sign_out();
 	tab.wait_for_text(OFFER[0]);
 	assert_eq!(tab.screen.texts(), OFFER);
+}
+
+/// Longer than the channels stay fresh in tests.
+const STALE: Duration = Duration::from_secs(1);
+
+#[test]
+fn the_channels_load_again_quietly_while_the_app_is_in_sight() {
+	let lives = iter::once(live(&["1"])).chain(iter::repeat_with(|| live(&["1", "2"])));
+	let server = serve(lives, iter::repeat_with(|| followed(["3"], None)));
+	let mut tab = Tab::loaded(&server);
+	let thumbnail = "https://images.test/1-320x180.jpg?t=";
+	let first = tab.picture(thumbnail);
+	thread::sleep(STALE);
+	tab.screen.app.run_until_parked();
+	assert_eq!(server.unseen(), 2, "nothing loads again in the background");
+
+	tab.resume(true);
+	tab.wait_for(|screen| {
+		assert!(!screen.has_label("Loading"), "{:?}", screen.texts());
+		screen.says("Title2")
+	});
+	assert!(tab.screen.says("2h 5m"));
+	assert_ne!(
+		tab.picture(thumbnail),
+		first,
+		"the stream's picture loads afresh"
+	);
+
+	tab.resume(false);
+	thread::sleep(Duration::from_millis(200));
+	tab.screen.app.run_until_parked();
+	server.unseen();
+	thread::sleep(STALE);
+	tab.screen.app.run_until_parked();
+	assert_eq!(server.unseen(), 0, "nothing loads while the app is paused");
+
+	tab.resume(true);
+	let asked = server.received();
+	assert_eq!(asked.body["operationName"], "FollowedLiveUsers");
+}
+
+#[test]
+fn a_quiet_load_that_fails_leaves_the_channels_as_they_are() {
+	let lives = iter::once(live(&["1"])).chain(iter::repeat_with(|| Reply::Status(503)));
+	let server = serve(lives, iter::repeat_with(|| followed(["3"], None)));
+	let mut tab = Tab::loaded(&server);
+	tab.fold_offline();
+	let shown: Vec<String> = tab.screen.texts().into_iter().map(str::to_owned).collect();
+	assert!(shown.iter().any(|text| text == "Title1"), "{shown:?}");
+
+	server.unseen();
+	tab.resume(true);
+	let resumed = Instant::now();
+	tab.wait_for(|screen| {
+		assert_eq!(screen.texts(), shown);
+		resumed.elapsed() > 3 * STALE
+	});
+	assert!(server.unseen() >= 4, "the channels were loaded again");
+}
+
+#[test]
+fn a_quiet_load_keeps_the_pages_after_the_first() {
+	let names = |range: Range<u32>| range.map(|number| format!("Ann{number}"));
+	let first = [top(names(0..8), true), top(names(8..30), false)];
+	let again = iter::repeat_with(move || {
+		let names = iter::once("Bob".to_owned()).chain(names(0..8));
+		top(names, true)
+	});
+	let server = serve_all(first.into_iter().chain(again), [], []);
+	let mut tab = Tab::signed_out(&server);
+	tab.wait_for_text("Ann29 plays");
+
+	tab.resume(true);
+	tab.wait_for_text("Bob plays");
+	let ids = names(0..30).map(|name| name.to_lowercase());
+	let ids: Vec<String> = iter::once("bob".to_owned()).chain(ids).collect();
+	assert_eq!(tab.live_channels(), ids);
 }

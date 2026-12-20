@@ -148,6 +148,13 @@ impl Screens {
 		let on_back = goes(Navigator::pop, cx);
 		let on_open_login = goes(|navigator, cx| navigator.push(Route::Login, cx), cx);
 		let on_open_live_player = self.watches_stream();
+		let on_open_category = opens(
+			|channel: &StreamChannel| Route::CategoryStreams {
+				id: channel.category_id.clone(),
+				name: channel.category.clone(),
+			},
+			cx,
+		);
 		let player = self.player.clone();
 		cx.new(|cx| {
 			cx.observe(&self.account, |channel: &mut ChannelScreen, account, cx| {
@@ -159,6 +166,7 @@ impl Screens {
 				.on_back(on_back)
 				.on_open_login(on_open_login)
 				.on_open_live_player(on_open_live_player)
+				.on_open_category(on_open_category)
 				.on_open_vod_player(move |user, video, window, cx| {
 					let video = Show::video(user, video);
 					player.update(cx, |player, cx| player.watch(video, window, cx));

@@ -17,6 +17,7 @@ query ChannelDetails($login: String!, $videosFirst: Int, $videosAfter: Cursor) {
           publishedAt
           createdAt
           viewCount
+          status
         }
       }
       pageInfo { hasNextPage }

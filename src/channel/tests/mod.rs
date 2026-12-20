@@ -2,6 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Entity, WindowAppearance, div};
@@ -11,7 +13,7 @@ use serde_json::{Value, json};
 use super::ChannelScreen;
 use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient, User};
-use crate::ui::tests::screen::Screen;
+use crate::ui::tests::screen::{Screen, View};
 
 const FOLLOW: &str = "Follow";
 const FOLLOWING: &str = "Following";
@@ -154,6 +156,7 @@ impl Page {
 		};
 		let (back, login) = (open("back".into()), open("login".into()));
 		let (streams, videos) = (Rc::clone(&opened), Rc::clone(&opened));
+		let categories = Rc::clone(&opened);
 		let client = twitch.clone();
 		let shown = Rc::new(RefCell::new(None));
 		let screen = Screen::with_state(
@@ -172,6 +175,10 @@ impl Page {
 								videos
 									.borrow_mut()
 									.push(format!("{} of {}", video.id, user.login));
+							})
+							.on_open_category(move |channel, _, _| {
+								let category = &channel.category_id;
+								categories.borrow_mut().push(format!("category {category}"));
 							})
 					});
 					let entity = cx.new(|_| Some(channel));
@@ -241,6 +248,25 @@ impl Page {
 
 	fn buttons(&self) -> usize {
 		self.screen.all(|view| view.is(PropId::Clickable)).len()
+	}
+
+	/// Taps each view that says `text`, where the innermost view around it that takes taps does.
+	fn tap_each(&mut self, text: &str) {
+		for shown in self.screen.all(|view| view.text == text) {
+			let mut tapped = shown;
+			while !self.screen.view(tapped).is(PropId::Clickable) {
+				tapped = self.screen.parent(tapped);
+			}
+			self.screen.app.click(tapped);
+			self.screen.sync();
+		}
+	}
+
+	/// The lengths of the videos that are listed, as in `1:02:03`.
+	fn lengths(&self) -> Vec<&str> {
+		let mut texts = self.screen.texts();
+		texts.retain(|text| text.matches(':').count() == 2);
+		texts
 	}
 }
 
@@ -791,4 +817,85 @@ fn a_pull_loads_the_channel_again() {
 	assert!(!page.screen.refreshes());
 	assert!(page.screen.says("Live now"));
 	assert_eq!(page.videos(), ["Video v4"]);
+}
+
+#[test]
+fn a_live_channel_says_how_long_it_has_been_live_and_opens_its_category() {
+	let server = Server::start(|request| {
+		standing(request, &Fan::No).unwrap_or_else(|| details(&live(channel("ann", &["v1"]))))
+	});
+	let mut page = Page::signed_in(&server);
+	page.until_says("Live now");
+	let uptime = |view: &View| view.label.starts_with("Live for ") && view.label.ends_with('m');
+	assert!(page.screen.has(uptime), "{:?}", page.screen.texts());
+
+	page.tap_each("Food");
+	assert_eq!(
+		*page.opened.borrow(),
+		["category 9", "category 9"],
+		"the header and the card each open the category"
+	);
+}
+
+#[test]
+fn holding_the_title_of_an_offline_channel_shows_it_whole_for_a_moment() {
+	let server = Server::start(|request| {
+		standing(request, &Fan::No).unwrap_or_else(|| details(&channel("ann", &[])))
+	});
+	let mut page = Page::signed_in(&server);
+	page.until_says("Dinner");
+	let shown = |screen: &Screen| screen.all(|view| view.text == "Dinner").len();
+
+	page.screen.long_press("Dinner");
+	assert_eq!(shown(&page.screen), 2);
+	page.screen.until(|screen| shown(screen) == 1);
+}
+
+#[test]
+fn the_broadcast_that_a_live_channel_records_grows_by_the_second_while_it_is_in_sight() {
+	let mut ann = live(channel("ann", &["v1", "v2"]));
+	ann["videos"]["edges"][0]["node"]["status"] = json!("RECORDING");
+	ann["videos"]["edges"][1]["node"]["status"] = json!("RECORDED");
+	let server =
+		Server::start(move |request| standing(request, &Fan::No).unwrap_or_else(|| details(&ann)));
+	let mut page = Page::signed_in(&server);
+	page.until_says("Video v2");
+	assert_eq!(
+		page.lengths(),
+		["1:02:03", "1:02:03"],
+		"nothing ticks in the background"
+	);
+
+	page.screen.app.activity_started(true);
+	page.screen.until(|screen| screen.says("1:02:05"));
+	assert_eq!(
+		page.lengths(),
+		["1:02:05", "1:02:03"],
+		"a recorded broadcast keeps its length"
+	);
+	let renders = page.screen.app.update(|cx| {
+		use gpui::android::AppExt;
+		let renders = cx.last_renders().iter();
+		renders.map(|render| render.view_type).collect::<Vec<_>>()
+	});
+	assert!(
+		renders.iter().all(|view| view.ends_with("RecordingLength")),
+		"the length alone renders as it grows: {renders:?}"
+	);
+
+	page.screen.app.activity_started(false);
+	page.screen.sync();
+	let stopped = page.lengths()[0].to_owned();
+	thread::sleep(Duration::from_millis(1_500));
+	page.screen.app.run_until_parked();
+	page.screen.sync();
+	assert_eq!(
+		page.lengths()[0],
+		stopped,
+		"the length stops while the app is out of sight"
+	);
+
+	page.screen.app.activity_started(true);
+	page.screen.sync();
+	assert_ne!(page.lengths()[0], stopped, "the length catches up at once");
 }
