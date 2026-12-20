@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Entity, EventEmitter, Task};
-use gpui_android_webview::{PageEvent, UrlRule, WebPage, WebPageOptions};
+use gpui_android_webview::{HeadlessOptions, PageEvent, UrlRule, WebPage, WebPageOptions};
 use tokio::select;
 use tokio::sync::{mpsc, oneshot};
 
@@ -95,7 +95,7 @@ async fn renew(authorization: &str, cx: &mut AsyncApp) -> Option<IntegrityGrant>
 			url: PAGE,
 			dom_storage: true,
 			observe_requests: &[GRAPHQL],
-			headless: true,
+			headless: Some(HeadlessOptions::default()),
 			..WebPageOptions::default()
 		})
 	});

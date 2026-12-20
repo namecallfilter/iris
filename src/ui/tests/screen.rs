@@ -5,22 +5,35 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use std::{iter, mem, thread};
 
-use gpui::android::{
-	Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
-};
+use gpui::android::{Environment, HostRequest, NodeId, Role, Settled, TestApp, ValueId};
 use gpui::components::Theme;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
+use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions, px, size};
 use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_android_wire::{
 	AttachmentId, Axis, Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop,
-	PropChange, PropId, Toggled, ValueSource,
+	PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
 };
 
 use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
 use crate::ui::theme;
 
 type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// A host's view in `appearance`, as [`Environment::default`] has it otherwise.
+pub fn appearing(appearance: WindowAppearance) -> Environment {
+	let mut environment = Environment::default();
+	environment.appearance = appearance;
+	environment
+}
+
+/// A phone's screen, `width` by `height`, with its text at `font_scale` times its own size.
+pub fn phone_screen(width: f32, height: f32, font_scale: f32) -> Environment {
+	let mut environment = Environment::default();
+	environment.viewport_size = size(px(width), px(height));
+	environment.font_scale = font_scale;
+	environment
+}
 
 struct Scene(Draw);
 
@@ -39,6 +52,11 @@ pub(crate) struct View {
 	horizontal: bool,
 	/// How many lanes a list lays its rows out in, if it lays them out in more than one.
 	pub lanes: Option<u16>,
+	/// The room in dp between neighboring lanes of a list.
+	lane_gap: f32,
+	/// The room in dp across a list before its first lane and after its last.
+	padding_start: f32,
+	padding_end: f32,
 	/// The rows of a list that each take a line of its lanes to themselves.
 	pub full_span_rows: Vec<u32>,
 	/// The version of the rows.
@@ -79,11 +97,15 @@ impl View {
 		&self, area: Area, mut lay_out_row: impl FnMut(NodeId, f32) -> f32,
 	) -> Vec<(NodeId, (f32, f32))> {
 		let lanes = self.lanes.unwrap_or(1);
-		let breadth = if self.horizontal {
-			area.bottom - area.top
+		let (start, end) = if self.horizontal {
+			(area.top, area.bottom)
 		} else {
-			area.right - area.left
+			(area.left, area.right)
 		};
+		let start = start + self.padding_start;
+		let breadth = end - self.padding_end - start;
+		let gaps = self.lane_gap * f32::from(lanes - 1);
+		let lane_breadth = (breadth - gaps) / f32::from(lanes);
 		// Where the line of lanes that the next row goes in starts, how long its longest row is so
 		// far, and the lane of it that the row goes in.
 		let (mut along, mut longest, mut lane) = (0., 0_f32, 0);
@@ -94,18 +116,14 @@ impl View {
 				along += longest;
 				(longest, lane) = (0., 0);
 			}
-			let across = if spans {
-				breadth
-			} else {
-				breadth / f32::from(lanes)
-			};
-			let into = across * f32::from(lane);
+			let across = if spans { breadth } else { lane_breadth };
+			let into = start + (lane_breadth + self.lane_gap) * f32::from(lane);
 			if let Some(row) = row {
 				longest = longest.max(lay_out_row(row, across));
 				let origin = if self.horizontal {
-					(area.left + along, area.top + into)
+					(area.left + along, into)
 				} else {
-					(area.left + into, area.top + along)
+					(into, area.top + along)
 				};
 				rows.push((row, origin));
 			}
@@ -154,6 +172,9 @@ impl View {
 			PropChange::Set(Prop::ListAxis(axis)) => self.horizontal = axis == Axis::Horizontal,
 			PropChange::Reset(PropId::ListAxis) => self.horizontal = false,
 			PropChange::Set(Prop::ListLanes(lanes)) => self.lanes = Some(lanes),
+			PropChange::Set(Prop::ListLaneGap(gap)) => self.lane_gap = gap,
+			PropChange::Set(Prop::ListContentPaddingStart(padding)) => self.padding_start = padding,
+			PropChange::Set(Prop::ListContentPaddingEnd(padding)) => self.padding_end = padding,
 			PropChange::Set(Prop::ListFullSpanRows(rows)) => {
 				self.full_span_rows = rows.iter().collect();
 			}
@@ -335,10 +356,7 @@ impl Screen {
 		draw: impl Fn(&S, &mut Window, &mut App) -> E + 'static,
 	) -> Self {
 		let mut app = TestApp::new();
-		app.environment_changed(Environment {
-			appearance,
-			..Environment::default()
-		});
+		app.environment_changed(appearing(appearance));
 		app.update(|cx| {
 			Theme::set(theme(), cx);
 			let state = init(cx);

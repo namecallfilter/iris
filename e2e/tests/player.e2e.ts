@@ -31,7 +31,8 @@ test('a video link opens the player over the tabs, and back leaves it in a bar u
   await screen.getByLabel('Video quality').tap();
   await expect(screen.getByText('Auto', { visible: true })).toBeVisible();
   await screen.getByText('Audio only', { visible: true }).tap();
-  await expect(screen.getByText('Auto', { visible: true })).toBeHidden();
+  // The sheet's rows slide out of view before the sheet is gone, and until then it takes Back.
+  await expect(screen.getByLabel('Drag handle')).toHaveCount(0);
   await expect(screen.getByText('Audio only', { visible: true })).toBeVisible();
 
   await device.back();

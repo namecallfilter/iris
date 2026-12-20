@@ -84,12 +84,11 @@ pub(super) fn feed_list<L: Listing>(
 		};
 		let shown = feed.read(cx);
 		let is_loading = shown.is_loading();
-		let row = if index == 0 {
+		if index == 0 {
 			let state = shown.first_page();
 			let items = (!shown.items().is_empty()).then(div);
 			let body = SectionBody::new(state.clone(), skeleton(), empty_message.clone());
 			div()
-				.px(spacing::LG)
 				.safe_area_padding_at(Sides::TOP)
 				.child(top(window, cx))
 				.child(with_retry(
@@ -99,36 +98,23 @@ pub(super) fn feed_list<L: Listing>(
 					is_loading,
 					retry,
 				))
+				.into_any_element()
 		} else if index + 1 == shown.list().item_count() {
 			let state = shown.next_page();
 			let has_failed = matches!(state, LoadState::Failed(_));
 			let body = SectionBody::new(state.clone(), div(), "").content((!has_failed).then(div));
-			div().px(spacing::LG).pb(spacing::XXL).child(with_retry(
-				body,
-				"retry-next",
-				&state,
-				is_loading,
-				retry,
-			))
+			div()
+				.pb(spacing::XXL)
+				.child(with_retry(body, "retry-next", &state, is_loading, retry))
+				.into_any_element()
 		} else {
-			// The items after one that takes a line to itself fill the lanes from the first again.
-			let lane = u16::try_from((index - 1) % usize::from(L::LANES))
-				.expect("a lane is one of the list's lanes");
-			let (left, right) = lane_sides(lane, L::LANES);
-			div().pl(left).pr(right).child(item(shown.item(index - 1)))
-		};
-		row.into_any_element()
+			item(shown.item(index - 1))
+		}
 	});
-	list.lanes(L::LANES).full_span_items([0, last_row])
-}
-
-/// The room at the left and the right of an item in `lane` of `lanes`, which share the list's width
-/// evenly, so that the items are as wide as each other, [`LANE_GAP`] apart, and as far from the
-/// sides of the list as a line across the lanes is.
-fn lane_sides(lane: u16, lanes: u16) -> (Pixels, Pixels) {
-	let step = (spacing::LG * 2. - LANE_GAP) / f32::from(lanes);
-	let side = |lanes_beyond: u16| spacing::LG - step * f32::from(lanes_beyond);
-	(side(lane), side(lanes - 1 - lane))
+	list.lanes(L::LANES)
+		.lane_gap(LANE_GAP)
+		.content_padding_across(spacing::LG, spacing::LG)
+		.full_span_items([0, last_row])
 }
 
 /// `body`, with a button that calls `retry` under the error if `state` is one.

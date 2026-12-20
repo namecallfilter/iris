@@ -5,9 +5,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{any, thread};
 
-use gpui::android::{AppExt, DragEnded, RangeAction, SystemBarIcons};
+use gpui::android::{AppExt, DragEnded, RangeAction};
 use gpui::{Bounds, Corners, Edges, Pixels, point, px, size};
-use gpui_android_wire::{DefiniteLength, NodeKind, PropId};
+use gpui_android_wire::{DefiniteLength, NodeKind, PropId, SystemBarIcons};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, stream_live_for, video};
@@ -346,7 +346,7 @@ fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
 	] {
 		phone.change(|environment| {
 			environment.safe_area = cutout;
-			environment.stable_safe_area = cutout;
+			environment.window_insets.stable = cutout;
 		});
 		phone.turn(true);
 		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
@@ -387,7 +387,7 @@ fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_hi
 	// The system bars are hidden over the video until a swipe shows them over it.
 	phone.change(|environment| {
 		environment.display_corner_radii = Corners::default();
-		environment.stable_safe_area = Edges {
+		environment.window_insets.stable = Edges {
 			top: px(24.),
 			bottom: px(16.),
 			..Edges::default()
@@ -405,7 +405,7 @@ fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_hi
 fn the_quality_sheet_offers_the_tracks_and_audio_alone() {
 	let mut phone = Phone::watching_stream();
 	phone.host.emit(
-		"video_tracks",
+		"tracks",
 		&json!([track("1080", 1080, 60), track("720", 720, 30)]),
 	);
 	phone.sync();

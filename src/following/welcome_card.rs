@@ -53,7 +53,7 @@ impl RenderOnce for WelcomeCard {
 					.flex()
 					.items_start()
 					.gap(spacing::LG)
-					.child(TintedIcon::primary(FAVORITE.filled()))
+					.child(TintedIcon::primary(FAVORITE.svg_filled()))
 					.child(text),
 			)
 			.child(

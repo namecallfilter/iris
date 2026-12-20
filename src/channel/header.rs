@@ -180,7 +180,7 @@ fn subscription(is_subscribed: bool, window: &Window, cx: &App) -> Div {
 		.type_style(Theme::global(cx).typography.label_large)
 		.text_color(content)
 		.when(is_subscribed, |pill| {
-			pill.child(STAR.filled().size(px(18.)).text_color(content))
+			pill.child(STAR.svg_filled().size(px(18.)).text_color(content))
 		})
 		.child(label)
 }

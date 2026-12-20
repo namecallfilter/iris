@@ -62,7 +62,7 @@ pub(super) fn mini_player(
 		("Play", PLAY_ARROW)
 	};
 	let player = player.clone();
-	let play = IconButton::tonal("mini-play", label, icon.filled())
+	let play = IconButton::tonal("mini-play", label, icon.svg_filled())
 		.on_click(move |_, _, cx| player.update(cx, PlayerController::toggle_playing));
 	let close = IconButton::standard("mini-close", "Close player", CLOSE.svg()).on_click(on_close);
 	[

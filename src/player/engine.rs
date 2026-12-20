@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use gpui::android::HostError;
 use gpui::prelude::*;
 use gpui::{Task, TaskExt};
-use gpui_android_video::{Media, Playback, Player, TimedMetadata, VideoSelection, VideoTrack};
+use gpui_android_video::{
+	Media, Playback, Player, TimedMetadata, Track, TrackKind, TrackSelection,
+};
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
 
@@ -47,10 +49,10 @@ pub(super) struct Engine {
 	position: Duration,
 	/// Whether the playlists of a video have moved on past where that is.
 	is_left_behind: bool,
-	tracks: Vec<VideoTrack>,
+	tracks: Vec<Track>,
 	quality: QualitySelection,
 	/// What the player was told to play of the video.
-	video: VideoSelection,
+	video: TrackSelection,
 	/// What the playlists told.
 	status: watch::Receiver<HlsStatus>,
 	measurement: Option<Measurement>,
@@ -76,7 +78,7 @@ impl Engine {
 			id3_emsg_schemes: EMSG_SCHEMES,
 			..Media::new(playlists.master_url())
 		});
-		let tracks = player.video_tracks(cx);
+		let tracks = player.tracks(cx, TrackKind::Video);
 		let metadata = player.metadata(cx);
 		let mut engine = Self {
 			player,
@@ -89,7 +91,7 @@ impl Engine {
 			is_left_behind: false,
 			tracks: Vec::new(),
 			quality,
-			video: VideoSelection::Auto,
+			video: TrackSelection::Auto,
 			status: playlists.status(),
 			measurement: None,
 			latency: None,
@@ -245,16 +247,20 @@ impl Engine {
 
 	fn pick_video(&mut self, cx: &Context<Self>) {
 		let video = match self.quality {
-			QualitySelection::Auto => VideoSelection::Auto,
-			QualitySelection::AudioOnly => VideoSelection::Off,
+			QualitySelection::Auto => TrackSelection::Auto,
+			QualitySelection::AudioOnly => TrackSelection::Off,
 			QualitySelection::Fixed(quality) => (self.tracks.iter())
 				.find(|track| quality_of(track) == Some(quality))
-				.map_or(VideoSelection::Auto, |track| {
-					VideoSelection::Track(track.id.clone())
+				.map_or(TrackSelection::Auto, |track| {
+					TrackSelection::Track(track.id.clone())
 				}),
 		};
 		if video != self.video {
-			tell(cx, self.player.select_video(cx, video.clone()));
+			tell(
+				cx,
+				self.player
+					.select_track(cx, TrackKind::Video, video.clone()),
+			);
 			self.video = video;
 		}
 	}
@@ -390,7 +396,7 @@ impl Engine {
 }
 
 /// The quality of a track that the phone can play.
-fn quality_of(track: &VideoTrack) -> Option<Quality> {
+fn quality_of(track: &Track) -> Option<Quality> {
 	let height = track.height.filter(|_| track.supported)?;
 	Some(Quality::new(height, track.frame_rate.map(f64::from)))
 }

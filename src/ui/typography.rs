@@ -45,5 +45,6 @@ const fn style(size: f32, line_height: f32, weight: FontWeight, tracking: f32) -
 		line_height: px(line_height),
 		weight,
 		tracking: px(tracking),
+		font_family: None,
 	}
 }

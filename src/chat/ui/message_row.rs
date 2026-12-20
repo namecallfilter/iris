@@ -179,7 +179,7 @@ impl MessageLook<'_> {
 			} else {
 				self.preview("parent", &prefix, None, &reply.parent_body)
 			};
-			let quote = self.marked(FORMAT_QUOTE.filled(), parent);
+			let quote = self.marked(FORMAT_QUOTE.svg_filled(), parent);
 			content.push(self.thread_link(&message.id, quote));
 		}
 		let text = self.message_text(message, tokens, background);

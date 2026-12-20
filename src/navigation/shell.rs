@@ -164,14 +164,22 @@ fn navigation_bar(selected: usize, signed_in: bool, cx: &Context<Shell>) -> Shor
 			Tab::Following if signed_in => (
 				"following",
 				"Following",
-				pick(FAVORITE.svg(), FAVORITE.filled()),
+				pick(FAVORITE.svg(), FAVORITE.svg_filled()),
 			),
-			Tab::Following => ("following", "Live", pick(LIVE_TV.svg(), LIVE_TV.filled())),
-			Tab::Browse => ("browse", "Browse", pick(EXPLORE.svg(), EXPLORE.filled())),
+			Tab::Following => (
+				"following",
+				"Live",
+				pick(LIVE_TV.svg(), LIVE_TV.svg_filled()),
+			),
+			Tab::Browse => (
+				"browse",
+				"Browse",
+				pick(EXPLORE.svg(), EXPLORE.svg_filled()),
+			),
 			Tab::Settings => (
 				"settings",
 				"Settings",
-				pick(SETTINGS.svg(), SETTINGS.filled()),
+				pick(SETTINGS.svg(), SETTINGS.svg_filled()),
 			),
 		};
 		ShortNavigationBarItem::new(id, label, icon, is_selected)

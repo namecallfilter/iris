@@ -590,22 +590,20 @@ impl PlayerController {
 		let shows_video = matches!(state, PlayerState::Buffering | PlayerState::Playing)
 			&& self.quality != QualitySelection::AudioOnly;
 		let preferences = self.preferences.read(cx).preferences().playback;
+		let mut session = MediaSession::new(
+			current.program.title.clone(),
+			current.program.channel.clone(),
+		)
+		.with_duration(self.duration(cx))
+		.with_state(match state {
+			PlayerState::Buffering => SessionState::Buffering,
+			PlayerState::Playing => SessionState::Playing,
+			PlayerState::Paused | PlayerState::Ended | PlayerState::Failed => SessionState::Paused,
+		})
+		.with_position(self.position().unwrap_or_default());
+		session.artwork = current.program.artwork.clone().map(ImageSource::from);
 		Presentation {
-			session: Some(MediaSession {
-				title: current.program.title.clone(),
-				artist: current.program.channel.clone(),
-				artwork: current.program.artwork.clone().map(ImageSource::from),
-				duration: self.duration(cx),
-				state: match state {
-					PlayerState::Buffering => SessionState::Buffering,
-					PlayerState::Playing => SessionState::Playing,
-					PlayerState::Paused | PlayerState::Ended | PlayerState::Failed => {
-						SessionState::Paused
-					}
-				},
-				position: self.position().unwrap_or_default(),
-				..MediaSession::default()
-			}),
+			session: Some(session),
 			keeps_screen_on: shows_video,
 			picture_in_picture: (shows_video && preferences.picture_in_picture)
 				.then(|| host::picture_in_picture(self.video_bounds)),

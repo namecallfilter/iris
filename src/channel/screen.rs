@@ -288,7 +288,7 @@ impl ChannelScreen {
 				.into_any_element(),
 			Viewer::SignedIn { follows, .. } => {
 				let (label, icon) = if follows {
-					("Following", FAVORITE.filled())
+					("Following", FAVORITE.svg_filled())
 				} else {
 					("Follow", FAVORITE.svg())
 				};
@@ -401,7 +401,11 @@ impl Render for ChannelScreen {
 			.right_0()
 			.bottom_0()
 			.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
-			.child(SnackbarHost::new("snackbars", self.snackbars.clone(), CLOSE.svg()).inline());
+			.child(
+				SnackbarHost::new("snackbars", self.snackbars.clone())
+					.dismiss_icon(CLOSE.svg())
+					.inline(),
+			);
 		div()
 			.relative()
 			.size_full()

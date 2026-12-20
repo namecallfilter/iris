@@ -13,11 +13,11 @@ use gpui::material_symbols::ACCOUNT_CIRCLE;
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, ListAlignment, ListScrollEvent, ListState, Task, WindowAppearance, div, list,
-	px, size,
+	px,
 };
 use gpui_android_wire::{Axis, DefiniteLength, FrameQuantity, NodeKind, PropId, ValueSource};
 
-use self::screen::Screen;
+use self::screen::{Screen, phone_screen};
 use super::{
 	AvatarRing, BrowseCategory, CategoryCard, CategoryCardSkeleton, ErrorBanner, ListScroll,
 	LoadState, PageHeader, PullToRefresh, ScrollChrome, SectionBody, SectionHeader, StreamCard,
@@ -297,11 +297,7 @@ fn holding_a_stream_s_title_shows_it_whole_until_a_tap_elsewhere() {
 		assert_eq!(other.len(), 1, "only the title held shows twice");
 		// The largest font scale on a phone as wide as most, and a large one on a small phone.
 		for (width, font_scale) in [(412., 2.), (360., 1.5)] {
-			let phone = Environment {
-				viewport_size: size(px(width), px(640.)),
-				font_scale,
-				..Environment::default()
-			};
+			let phone = phone_screen(width, 640., font_scale);
 			assert_eq!(screen.misfits(&phone), [] as [String; 0], "{font_scale}x");
 		}
 
@@ -550,11 +546,7 @@ fn scroll(screen: &mut Screen, first: u32) {
 
 /// Phones whose fonts are at their own size and at twice that.
 fn font_scales() -> [Environment; 2] {
-	[1., 2.].map(|font_scale| Environment {
-		viewport_size: size(px(412.), px(915.)),
-		font_scale,
-		..Environment::default()
-	})
+	[1., 2.].map(|font_scale| phone_screen(412., 915., font_scale))
 }
 
 #[test]

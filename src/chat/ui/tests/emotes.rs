@@ -86,10 +86,9 @@ fn the_picker_makes_room_for_the_keyboard() {
 	let mut room = Room::signed_in();
 	open_picker(&mut room);
 	for (keyboard, is_shown) in [(300., false), (0., true)] {
-		room.screen.app.environment_changed(Environment {
-			keyboard_inset: px(keyboard),
-			..Environment::default()
-		});
+		let mut environment = Environment::default();
+		environment.window_insets.ime.bottom = px(keyboard);
+		room.screen.app.environment_changed(environment);
 		room.screen.sync();
 		assert_eq!(room.screen.has("emote-picker"), is_shown, "{keyboard}");
 	}

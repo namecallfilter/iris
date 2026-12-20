@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::android::{AttachmentId, Environment, HostEvent, NodeId};
+use gpui::android::{AttachmentId, HostEvent, NodeId};
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, WindowAppearance, div};
 use gpui_android_wire::{NodeKind, PropId};
@@ -149,7 +149,7 @@ impl<V: Render> Phone<V> {
 			self.screen.app.send(HostEvent::Attached {
 				attachment: AttachmentId(*last),
 				window: None,
-				environment: Environment::default(),
+				environment: Box::default(),
 			});
 		}
 		self.screen.sync();

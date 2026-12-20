@@ -339,7 +339,7 @@ impl Overlay {
 		let category = channel.map(|channel| &channel.category);
 		let category = category.filter(|category| !is_problem && !category.is_empty());
 		let category = category.map(|category| {
-			let icon = CATEGORY.filled();
+			let icon = CATEGORY.svg_filled();
 			chip(icon, category.clone())
 				.id("category")
 				.max_w_full()
@@ -391,7 +391,7 @@ impl Overlay {
 		match &self.seek_bar {
 			Some(bar) => footer.child(bar.clone()),
 			None => footer.children(self.stats(cx)).children([
-				control("live-edge", "Go to live", FAST_FORWARD.filled()).on_click(Self::does(
+				control("live-edge", "Go to live", FAST_FORWARD.svg_filled()).on_click(Self::does(
 					|this, cx| this.player.update(cx, PlayerController::seek_to_live),
 					cx,
 				)),
@@ -526,7 +526,7 @@ impl Overlay {
 			.bg(black().opacity(0.4))
 			.ripple(white().opacity(0.2))
 			.accessibility(|play| play.role(Role::Button).label(label))
-			.child(icon.filled().size(px(32.)).text_color(white()))
+			.child(icon.svg_filled().size(px(32.)).text_color(white()))
 			.on_click(toggle)
 	}
 

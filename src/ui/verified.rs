@@ -7,5 +7,5 @@ use gpui::prelude::*;
 /// The badge beside the name of a Twitch partner, which the app sizes and colors.
 #[must_use]
 pub fn verified_icon() -> Svg {
-	VERIFIED.filled().flex_none()
+	VERIFIED.svg_filled().flex_none()
 }
