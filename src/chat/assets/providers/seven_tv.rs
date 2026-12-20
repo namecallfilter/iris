@@ -22,6 +22,7 @@ const STYLE_QUERY: &str = "query($id: String!) { users { userByConnection(platfo
 	activePaint { data { layers { ty { __typename \
 	... on PaintLayerTypeSingleColor { color { r g b a } } \
 	... on PaintLayerTypeLinearGradient { angle repeating stops { at color { r g b a } } } \
+	... on PaintLayerTypeRadialGradient { shape repeating stops { at color { r g b a } } } \
 	... on PaintLayerTypeImage { images { url mime scale frameCount } } } } \
 	shadows { color { r g b a } offsetX offsetY blur } } } } } } }";
 /// The flag of an emote of a set that is drawn over the emote before it.
@@ -485,6 +486,7 @@ mod tests {
 		assert_eq!(request[1]["variables"]["id"], "2");
 		let query = request[0]["query"].as_str().unwrap();
 		assert!(query.contains("activeBadge") && query.contains("activePaint"));
+		assert!(query.contains("PaintLayerTypeRadialGradient { shape repeating stops"));
 
 		let without_account = json!({"data": {"users": {"userByConnection": null}}});
 		let stop = |at: f32| json!({"at": at, "color": {"r": 255, "g": 0, "b": 0, "a": 255}});

@@ -25,18 +25,24 @@ fn ffz_emote(name: &str, id: u32, width: u32, height: u32) -> Value {
 	json!({"id": id, "name": name, "width": width, "height": height, "urls": {"2": url}})
 }
 
-/// What 7TV has the Twitch user `id` wear: Bob has a badge, and a paint that plays and casts a
+fn picture(url: &str, frames: u32) -> Value {
+	json!({"url": url, "mime": "image/webp", "scale": 2, "frameCount": frames})
+}
+
+/// A layer of a 7TV paint that plays.
+fn playing_paint() -> Value {
+	json!({
+		"__typename": "PaintLayerTypeImage",
+		"images": [picture(PAINT, 1), picture(PLAYING_PAINT, 24)],
+	})
+}
+
+/// What 7TV has the Twitch user `id` wear: Bob has a badge, and a paint of `layer` that casts a
 /// shadow.
-fn seven_tv_style(id: &Value) -> Value {
+fn seven_tv_style(id: &Value, layer: &Value) -> Value {
 	let style = (id == "5").then(|| {
-		let picture = |url: &str, frames: u32| {
-			json!({"url": url, "mime": "image/webp", "scale": 2, "frameCount": frames})
-		};
 		let badge = picture("https://cdn.7tv.app/badge/s/2x.webp", 1);
-		let layer = json!({"ty": {
-			"__typename": "PaintLayerTypeImage",
-			"images": [picture(PAINT, 1), picture(PLAYING_PAINT, 24)],
-		}});
+		let layer = json!({"ty": layer});
 		let black = json!({"r": 0, "g": 0, "b": 0, "a": 255});
 		let shadow = json!({"color": black, "offsetX": 0, "offsetY": 1, "blur": 2});
 		json!({
@@ -48,8 +54,9 @@ fn seven_tv_style(id: &Value) -> Value {
 	json!({"data": {"users": {"userByConnection": user}}})
 }
 
-/// What 7TV, BetterTTV and FrankerFaceZ have for `#channel`, where Bob wears a badge of each.
-fn providers(request: &Request) -> Option<Reply> {
+/// What 7TV, BetterTTV and FrankerFaceZ have for `#channel`, where Bob wears a badge of each and
+/// a 7TV paint of `paint`.
+fn providers(request: &Request, paint: &Value) -> Option<Reply> {
 	let body = match request.path.as_str() {
 		"/7tv/v3/users/twitch/1" => json!({
 			"user": {"id": "seven-user"},
@@ -88,7 +95,7 @@ fn providers(request: &Request) -> Option<Reply> {
 		"/7tv/v4/gql" => {
 			let queries = request.body.as_array()?.iter();
 			queries
-				.map(|query| seven_tv_style(&query["variables"]["id"]))
+				.map(|query| seven_tv_style(&query["variables"]["id"], paint))
 				.collect()
 		}
 		_ => return None,
@@ -112,7 +119,13 @@ fn line<'a>(screen: &'a Screen, text: &str) -> Option<&'a View> {
 }
 
 fn opened() -> Room {
-	Room::open(/* is_signed_in= */ true, providers)
+	wearing(playing_paint())
+}
+
+/// The chat of `#channel`, where Bob wears a 7TV paint of `paint`.
+fn wearing(paint: Value) -> Room {
+	let answer = move |request: &Request| providers(request, &paint);
+	Room::open(/* is_signed_in= */ true, answer)
 }
 
 /// Has Bob write `text`, with Kappa where `tags` say, and waits until its `count` images are
@@ -243,17 +256,19 @@ fn badges_of_other_providers_follow_those_of_twitch() {
 	assert!(room.screen.says("7TV Subscriber Bob: hi"));
 }
 
+/// The parts of the line of Bob that says `text` that are painted.
+fn painted(room: &Room, text: &str) -> Vec<(String, Painted)> {
+	let line = line(&room.screen, text).unwrap();
+	let painted = line.painted().into_iter();
+	painted
+		.map(|(part, painted)| (part, painted.clone()))
+		.collect()
+}
+
 #[test]
 fn the_name_of_a_user_who_wears_a_7tv_paint_is_filled_with_it() {
 	let mut room = opened();
 	receive(&mut room, "", "hi", 0);
-	let painted = |room: &Room| {
-		let line = line(&room.screen, "hi").unwrap();
-		let painted = line.painted().into_iter();
-		painted
-			.map(|(part, painted)| (part, painted.clone()))
-			.collect::<Vec<_>>()
-	};
 	let name = |source: &str| {
 		vec![("Bob".to_owned(), Painted {
 			paint: Some(TextPaintKind::Image),
@@ -261,11 +276,32 @@ fn the_name_of_a_user_who_wears_a_7tv_paint_is_filled_with_it() {
 			shadows: 1,
 		})]
 	};
-	assert_eq!(painted(&room), name(PLAYING_PAINT));
+	assert_eq!(painted(&room, "hi"), name(PLAYING_PAINT));
 	room.prefer(|chat| chat.animated_paints = false);
-	assert_eq!(painted(&room), name(PAINT), "the paint stands still");
+	assert_eq!(painted(&room, "hi"), name(PAINT), "the paint stands still");
 	room.prefer(|chat| chat.seven_tv_paints = false);
-	assert_eq!(painted(&room), []);
+	assert_eq!(painted(&room, "hi"), []);
+}
+
+#[test]
+fn a_7tv_radial_gradient_fills_the_name_of_a_user_who_wears_it() {
+	let red = json!({"r": 255, "g": 0, "b": 0, "a": 255});
+	let blue = json!({"r": 0, "g": 0, "b": 255, "a": 255});
+	let mut room = wearing(json!({
+		"__typename": "PaintLayerTypeRadialGradient", "shape": "ELLIPSE", "repeating": false,
+		"stops": [{"at": 0, "color": red}, {"at": 1, "color": blue}],
+	}));
+	receive(&mut room, "", "hi", 0);
+	let name = vec![("Bob".to_owned(), Painted {
+		paint: Some(TextPaintKind::Radial),
+		source: String::new(),
+		shadows: 1,
+	})];
+	assert_eq!(painted(&room, "hi"), name);
+	room.prefer(|chat| chat.animated_paints = false);
+	assert_eq!(painted(&room, "hi"), name, "a gradient doesn't play");
+	room.prefer(|chat| chat.seven_tv_paints = false);
+	assert_eq!(painted(&room, "hi"), []);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! 7TV's paints, which fill the names of the users who wear them.
 
 use gpui::android::{TextPaint, TextShadow};
-use gpui::{HighlightStyle, Rgba, SharedUri, linear_color_stop, point, px};
+use gpui::{HighlightStyle, LinearColorStop, Rgba, SharedUri, linear_color_stop, point, px};
 use serde::Deserialize;
 
 use super::https_url;
@@ -78,12 +78,24 @@ enum LayerKind {
 		repeating: bool,
 		stops: Vec<StopJson>,
 	},
+	#[serde(rename = "PaintLayerTypeRadialGradient")]
+	Radial {
+		shape: Shape,
+		repeating: bool,
+		stops: Vec<StopJson>,
+	},
 	#[serde(rename = "PaintLayerTypeImage")]
 	Image { images: Vec<ImageJson> },
-	/// Those that aren't drawn. gpui-android sizes a radial gradient by the shorter side of the
-	/// text that it fills, where 7TV's reach the farthest corner of the name.
+	/// Those that aren't drawn.
 	#[serde(other)]
 	Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum Shape {
+	Circle,
+	Ellipse,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -142,29 +154,53 @@ impl LayerKind {
 				angle,
 				repeating,
 				stops,
-			} => match stops.as_slice() {
-				[] => None,
-				[only] => Some(Fill::Color(only.color.into())),
-				_ => {
-					// 7TV's stops are CSS's, where one before the stop before it is at that stop.
-					let stops = stops.iter().scan(f32::NEG_INFINITY, |furthest, stop| {
-						*furthest = furthest.max(stop.at);
-						Some(linear_color_stop(Rgba::from(stop.color), *furthest))
-					});
-					let gradient = TextPaint::linear_gradient(angle, stops);
-					Some(Fill::Gradient(if repeating {
-						gradient.repeating()
-					} else {
-						gradient
-					}))
+			} => gradient(&stops, repeating, |stops| {
+				TextPaint::linear_gradient(angle, stops)
+			}),
+			Self::Radial {
+				shape,
+				repeating,
+				stops,
+			} => gradient(&stops, repeating, |stops| {
+				// 7TV's are CSS's `radial-gradient(circle, …)` and `radial-gradient(ellipse, …)`,
+				// which are centered and reach the farthest corner.
+				let circle =
+					TextPaint::radial_gradient(point(0.5, 0.5), 1., stops).farthest_corner();
+				match shape {
+					Shape::Circle => circle,
+					Shape::Ellipse => circle.ellipse(),
 				}
-			},
+			}),
 			Self::Image { images } => {
 				let animated = image_url(&images, /* is_animated= */ true);
 				let still = image_url(&images, /* is_animated= */ false);
 				(animated.is_some() || still.is_some()).then_some(Fill::Image { animated, still })
 			}
 			Self::Other => None,
+		}
+	}
+}
+
+/// The fill of a gradient through `stops`, which `draw` makes and which repeats if `repeating`.
+/// One stop is a color.
+fn gradient(
+	stops: &[StopJson], repeating: bool, draw: impl FnOnce(Vec<LinearColorStop>) -> TextPaint,
+) -> Option<Fill> {
+	match stops {
+		[] => None,
+		[only] => Some(Fill::Color(only.color.into())),
+		_ => {
+			// 7TV's stops are CSS's, where one before the stop before it is at that stop.
+			let stops = stops.iter().scan(f32::NEG_INFINITY, |furthest, stop| {
+				*furthest = furthest.max(stop.at);
+				Some(linear_color_stop(Rgba::from(stop.color), *furthest))
+			});
+			let gradient = draw(stops.collect());
+			Some(Fill::Gradient(if repeating {
+				gradient.repeating()
+			} else {
+				gradient
+			}))
 		}
 	}
 }
@@ -217,11 +253,25 @@ mod tests {
 		serde_json::from_value(paint).unwrap()
 	}
 
-	fn linear(stops: &[(f32, Value)]) -> Value {
-		let stops: Vec<_> = (stops.iter())
+	fn stops(stops: &[(f32, Value)]) -> Vec<Value> {
+		(stops.iter())
 			.map(|(at, color)| json!({"at": at, "color": color}))
-			.collect();
+			.collect()
+	}
+
+	fn linear(stops: &[(f32, Value)]) -> Value {
+		let stops = self::stops(stops);
 		json!({"__typename": "PaintLayerTypeLinearGradient", "angle": 90, "repeating": true, "stops": stops})
+	}
+
+	fn radial(shape: &str, repeating: bool, stops: &[(f32, Value)]) -> Value {
+		let stops = self::stops(stops);
+		json!({"__typename": "PaintLayerTypeRadialGradient", "shape": shape, "repeating": repeating, "stops": stops})
+	}
+
+	/// The radial gradient of CSS's `radial-gradient(circle, …)` through `stops`.
+	fn farthest_corner_circle(stops: impl IntoIterator<Item = LinearColorStop>) -> TextPaint {
+		TextPaint::radial_gradient(point(0.5, 0.5), 1., stops).farthest_corner()
 	}
 
 	fn image(url: &str, mime: &str, scale: u32, frames: u32) -> Value {
@@ -265,34 +315,63 @@ mod tests {
 	}
 
 	#[test]
+	fn a_radial_gradient_reaches_from_the_middle_to_the_farthest_corner() {
+		let stops = [(0., color(255, 0, 0)), (1., color(0, 0, 255))];
+		let shadow = json!({"color": {"r": 0, "g": 0, "b": 0, "a": 128}, "offsetX": -1, "offsetY": 2, "blur": 0.5});
+		let painted = paint(&[radial("CIRCLE", false, &stops)], &[shadow]);
+		let gradient = [
+			linear_color_stop(rgb(255, 0, 0), 0.),
+			linear_color_stop(rgb(0, 0, 255), 1.),
+		];
+		let filled = HighlightStyle {
+			paint: Some(farthest_corner_circle(gradient)),
+			shadows: vec![TextShadow {
+				color: rgba(0, 0, 0, 128),
+				offset: point(px(-1.), px(2.)),
+				blur_radius: px(0.5),
+			}],
+			..name()
+		};
+		assert_eq!(painted.style(name(), true), filled);
+		assert_eq!(
+			painted.style(name(), false),
+			filled,
+			"a gradient doesn't play"
+		);
+	}
+
+	#[test]
 	fn a_stop_before_the_one_before_it_is_moved_up_to_it() {
 		let stops = [
 			(0., color(255, 0, 0)),
 			(0.5, color(0, 255, 0)),
 			(0.2, color(0, 0, 255)),
 		];
-		let style = paint(&[linear(&stops)], &[]).style(name(), true);
 		let gradient = [
 			linear_color_stop(rgb(255, 0, 0), 0.),
 			linear_color_stop(rgb(0, 255, 0), 0.5),
 			linear_color_stop(rgb(0, 0, 255), 0.5),
 		];
-		let gradient = TextPaint::linear_gradient(90., gradient).repeating();
-		assert_eq!(style.paint, Some(gradient));
+		let fill = |layer: Value| paint(&[layer], &[]).style(name(), true).paint;
+		let linear_gradient = TextPaint::linear_gradient(90., gradient).repeating();
+		assert_eq!(fill(linear(&stops)), Some(linear_gradient));
+		let ellipse = farthest_corner_circle(gradient).ellipse().repeating();
+		assert_eq!(fill(radial("ELLIPSE", true, &stops)), Some(ellipse));
 	}
 
 	#[test]
 	fn the_top_layer_that_is_drawn_fills_the_name() {
 		let single = json!({"__typename": "PaintLayerTypeSingleColor", "color": color(0, 255, 0)});
-		let radial = json!({"__typename": "PaintLayerTypeRadialGradient", "shape": "CIRCLE"});
+		let unknown = json!({"__typename": "PaintLayerTypeNoise"});
 		let one_stop = linear(&[(0.5, color(9, 9, 9))]);
+		let no_stops = radial("ELLIPSE", false, &[]);
 		let fill = |layers: &[Value]| paint(layers, &[]).style(name(), true);
 		assert_eq!(fill(&[one_stop]).color, Some(rgb(9, 9, 9)));
 		assert_eq!(
-			fill(&[linear(&[]), radial.clone(), single]).color,
+			fill(&[linear(&[]), no_stops, unknown.clone(), single]).color,
 			Some(rgb(0, 255, 0))
 		);
-		assert_eq!(fill(&[radial]), name(), "a radial gradient is not drawn");
+		assert_eq!(fill(&[unknown]), name(), "an unknown layer is not drawn");
 		assert_eq!(fill(&[]), name());
 	}
 
