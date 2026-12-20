@@ -2,8 +2,8 @@ use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
 use gpui::android::{
-	AccessibleElement, AppExt, BackHandlingElement, Bound, Drag, DragEnded, DrivenElement,
-	DrivenValue, KeyboardAvoidingElement, MeasuredElement, Role, SafeAreaElement,
+	AccessibleElement, AppExt, BackHandlingElement, Bound, Drag, DragEnded, DragStarted,
+	DrivenElement, DrivenValue, KeyboardAvoidingElement, MeasuredElement, Role, SafeAreaElement,
 	ScreenOrientation, Sides, WindowExt,
 };
 use gpui::components::{IconButton, RichTooltip, Theme, TooltipBox, TooltipState, TypeStyleExt};
@@ -56,13 +56,15 @@ pub struct PlayerScreen {
 	/// How far down the user has pulled the upright player that fills the window, as a part of the
 	/// window's height.
 	pull: Entity<DrivenValue>,
+	/// Whether the finger has the player from its pull starting until it comes to rest.
+	is_pulled: bool,
 	/// How far the system's back gesture has moved the player that fills the window.
 	back: Entity<DrivenValue>,
 	/// Whether the whole title is shown over the line that cuts it short over a chat that has the
 	/// screen to itself.
 	title_tooltip: Entity<TooltipState>,
 	_block_failures: Subscription,
-	_subscriptions: [Subscription; 5],
+	_subscriptions: [Subscription; 6],
 }
 
 /// What belongs to the stream or the video that the user watches.
@@ -156,7 +158,13 @@ impl PlayerScreen {
 					this.close(cx);
 				}
 			}),
+			cx.subscribe(&pull, |this, _, _: &DragStarted, cx| {
+				this.is_pulled = true;
+				cx.notify();
+			}),
 			cx.subscribe_in(&pull, window, |this, _, ended: &DragEnded, window, cx| {
+				this.is_pulled = false;
+				cx.notify();
 				if let DragEnded::Settled { snap: Some(1), .. } = ended {
 					this.minimize(window, cx);
 				}
@@ -185,6 +193,7 @@ impl PlayerScreen {
 			chat_place: ChatPlace::default(),
 			shown: Shown::default(),
 			pull,
+			is_pulled: false,
 			back,
 			title_tooltip: cx.new(|_| TooltipState::new(/* persistent= */ false)),
 			_subscriptions: subscriptions,
@@ -212,6 +221,21 @@ impl PlayerScreen {
 	#[must_use]
 	pub const fn fills_window(&self) -> bool {
 		self.shown.is_in_picture_in_picture || self.is_expanded && !self.is_covered
+	}
+
+	/// Whether the player plays in the bar under the app's screens.
+	#[must_use]
+	pub const fn is_minimized(&self) -> bool {
+		self.watched.is_some() && !self.is_expanded
+	}
+
+	/// `screen`, which the player covers while it fills the window, shown only while the system's
+	/// back gesture or the finger moves the player off it.
+	pub fn under<E: DrivenElement>(&self, screen: E) -> E {
+		if self.is_pulled || !self.fills_window() {
+			return screen;
+		}
+		screen.bind(&self.back, Bound::hidden_at(0.))
 	}
 
 	/// Says whether another screen fills the window, under which the player plays on unseen.
@@ -450,7 +474,8 @@ impl PlayerScreen {
 		cx.emit(to);
 	}
 
-	fn expand(&mut self, window: &Window, cx: &mut Context<Self>) {
+	/// Shows the player in the whole window again, with its controls.
+	pub fn expand(&mut self, window: &Window, cx: &mut Context<Self>) {
 		self.is_expanded = true;
 		if let Some(watched) = &self.watched {
 			(watched.overlay).update(cx, |overlay, cx| overlay.show_controls(window, cx));

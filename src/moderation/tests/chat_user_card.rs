@@ -268,17 +268,16 @@ fn another_user_or_no_card_aborts_what_loads() {
 }
 
 #[test]
-fn a_card_closes_as_it_opens_the_channel_or_the_report() {
+fn a_card_stays_open_under_the_channel_it_opens_and_closes_as_it_opens_the_report() {
 	let server = Server::start(|_| profile("ann"));
 	let mut phone = Phone::signed_out(&server, Chat::new);
 	phone.until_says(CREATED);
 	phone.tap("Open channel");
-	assert_eq!(phone.opened.take(), ["close", "channel Ann"]);
-	assert!(!phone.says("Open channel"));
+	assert_eq!(phone.opened.take(), ["channel Ann"]);
+	assert!(phone.says(CREATED));
 
-	phone.update(|chat, cx| chat.tap_user("ann", cx));
 	phone.tap("Report");
-	assert_eq!(phone.opened.take(), ["close", "report ann"]);
+	assert_eq!(phone.opened.take(), ["close", "report Ann"]);
 }
 
 #[test]

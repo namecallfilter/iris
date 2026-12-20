@@ -7,7 +7,7 @@ use gpui::{App, Entity, EventEmitter, Result, Subscription, Svg, Task, TaskExt, 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AccountChanged, AuthStore};
 use crate::chat::ChatConnector;
-use crate::navigation::screen::{self, Screens};
+use crate::navigation::screen::{self, Opened, Screens};
 use crate::navigation::{Link, Route, Tab, links};
 use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
 use crate::settings::PreferencesStore;
@@ -20,12 +20,28 @@ use crate::ui::color_scheme;
 /// The bar pads itself by the safe area at the bottom, and a screen pads itself at the sides of the
 /// window that it reaches: all of them if it [`fills_window`](Route::fills_window), and all but the
 /// bottom otherwise.
+///
+/// The screen that the player makes way for, of a channel or a category that the user opened from
+/// it, leads back to the player, until the user goes elsewhere: Back from it shows the player in the
+/// whole window again.
 #[derive(Debug)]
 pub struct Shell {
 	tabs: Entity<TabNavigator<Route>>,
 	account: Entity<Option<User>>,
 	player: Entity<PlayerScreen>,
-	_subscriptions: [Subscription; 4],
+	made_way_for: Option<MadeWay>,
+	_subscriptions: [Subscription; 5],
+}
+
+/// Where the screen is that the player made way for: on top of the stack of the tab at `tab` when
+/// the stack has `len` screens.
+#[derive(Debug)]
+struct MadeWay {
+	tab: usize,
+	len: usize,
+	/// Forgets the screen once a screen of the tab opens one under it, which takes it away as Back
+	/// would.
+	_opened: Subscription,
 }
 
 /// A link that the system opened the app with.
@@ -53,23 +69,10 @@ impl Shell {
 				cx,
 			)
 		});
-		let subscriptions = [
-			cx.subscribe(&auth, |shell, auth, _: &AccountChanged, cx| {
-				let account = auth.read(cx).user().cloned();
-				shell.set_account(account, cx);
-			}),
-			cx.subscribe_in(&cx.entity(), window, |shell, _, link, window, cx| {
-				shell.follow(link, window, cx);
-			}),
-			cx.observe(&player, |_, _, cx| cx.notify()),
-			cx.subscribe(&player, |shell, _, event, cx| match route_of(event) {
-				// A tab's own screen is where the tab starts, not over the one that the user is on.
-				route @ Route::Tab(_) => {
-					shell.tabs.update(cx, |tabs, cx| tabs.open(route, cx));
-				}
-				route => shell.open(route, cx),
-			}),
-		];
+		let account_changed = cx.subscribe(&auth, |shell, auth, _: &AccountChanged, cx| {
+			let account = auth.read(cx).user().cloned();
+			shell.set_account(account, cx);
+		});
 		let screens = Screens::new(
 			twitch,
 			auth,
@@ -78,16 +81,45 @@ impl Shell {
 			player.clone(),
 			cx,
 		);
-		Self {
-			tabs: cx.new(|cx| {
-				TabNavigator::lazy(
-					Tab::ALL.map(Route::Tab),
-					move |route, cx| screens.view(route, cx),
-					cx,
-				)
+		let tabs = cx.new(|cx| {
+			TabNavigator::lazy(
+				Tab::ALL.map(Route::Tab),
+				move |route, cx| screens.view(route, cx),
+				cx,
+			)
+		});
+		let subscriptions = [
+			account_changed,
+			cx.subscribe_in(&cx.entity(), window, |shell, _, link, window, cx| {
+				shell.follow(link, window, cx);
 			}),
+			cx.observe(&player, |shell, player, cx| {
+				if !player.read(cx).is_minimized() {
+					shell.made_way_for = None;
+				}
+				cx.notify();
+			}),
+			cx.subscribe(&player, |shell, player, event, cx| match route_of(event) {
+				// A tab's own screen is where the tab starts, not over the one that the user is on.
+				route @ Route::Tab(_) => {
+					shell.tabs.update(cx, |tabs, cx| tabs.open(route, cx));
+				}
+				route => {
+					shell.open(route, cx);
+					if player.read(cx).is_minimized() {
+						shell.made_way_for = Some(shell.made_way(cx));
+					}
+				}
+			}),
+			cx.observe_in(&tabs, window, |shell, _, window, cx| {
+				shell.return_to_player(window, cx);
+			}),
+		];
+		Self {
+			tabs,
 			account,
 			player,
+			made_way_for: None,
 			_subscriptions: subscriptions,
 		}
 	}
@@ -108,7 +140,8 @@ impl Shell {
 
 	/// Shows the tab at `index`, or, if it is shown, takes it back to its first screen, or that screen
 	/// back to its top.
-	fn select(&self, index: usize, cx: &mut App) {
+	fn select(&mut self, index: usize, cx: &mut App) {
+		self.made_way_for = None;
 		if self.tabs.read(cx).selected() == index {
 			self.navigator(cx).update(cx, screen::reselect);
 		} else {
@@ -119,10 +152,47 @@ impl Shell {
 	/// Opens the screen of `route` on the tab that the user is on.
 	fn open(&self, route: Route, cx: &mut App) {
 		let navigator = self.navigator(cx);
-		navigator.update(cx, |navigator, cx| navigator.push(route, cx));
+		navigator.update(cx, |navigator, cx| screen::open(navigator, route, cx));
 	}
 
-	fn follow(&self, link: &Link, window: &mut Window, cx: &mut Context<Self>) {
+	/// The screen on top of the tab that the user is on, which the player has made way for.
+	fn made_way(&self, cx: &mut Context<Self>) -> MadeWay {
+		let tab = self.tabs.read(cx).selected();
+		let navigator = self.navigator(cx);
+		let len = navigator.read(cx).len();
+		let opened = cx.subscribe(&navigator, move |shell, navigator, _: &Opened, cx| {
+			if navigator.read(cx).len() < len {
+				shell.made_way_for = None;
+			}
+		});
+		MadeWay {
+			tab,
+			len,
+			_opened: opened,
+		}
+	}
+
+	/// Shows the player in the whole window again once Back has taken away the screen that it made
+	/// way for, and forgets that screen once the user is on another tab.
+	fn return_to_player(&mut self, window: &Window, cx: &mut Context<Self>) {
+		let Some(&MadeWay { tab, len, .. }) = self.made_way_for.as_ref() else {
+			return;
+		};
+		let tabs = self.tabs.read(cx);
+		if tabs.selected() != tab {
+			self.made_way_for = None;
+			return;
+		}
+		let navigator = tabs.tabs().nth(tab).flatten();
+		if navigator.is_some_and(|navigator| navigator.read(cx).len() < len) {
+			self.made_way_for = None;
+			self.player
+				.update(cx, |player, cx| player.expand(window, cx));
+		}
+	}
+
+	fn follow(&mut self, link: &Link, window: &mut Window, cx: &mut Context<Self>) {
+		self.made_way_for = None;
 		let route = match link {
 			Link::Channel { login } => Route::Channel {
 				login: login.clone(),
@@ -212,26 +282,25 @@ impl Render for Shell {
 			.is_some_and(Route::fills_window);
 		self.player
 			.update(cx, |player, cx| player.set_covered(covers_player, cx));
-		let shows_player_alone = self.player.read(cx).fills_window();
+		let player = self.player.read(cx);
 		let signed_in = self.account.read(cx).is_some();
-		div()
+		let tabs = div().flex_1().min_h(px(0.)).child(self.tabs.clone());
+		let bar = (!covers_player).then(|| player.under(navigation_bar(selected, signed_in, cx)));
+		let shell = div()
 			.relative()
 			.flex()
 			.flex_col()
 			.size_full()
 			.bg(scheme.background)
 			.text_color(scheme.on_background)
-			.child(
-				div()
-					.flex_1()
-					.min_h(px(0.))
-					.when(shows_player_alone, Styled::invisible)
-					.child(self.tabs.clone()),
-			)
-			.child(self.player.clone())
-			.when(!covers_player && !shows_player_alone, |shell| {
-				shell.child(navigation_bar(selected, signed_in, cx))
-			})
+			.child(player.under(tabs));
+		// The player is drawn over what comes before it, and only the bar of a minimized one is
+		// between the tabs and the navigation bar.
+		if player.fills_window() {
+			shell.children(bar).child(self.player.clone())
+		} else {
+			shell.child(self.player.clone()).children(bar)
+		}
 	}
 }
 

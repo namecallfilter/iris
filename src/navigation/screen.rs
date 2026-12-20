@@ -270,6 +270,11 @@ struct Reselected;
 
 impl EventEmitter<Reselected> for Navigator<Route> {}
 
+/// What the navigator of a tab emits as a screen of the tab opens another.
+pub(super) struct Opened;
+
+impl EventEmitter<Opened> for Navigator<Route> {}
+
 /// Takes the tab of `navigator`, which the user selected again, back to its first screen, or that
 /// screen back to its top if it is on top already.
 pub(super) fn reselect(navigator: &mut Navigator<Route>, cx: &mut Context<Navigator<Route>>) {
@@ -277,6 +282,17 @@ pub(super) fn reselect(navigator: &mut Navigator<Route>, cx: &mut Context<Naviga
 		navigator.pop_to_root(cx);
 	} else {
 		cx.emit(Reselected);
+	}
+}
+
+/// Shows the screen of `route` on the stack of `navigator`: the one that the stack has already, by
+/// popping the screens over it, or else a new one on top, so that going back and forth between
+/// screens does not pile them up.
+pub(super) fn open(
+	navigator: &mut Navigator<Route>, route: Route, cx: &mut Context<Navigator<Route>>,
+) {
+	if !navigator.pop_until(|shown| *shown == route, cx) {
+		navigator.push(route, cx);
 	}
 }
 
@@ -299,7 +315,12 @@ fn to_top_when_reselected<V: 'static>(
 fn opens<T: 'static>(
 	route: impl Fn(&T) -> Route + 'static, cx: &Context<Navigator<Route>>,
 ) -> impl Fn(&T, &mut Window, &mut App) + 'static {
-	cx.listener(move |navigator, tapped: &T, _, cx| navigator.push(route(tapped), cx))
+	cx.listener(move |navigator, tapped: &T, _, cx| {
+		// Ahead of the change to the stack, so that the shell hears of the open before it sees
+		// the change.
+		cx.emit(Opened);
+		open(navigator, route(tapped), cx);
+	})
 }
 
 /// A handler that makes `change` to the stack.
