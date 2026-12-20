@@ -7,11 +7,11 @@ use gpui::components::{
 use gpui::material_symbols::{CHECK_CIRCLE, CLOSE, EMOJI_EVENTS, EXPAND_LESS, EXPAND_MORE};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, ReadGlobal, SharedString, Svg,
-	Window, div, px, relative, transparent_black,
+	AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, ReadGlobal, SharedString, Svg,
+	Window, black, div, px, relative, transparent_black,
 };
 
-use crate::ui::{color_scheme, radius, spacing};
+use crate::ui::{color_scheme, highlight_card, radius, spacing};
 
 pub(super) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -50,8 +50,7 @@ impl RenderOnce for EventCard {
 					.min_w_0()
 					.child(
 						div()
-							.type_style(typography.title_medium)
-							.font_weight(FontWeight::BOLD)
+							.type_style(typography.title_small)
 							.accessibility(|title| title.role(Role::Heading))
 							.line_clamp(2)
 							.child(self.title),
@@ -74,29 +73,17 @@ impl RenderOnce for EventCard {
 		let time_left = self.time_left.map(|part| {
 			LinearWavyProgressIndicator::determinate("time-left", "Time left", part).w_full()
 		});
-		div()
-			.id(kind)
+		highlight_card(kind, &scheme)
 			.flex()
 			.flex_col()
 			.gap(spacing::SM)
-			.w_full()
 			.pl(spacing::LG)
 			.pr(spacing::XS)
-			.pt(spacing::SM)
-			.pb(spacing::LG)
-			.rounded(radius::LG)
-			.bg(scheme.surface_container_low)
-			.text_color(scheme.on_surface)
+			.pt(spacing::XS)
+			.pb(spacing::MD)
 			.child(heading)
-			.child(
-				div()
-					.flex()
-					.flex_col()
-					.gap(spacing::MD)
-					.pr(spacing::MD)
-					.children(time_left)
-					.children(self.body),
-			)
+			.children(self.body.map(|body| div().pr(spacing::MD).child(body)))
+			.children(time_left.map(|time_left| div().pr(spacing::MD).child(time_left)))
 	}
 }
 
@@ -109,6 +96,8 @@ pub(super) struct OptionRow {
 	/// How many are for it, in words.
 	pub detail: SharedString,
 	pub color: Hsla,
+	/// Its number among the outcomes of a prediction, on a badge in its color.
+	pub number: Option<usize>,
 	/// Whether the user voted for it or spent points on it.
 	pub is_own: bool,
 	pub has_won: bool,
@@ -145,6 +134,7 @@ impl RenderOnce for OptionRow {
 			can_choose
 				.then(|| RadioButton::new("choice", title.clone(), is_selected).into_any_element())
 		};
+		let badge = self.number.map(|number| badge(number, color, cx));
 		let result = if self.has_won { ", the winner" } else { "" };
 		let state = format!("{percent}, {detail}{result}");
 		let bar = div()
@@ -161,6 +151,7 @@ impl RenderOnce for OptionRow {
 			.min_h(px(48.))
 			.px(spacing::MD)
 			.py(spacing::XS)
+			.children(badge)
 			.children(mark)
 			.child(
 				div()
@@ -190,8 +181,8 @@ impl RenderOnce for OptionRow {
 			.relative()
 			.w_full()
 			.overflow_hidden()
-			.rounded(radius::MD)
-			.bg(scheme.surface_container)
+			.rounded(radius::SM)
+			.bg(scheme.surface_container_high)
 			.border_2()
 			.border_color(if is_selected {
 				color
@@ -213,6 +204,23 @@ impl RenderOnce for OptionRow {
 					.on_click(on_click)
 			})
 	}
+}
+
+/// The `number` of an outcome of a prediction, in its `color`, which is a light one.
+fn badge(number: usize, color: Hsla, cx: &App) -> Div {
+	div()
+		.flex_none()
+		.flex()
+		.items_center()
+		.justify_center()
+		.size(px(24.))
+		.rounded(radius::PILL)
+		.bg(color)
+		.type_style(Theme::global(cx).typography.label_medium)
+		.font_weight(FontWeight::BOLD)
+		.text_color(black())
+		.accessibility(Accessibility::hidden)
+		.child(number.to_string())
 }
 
 fn marked(icon: Svg, color: Hsla) -> AnyElement {

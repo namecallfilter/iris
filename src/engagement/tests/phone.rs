@@ -18,8 +18,8 @@ use crate::settings::{ChatPreferences, PreferencesStore};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// A phone that shows every view of the module for one controller, and the Twitch that it talks
-/// to.
+/// A phone that shows every card and view of the module for one controller, one under the other,
+/// and the Twitch that it talks to.
 pub struct Phone {
 	pub screen: Screen,
 	pub client: TwitchClient,
@@ -69,10 +69,13 @@ impl Phone {
 			|_| shown,
 			move |views, window, cx| {
 				let views = views.get_or_init(|| Views::new(used.clone(), window, cx));
+				let poll = views.poll.update(cx, |card, cx| card.highlight(window, cx));
+				let prediction = (views.prediction).update(cx, |card, cx| card.highlight(cx));
+				let milestone = (views.milestone).update(cx, |card, cx| card.highlight(window, cx));
+				let cards = [poll, prediction, milestone].into_iter().flatten();
 				div()
-					.child(views.poll.clone())
+					.children(cards.map(|highlight| highlight.card))
 					.child(views.prediction.clone())
-					.child(views.milestone.clone())
 					.child(views.bonus.clone())
 			},
 		);

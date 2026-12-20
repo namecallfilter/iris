@@ -215,6 +215,7 @@ pub(super) fn outcome_rows(
 			percent: percent(outcome.total_points, total),
 			detail: format!("{} points", grouped(outcome.total_points)).into(),
 			color: outcome_color(&outcome.color).into(),
+			number: Some(at + 1),
 			is_own: own == Some(&outcome.id),
 			has_won: winner == Some(&outcome.id),
 			is_selected: false,

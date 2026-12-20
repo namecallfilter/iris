@@ -1,5 +1,6 @@
+use gpui::material_symbols::HOW_TO_VOTE;
 use gpui::prelude::*;
-use gpui::{AnyElement, Empty, Entity, SharedString, Window, div};
+use gpui::{AnyElement, Entity, SharedString, Window, div};
 use jiff::Timestamp;
 
 use super::EngagementController;
@@ -7,10 +8,10 @@ use super::format::percent;
 use super::parts::{ErrorText, EventCard, Note, OptionRow, action};
 use super::polls::{Polls, Voting, chosen, is_open, time_frame};
 use crate::api::Poll;
-use crate::ui::{color_scheme, grouped, spacing};
+use crate::ui::{Highlight, color_scheme, grouped, spacing};
 
-/// The poll of the channel, in which the user can vote. It shows the result for a while once the
-/// poll has ended.
+/// The poll of the channel, in which the user can vote, as a card in the deck above the chat. It
+/// shows the result for a while once the poll has ended.
 #[derive(Debug)]
 pub struct PollCard {
 	controller: Entity<EngagementController>,
@@ -28,6 +29,49 @@ impl PollCard {
 			selected: None,
 			minimized: None,
 		}
+	}
+
+	/// The card of the poll that is shown, if there is one, for the deck above the chat.
+	pub fn highlight(&self, window: &Window, cx: &Context<Self>) -> Option<Highlight> {
+		let now = Timestamp::now();
+		let watched = self.controller.read(cx).watched()?;
+		let poll = watched.polls.shown(now)?;
+		let is_minimized = self.minimized.as_ref() == Some(&poll.id);
+		let body = if is_minimized {
+			None
+		} else {
+			self.body(poll, now, window, cx)
+		};
+		let frame = time_frame(poll);
+		let is_open = is_open(poll, now);
+		let status: SharedString = if is_open {
+			format!("{} · {}", frame.countdown(now), votes(poll.votes)).into()
+		} else {
+			format!("Poll ended · {}", votes(poll.votes)).into()
+		};
+		let id = poll.id.clone();
+		let card = EventCard {
+			kind: "poll",
+			title: poll.title.clone().into(),
+			status: status.clone(),
+			time_left: is_open.then(|| frame.part_left(now)),
+			on_minimize: Box::new(cx.listener(move |this, _, _, cx| {
+				this.minimized = (!is_minimized).then(|| id.clone());
+				cx.notify();
+			})),
+			on_close: Box::new(cx.listener(|this, _, _, cx| {
+				(this.controller).update(cx, EngagementController::dismiss_poll);
+			})),
+			body: body.map(IntoElement::into_any_element),
+		};
+		Some(Highlight {
+			key: format!("poll-{}", poll.id).into(),
+			since: Some(poll.started_at),
+			icon: HOW_TO_VOTE,
+			title: poll.title.clone().into(),
+			detail: status.into_any_element(),
+			card: card.into_any_element(),
+		})
 	}
 
 	fn body(
@@ -52,6 +96,7 @@ impl PollCard {
 				percent: percent(choice.votes, poll.votes),
 				detail: votes(choice.votes),
 				color: color.into(),
+				number: None,
 				is_own: chosen.contains(&choice.id),
 				has_won: !is_open && choice.votes > 0 && Some(choice.votes) == most_votes,
 				is_selected: selected == Some(&choice.id),
@@ -76,44 +121,6 @@ impl PollCard {
 					div().flex().justify_end().child(vote)
 				})),
 		)
-	}
-}
-
-impl Render for PollCard {
-	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let now = Timestamp::now();
-		let watched = self.controller.read(cx).watched();
-		let Some(poll) = watched.and_then(|watched| watched.polls.shown(now)) else {
-			return Empty.into_any_element();
-		};
-		let is_minimized = self.minimized.as_ref() == Some(&poll.id);
-		let body = if is_minimized {
-			None
-		} else {
-			self.body(poll, now, window, cx)
-		};
-		let frame = time_frame(poll);
-		let is_open = is_open(poll, now);
-		let id = poll.id.clone();
-		EventCard {
-			kind: "poll",
-			title: poll.title.clone().into(),
-			status: if is_open {
-				format!("{} · {}", frame.countdown(now), votes(poll.votes)).into()
-			} else {
-				format!("Poll ended · {}", votes(poll.votes)).into()
-			},
-			time_left: is_open.then(|| frame.part_left(now)),
-			on_minimize: Box::new(cx.listener(move |this, _, _, cx| {
-				this.minimized = (!is_minimized).then(|| id.clone());
-				cx.notify();
-			})),
-			on_close: Box::new(cx.listener(|this, _, _, cx| {
-				(this.controller).update(cx, EngagementController::dismiss_poll);
-			})),
-			body: body.map(IntoElement::into_any_element),
-		}
-		.into_any_element()
 	}
 }
 
