@@ -121,6 +121,16 @@ fn a_gift_from_twitch_s_anonymous_account_is_anonymous() {
 }
 
 #[test]
+fn a_notice_twitch_says_nothing_about_stands_out_with_only_its_message() {
+	let mut room = Room::signed_in();
+	let line = "@id=1;msg-id=resub;user-id=5;login=bob;display-name=Bob;tmi-sent-ts=1000 \
+		:tmi.twitch.tv USERNOTICE #channel :still here\r\n";
+	wait(room.irc.send(line));
+	room.screen.until(|screen| screen.says("Bob: still here"));
+	assert_eq!(marks(&room, "Bob: still here").0, Vec::<String>::new());
+}
+
+#[test]
 fn a_first_or_highlighted_message_says_so_above_it() {
 	let mut room = Room::signed_in();
 	room.send_line("1", "display-name=Bob;first-msg=1", "hello");

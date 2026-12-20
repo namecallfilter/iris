@@ -256,8 +256,10 @@ impl MessageLook<'_> {
 				return content;
 			}
 			MessageKind::Notice(notice) => {
-				let icon = notice_icon(&notice.kind);
-				content.push(self.notice(icon, &user_notice(notice), message));
+				let text = user_notice(notice);
+				if !text.is_empty() {
+					content.push(self.notice(notice_icon(&notice.kind), &text, message));
+				}
 				if message.body.text().is_empty() {
 					return content;
 				}
