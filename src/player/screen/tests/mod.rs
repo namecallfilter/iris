@@ -196,6 +196,10 @@ fn the_handle_of_the_chat_beside_a_turned_video_takes_no_room_and_lights_up_whil
 		phone.area(drawer).holds(handle),
 		"a touch reaches all of the handle"
 	);
+	assert!(
+		phone.host.app.view(handle_node).is(PropId::Clickable),
+		"Android presses the handle as the finger holds it"
+	);
 	let sources = phone.screen().sources.values();
 	assert!(
 		sources
