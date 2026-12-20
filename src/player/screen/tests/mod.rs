@@ -768,8 +768,14 @@ fn the_channel_and_the_category_open_under_a_minimized_player() {
 
 #[test]
 fn a_linked_video_shows_whose_it_is_once_twitch_says() {
-	let mut phone = Phone::with_twitch(|request| {
-		let details = json!({"video": {
+	let (answer, answered) = mpsc::channel::<()>();
+	let mut phone = Phone::with_twitch(move |request| {
+		if operation(request) != "VideoDetails" {
+			return None;
+		}
+		// Twitch answers once the test lets it.
+		let _ = answered.recv();
+		Some(Reply::data(&json!({"video": {
 			"id": "123",
 			"title": "Chess yesterday",
 			"owner": {
@@ -780,11 +786,11 @@ fn a_linked_video_shows_whose_it_is_once_twitch_says() {
 				"profileImageURL": null,
 			},
 			"game": {"id": "chess", "displayName": "Chess"},
-		}});
-		(request.body["operationName"] == "VideoDetails").then(|| Reply::data(&details))
+		}})))
 	});
 	phone.watch(Show::linked_video("123"));
 	assert!(phone.says("Video 123"));
+	drop(answer);
 	phone.until_says("Chess yesterday");
 	assert!(phone.says("Channel"));
 	phone.until("the replay's opening", |phone| {
