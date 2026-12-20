@@ -284,7 +284,7 @@ class AppTest {
 			enterProxy("http://two.example:8080")
 			awaitGone(By.text("Save"))
 			scroll(Direction.DOWN)
-			assertEquals(listOf("one.example:8080", "two.example:8080"), proxies())
+			awaitProxies("one.example:8080", "two.example:8080")
 
 			// The handle lifts its row as the finger goes down on it, so a swipe from it, with no long press as
 			// `UiDevice.drag` makes, moves the row rather than scrolling the list.
@@ -452,10 +452,13 @@ class AppTest {
 	}
 
 	/** The addresses in the list of proxies, from the top. */
-	private fun proxies() = device.findObjects(By.text(Pattern.compile("\\w+\\.example:8080"))).sortedBy { it.visibleBounds.top }.map { it.text }
+	private fun proxies() = device.findObjects(By.text(Pattern.compile("\\w+\\.example:8080")))
+		.map { it.visibleBounds.top to it.text }
+		.sortedBy { it.first }
+		.map { it.second }
 
 	private fun awaitProxies(vararg addresses: String) =
-		assertTrue("the proxies are ${addresses.toList()}", device.wait({ proxies() == addresses.toList() }, TIMEOUT))
+		awaitThat("the proxies are ${addresses.toList()}") { proxies() == addresses.toList() }
 
 	/** Moves the proxy at `address` with the action labelled `move` of the view around it that accessibility services are offered it on. */
 	private fun moveWithAccessibility(address: String, move: String) {
@@ -505,9 +508,14 @@ class AppTest {
 	private fun awaitTitle(tag: String, title: String) = await(By.res(tag).hasDescendant(By.text(title)))
 
 	// The last move of a swipe can be a few pixels back, and the header goes with it, so it need not be just where it was `shown`.
-	private fun awaitHeader(tag: String, shown: Rect, inSight: Boolean) = assertTrue(
-		"$tag is ${if (inSight) "in" else "out of"} sight",
-		device.wait({ (it.findObject(By.res(tag))?.visibleBounds?.bottom ?: 0) > shown.centerY() == inSight }, TIMEOUT),
+	private fun awaitHeader(tag: String, shown: Rect, inSight: Boolean) = awaitThat("$tag is ${if (inSight) "in" else "out of"} sight") {
+		(device.findObject(By.res(tag))?.visibleBounds?.bottom ?: 0) > shown.centerY() == inSight
+	}
+
+	// The host can replace a view between its being found and read while the screen settles, which would otherwise end `UiDevice.wait`.
+	private fun awaitThat(message: String, condition: () -> Boolean) = assertTrue(
+		message,
+		device.wait({ try { condition() } catch (stale: StaleObjectException) { false } }, TIMEOUT),
 	)
 
 	private fun awaitGone(tag: String) = awaitGone(By.res(tag))
