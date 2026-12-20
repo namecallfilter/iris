@@ -75,7 +75,7 @@ fn plays_a_live_stream() {
 	assert_eq!(player["playing"], true);
 	assert_eq!(
 		player["audio"],
-		json!({"focus": true, "pause_when_noisy": true}),
+		json!({"focus": true, "pause_when_noisy": true, "content_type": null, "usage": null}),
 		"it gives way to calls and pauses as the headphones go"
 	);
 	assert_eq!(player["id3_emsg_schemes"], json!(["urn:twitch:id3"]));
@@ -354,7 +354,7 @@ fn offers_the_qualities_that_the_phone_can_play() {
 		frame_rate: Some(60),
 	};
 	phone.host.emit(
-		"video_tracks",
+		"tracks",
 		&json!([
 			track("main:0", HD, true),
 			track("main:1", uhd, false),
@@ -364,9 +364,11 @@ fn offers_the_qualities_that_the_phone_can_play() {
 		]),
 	);
 	assert_eq!(phone.read(PlayerController::qualities), [FULL_HD, HD]);
+	assert_eq!(phone.host.stream("tracks").unwrap()["kind"], "video");
+	let call = &phone.host.calls("select_track")[0];
 	assert_eq!(
-		phone.host.calls("select_video")[0]["selection"],
-		json!({"track": "main:0"})
+		(&call["kind"], &call["selection"]),
+		(&json!("video"), &json!({"track": "main:0"}))
 	);
 	phone.host.take_calls();
 
@@ -377,7 +379,7 @@ fn offers_the_qualities_that_the_phone_can_play() {
 	] {
 		phone.select(quality);
 		phone.select(quality);
-		let calls = phone.host.calls("select_video");
+		let calls = phone.host.calls("select_track");
 		assert_eq!(calls.len(), 1);
 		assert_eq!(calls[0]["selection"], selection);
 		assert_eq!(phone.read(PlayerController::quality), quality);
@@ -389,7 +391,7 @@ fn offers_the_qualities_that_the_phone_can_play() {
 fn the_quality_stays_for_the_next_program_that_has_it() {
 	let mut phone = Phone::watching("chess");
 	phone.host.emit(
-		"video_tracks",
+		"tracks",
 		&json!([track("main:0", HD, true), track("main:1", FULL_HD, true)]),
 	);
 	let fixed = QualitySelection::Fixed(FULL_HD);
@@ -399,7 +401,7 @@ fn the_quality_stays_for_the_next_program_that_has_it() {
 	assert_eq!(phone.read(PlayerController::quality), fixed);
 	phone
 		.host
-		.emit("video_tracks", &json!([track("main:0", HD, true)]));
+		.emit("tracks", &json!([track("main:0", HD, true)]));
 	assert_eq!(
 		phone.read(PlayerController::quality),
 		QualitySelection::Auto
@@ -409,9 +411,9 @@ fn the_quality_stays_for_the_next_program_that_has_it() {
 	phone.watch(live("chess"));
 	phone
 		.host
-		.emit("video_tracks", &json!([track("main:0", FULL_HD, true)]));
+		.emit("tracks", &json!([track("main:0", FULL_HD, true)]));
 	assert_eq!(phone.read(PlayerController::quality), fixed);
-	assert_eq!(phone.host.take_calls(), ["select_video"]);
+	assert_eq!(phone.host.take_calls(), ["select_track"]);
 }
 
 #[test]

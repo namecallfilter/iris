@@ -54,7 +54,7 @@ impl Render for LoginOfferScreen {
 			.gap(spacing::MD)
 			.py(spacing::XXL)
 			.text_center()
-			.child(TintedIcon::primary(FAVORITE.filled()))
+			.child(TintedIcon::primary(FAVORITE.svg_filled()))
 			.child(
 				div()
 					.test_tag("login-offer-title")

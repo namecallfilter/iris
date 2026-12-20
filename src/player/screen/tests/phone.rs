@@ -381,10 +381,9 @@ impl Phone {
 }
 
 fn environment(width: Pixels, height: Pixels) -> Environment {
-	Environment {
-		viewport_size: size(width, height),
-		..Environment::default()
-	}
+	let mut environment = Environment::default();
+	environment.viewport_size = size(width, height);
+	environment
 }
 
 fn channel() -> StreamChannel {

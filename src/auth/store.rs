@@ -2,7 +2,7 @@ use std::fmt::{self, Debug, Formatter};
 
 use gpui::android::{AppExt, ToastDuration};
 use gpui::{Context, EventEmitter, Subscription, Task, TaskExt};
-use gpui_android_webview::clear_browsing_data;
+use gpui_android_webview::{BrowsingData, clear_browsing_data};
 
 use super::integrity::Integrity;
 use super::{IntegrityGranted, SavedSession};
@@ -95,8 +95,11 @@ impl AuthStore {
 		SavedSession::forget(cx);
 		// The task runs after that of the integrity page, which closes the page as it is dropped.
 		// An open page could set cookies again.
-		cx.spawn(async move |_, cx| cx.update(|cx| clear_browsing_data(cx)).await)
-			.detach_and_log_err(cx);
+		cx.spawn(async move |_, cx| {
+			cx.update(|cx| clear_browsing_data(cx, BrowsingData::ALL))
+				.await
+		})
+		.detach_and_log_err(cx);
 		Self::changed(cx);
 	}
 

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use gpui::WindowOptions;
 use gpui::android::{Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
 use gpui::components::Theme;
-use gpui::{WindowOptions, px, size};
 use gpui_android_wire::{NodeKind, ValueSource};
 use serde_json::json;
 
@@ -15,7 +15,7 @@ use crate::chat::ChatConnector;
 use crate::chat::mock_twitch::MockTwitch;
 use crate::chat::test_room::quiet_channel;
 use crate::following::tests as following;
-use crate::ui::tests::screen::Screen;
+use crate::ui::tests::screen::{Screen, phone_screen};
 use crate::ui::theme;
 
 /// The shell on a phone that has room for every row of a list, whose client sends its requests to
@@ -746,10 +746,7 @@ fn signing_in_and_out_reaches_every_screen() {
 
 #[test]
 fn a_channel_s_snackbar_shows_above_the_navigation_bar() {
-	let phone = Environment {
-		viewport_size: size(px(412.), px(915.)),
-		..Environment::default()
-	};
+	let phone = phone_screen(412., 915., 1.);
 	let message = "Could not follow the channel. Twitch answered with an error.";
 	let mut launched = Launched::new();
 	launched.turn(&phone);
@@ -768,13 +765,8 @@ fn a_channel_s_snackbar_shows_above_the_navigation_bar() {
 
 #[test]
 fn each_screen_has_room_for_large_text() {
-	let phone = |width, height, font_scale| Environment {
-		viewport_size: size(px(width), px(height)),
-		font_scale,
-		..Environment::default()
-	};
 	// The largest font scale on a phone as wide as most, and a large one on a small phone.
-	let phones = [phone(412., 915., 2.), phone(360., 640., 1.5)];
+	let phones = [phone_screen(412., 915., 2.), phone_screen(360., 640., 1.5)];
 	let mut misfits = Vec::new();
 	let mut check = |launched: &mut Launched, screen: &str| {
 		for phone in &phones {

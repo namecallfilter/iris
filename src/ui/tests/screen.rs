@@ -5,22 +5,35 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use std::{iter, mem, thread};
 
-use gpui::android::{
-	Environment, HostRequest, NodeId, Role, Settled, SystemBarIcons, TestApp, ValueId,
-};
+use gpui::android::{Environment, HostRequest, NodeId, Role, Settled, TestApp, ValueId};
 use gpui::components::Theme;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions};
+use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions, px, size};
 use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_android_wire::{
 	AttachmentId, Axis, Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop,
-	PropChange, PropId, Toggled, ValueSource,
+	PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
 };
 
 use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
 use crate::ui::theme;
 
 type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// A host's view in `appearance`, as [`Environment::default`] has it otherwise.
+pub fn appearing(appearance: WindowAppearance) -> Environment {
+	let mut environment = Environment::default();
+	environment.appearance = appearance;
+	environment
+}
+
+/// A phone's screen, `width` by `height`, with its text at `font_scale` times its own size.
+pub fn phone_screen(width: f32, height: f32, font_scale: f32) -> Environment {
+	let mut environment = Environment::default();
+	environment.viewport_size = size(px(width), px(height));
+	environment.font_scale = font_scale;
+	environment
+}
 
 struct Scene(Draw);
 
@@ -335,10 +348,7 @@ impl Screen {
 		draw: impl Fn(&S, &mut Window, &mut App) -> E + 'static,
 	) -> Self {
 		let mut app = TestApp::new();
-		app.environment_changed(Environment {
-			appearance,
-			..Environment::default()
-		});
+		app.environment_changed(appearing(appearance));
 		app.update(|cx| {
 			Theme::set(theme(), cx);
 			let state = init(cx);

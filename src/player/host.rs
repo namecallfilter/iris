@@ -98,11 +98,7 @@ impl Presenter {
 		};
 		let position = told.position + moved;
 		position.abs_diff(session.position) < POSITION_TOLERANCE
-			&& *told
-				== MediaSession {
-					position: told.position,
-					..session.clone()
-				}
+			&& *told == session.clone().with_position(told.position)
 	}
 }
 
@@ -120,10 +116,7 @@ pub(super) fn picture_in_picture(video: Option<Bounds<Pixels>>) -> PictureInPict
 		);
 		Bounds::centered_at(video.center(), picture)
 	};
-	PictureInPicture {
-		aspect_ratio: PICTURE_RATIO,
-		source_rect_hint: video.map(picture),
-	}
+	PictureInPicture::new(PICTURE_RATIO).with_source_rect_hint(video.map(picture))
 }
 
 pub(super) fn enter_picture_in_picture(picture: PictureInPicture, cx: &App) {

@@ -49,7 +49,7 @@ pub fn pin_banner(
 				.flex_1()
 				.min_w(px(0.))
 				.py(spacing::SM)
-				.child(look.marked(PUSH_PIN.filled(), look.label(&title)))
+				.child(look.marked(PUSH_PIN.svg_filled(), look.label(&title)))
 				.child(content),
 		)
 		.child(IconButton::standard("toggle-pin", label, icon.svg()).on_click(on_toggle))

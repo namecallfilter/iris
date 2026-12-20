@@ -117,19 +117,17 @@ pub fn open(twitch: TwitchClient, cx: &App) -> Task<Result<WindowHandle<IrisApp>
 #[cfg(test)]
 mod tests {
 	use gpui::WindowAppearance;
-	use gpui::android::{Environment, HostEvent, HostRequest, SystemBarIcons, TestApp};
-	use gpui_android_wire::{Batch, Op, Prop, PropChange};
+	use gpui::android::{HostEvent, HostRequest, TestApp};
+	use gpui_android_wire::{Batch, Op, Prop, PropChange, SystemBarIcons};
 	use serde_json::json;
 
 	use super::*;
+	use crate::ui::tests::screen::appearing;
 
 	/// Launches the app on a phone in `appearance` that keeps `preferences`.
 	fn launch(appearance: WindowAppearance, preferences: Option<&str>) -> TestApp {
 		let mut app = TestApp::new();
-		app.environment_changed(Environment {
-			appearance,
-			..Environment::default()
-		});
+		app.environment_changed(appearing(appearance));
 		let twitch = TwitchClient::with_endpoint("http://127.0.0.1:0").unwrap();
 		let opened = app.update(|cx| open(twitch, cx));
 		for request in app.take_host_requests() {
@@ -186,10 +184,7 @@ mod tests {
 			system_bar_icons(&mut app),
 			Some((SystemBarIcons::Dark, SystemBarIcons::Dark))
 		);
-		app.environment_changed(Environment {
-			appearance: WindowAppearance::Dark,
-			..Environment::default()
-		});
+		app.environment_changed(appearing(WindowAppearance::Dark));
 		assert_eq!(
 			system_bar_icons(&mut app),
 			Some((SystemBarIcons::Light, SystemBarIcons::Light))

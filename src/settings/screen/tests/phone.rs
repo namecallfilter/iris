@@ -1,15 +1,13 @@
 use std::collections::HashMap;
 
-use gpui::android::{
-	DragEnded, Environment, HostEvent, HostRequest, NodeId, Role, TestApp, ValueId,
-};
+use gpui::android::{DragEnded, HostEvent, HostRequest, NodeId, Role, TestApp, ValueId};
 use gpui::{TaskExt, WindowAppearance};
 use gpui_android_wire::{NodeKind, PropId};
 use serde_json::{Value, json};
 
 use crate::api::TwitchClient;
 use crate::settings::Preferences;
-use crate::ui::tests::screen::{Screen, View};
+use crate::ui::tests::screen::{Screen, View, appearing};
 
 /// A phone with the app open on its Settings tab, which has room for all of it.
 pub struct Phone {
@@ -93,10 +91,7 @@ impl Phone {
 	}
 
 	pub fn turn(&mut self, appearance: WindowAppearance) {
-		self.screen.app.environment_changed(Environment {
-			appearance,
-			..Environment::default()
-		});
+		self.screen.app.environment_changed(appearing(appearance));
 		self.settle();
 	}
 

@@ -5,9 +5,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::android::{Environment, Role};
+use gpui::android::Role;
 use gpui::prelude::*;
-use gpui::{App, Entity, WindowAppearance, px, size};
+use gpui::{App, Entity, WindowAppearance};
 use gpui_android_wire::{Batch, NodeKind, Op, PropId};
 use serde_json::{Value, json};
 
@@ -16,7 +16,7 @@ use super::feed_list::LANE_GAP;
 use super::{BrowseCallbacks, BrowseScreen, CategoryStreamsScreen, SearchScreen};
 use crate::api::TwitchClient;
 use crate::settings::{BrowsePreferences, Preferences, PreferencesStore};
-use crate::ui::tests::screen::Screen;
+use crate::ui::tests::screen::{Screen, phone_screen};
 use crate::ui::{BrowseCategory, StreamSort, spacing};
 
 /// Stands for the version of a list after its last splice.
@@ -346,10 +346,7 @@ fn the_tiles_of_a_grid_are_as_wide_as_each_other_and_line_up_with_what_spans_its
 	phone.wait_for("1");
 	phone.look_at(0..5);
 	let width = 412.;
-	let screen = Environment {
-		viewport_size: size(px(width), px(915.)),
-		..Environment::default()
-	};
+	let screen = phone_screen(width, 915., 1.);
 	let tiles = ["1", "2", "3"].map(|name| {
 		let tile = phone.screen.taps(name).unwrap();
 		phone.screen.area(&screen, tile)
@@ -768,11 +765,7 @@ fn what_is_under_the_search_bar_starts_as_far_below_it_as_its_text_makes_it_tall
 	let header = phone.screen.only(|view| view.is(PropId::TrackedFrame));
 	let hint = (phone.screen).only(|view| view.text == "Find channels and categories on Twitch.");
 	let gaps = [1., 2.].map(|font_scale| {
-		let screen = Environment {
-			viewport_size: size(px(412.), px(915.)),
-			font_scale,
-			..Environment::default()
-		};
+		let screen = phone_screen(412., 915., font_scale);
 		let header = phone.screen.area(&screen, header);
 		phone.screen.area(&screen, hint).top - header.bottom
 	});

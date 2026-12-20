@@ -19,7 +19,7 @@ import io.github.namecallfilter.gpui.video.VideoPlugin
 class PlayerPlugin : GpuiPlugin {
 	override fun register(context: Context) {
 		Log.setLogger(RedactingLogger)
-		VideoPlugin.playerBuilder = ::playerBuilder
+		VideoPlugin.playerBuilder = { context, _ -> playerBuilder(context) }
 		VideoPlugin.dataSourceFactory = { ResolvingDataSource.Factory(DefaultDataSource.Factory(context), ::withoutPrefetchMark) }
 		GpuiHost.registerStream("io.github.namecallfilter.iris.audio_playback") {
 			AudioPlaybackService.run(context, checkNotNull(GpuiHost.mediaSessionToken) { "the app has no media session" })

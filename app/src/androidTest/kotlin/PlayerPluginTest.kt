@@ -46,8 +46,9 @@ class PlayerPluginTest {
 				val ended = CompletableFuture<Long>()
 				lateinit var player: Player
 				instrumentation.runOnMainSync {
-					val dataSources = checkNotNull(VideoPlugin.dataSourceFactory).invoke(MediaContext(1, uri))
-					player = VideoPlugin.playerBuilder(instrumentation.targetContext)
+					val media = MediaContext(1, uri)
+					val dataSources = checkNotNull(VideoPlugin.dataSourceFactory).invoke(media)
+					player = VideoPlugin.playerBuilder(instrumentation.targetContext, media)
 						.setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
 						.build()
 					player.addListener(object : Player.Listener {
