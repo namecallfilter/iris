@@ -161,9 +161,9 @@ impl<L: Listing> Feed<L> {
 		self.loading.is_some()
 	}
 
-	/// The item that the row `row` of those of the items shows.
-	pub fn item(&self, row: usize) -> &L::Item {
-		&self.items[row]
+	/// The item that the row `row` of those of the items shows, if there is one.
+	pub fn item(&self, row: usize) -> Option<&L::Item> {
+		self.items.get(row)
 	}
 
 	/// Puts `listing`, which has yet to [load](Self::load), in place of what the feed shows and of
