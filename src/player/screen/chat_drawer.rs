@@ -4,16 +4,20 @@ use gpui::android::{
 	AccessibleElement, Bound, Drag, DragEnded, DrivenElement, DrivenValue, KeyboardAvoidingElement,
 	RangeAction, Role, SafeAreaElement, Sides,
 };
+use gpui::components::Theme;
 use gpui::prelude::*;
-use gpui::{Axis, Div, Entity, Pixels, Stateful, Subscription, Window, div, px};
+use gpui::{Axis, Div, Entity, Pixels, ReadGlobal, Stateful, Subscription, Window, div, px};
 
 use super::chat_side::ChatSide;
 use crate::settings::PreferencesStore;
-use crate::ui::{color_scheme, radius};
+use crate::ui::color_scheme;
 
 /// The room that the video keeps, if the window has it.
 const VIDEO_MIN: Pixels = px(320.);
+/// How wide the handle is, as far over the video as over the chat.
 const HANDLE: Pixels = px(24.);
+/// How wide the line is that the handle shows at the edge while the finger holds it.
+const EDGE: Pixels = px(2.);
 /// How far a step of an accessibility service moves the handle.
 const STEP: f32 = 24.;
 
@@ -24,6 +28,9 @@ pub(super) struct ChatDrawer {
 	chat: Option<Entity<ChatSide>>,
 	/// How wide the chat is, in dp, which the finger moves.
 	width: Entity<DrivenValue>,
+	/// How far the line at the edge is shown, which is all the way while the finger holds the
+	/// handle.
+	held: Entity<DrivenValue>,
 	/// The window's width, and the part of it that the user chose, that `width` was last put for.
 	fitted: (Pixels, Option<f32>),
 	_subscriptions: [Subscription; 2],
@@ -32,6 +39,10 @@ pub(super) struct ChatDrawer {
 impl ChatDrawer {
 	pub fn new(preferences: Entity<PreferencesStore>, cx: &mut Context<Self>) -> Self {
 		let width = cx.new(|cx| DrivenValue::free(0., cx));
+		let held = cx.new(|cx| {
+			let fade = Theme::global(cx).motion.fast_effects;
+			DrivenValue::pressed(fade, fade, cx)
+		});
 		Self {
 			chat: None,
 			fitted: (px(0.), None),
@@ -43,6 +54,7 @@ impl ChatDrawer {
 			],
 			preferences,
 			width,
+			held,
 		}
 	}
 
@@ -90,18 +102,19 @@ impl ChatDrawer {
 		div()
 			.id("chat-handle")
 			.test_tag("chat-handle")
+			.absolute()
+			.top_0()
+			.bottom_0()
+			.left_0()
 			.flex()
-			.flex_none()
-			.items_center()
 			.justify_center()
 			.w(HANDLE)
-			.h_full()
-			.bg(scheme.surface_container)
 			.when(least < most, |handle| {
-				let drag = Drag::new(Axis::Horizontal, &self.width);
-				handle
-					.drag(drag.bounds(range.clone()).travel(least - most))
-					.on_range_action(asked)
+				let drag = Drag::new(Axis::Horizontal, &self.width)
+					.bounds(range.clone())
+					.travel(least - most)
+					.presses(&self.held);
+				handle.presses(&self.held).drag(drag).on_range_action(asked)
 			})
 			.accessibility(|handle| {
 				handle
@@ -112,10 +125,10 @@ impl ChatDrawer {
 			})
 			.child(
 				div()
-					.w(px(4.))
-					.h(px(48.))
-					.rounded(radius::PILL)
-					.bg(scheme.outline),
+					.w(EDGE)
+					.h_full()
+					.bg(scheme.primary)
+					.bind(&self.held, Bound::opacity([(0., 0.), (1., 1.)])),
 			)
 	}
 }
@@ -149,14 +162,17 @@ impl Render for ChatDrawer {
 		} else {
 			drawer.w(most)
 		};
+		// Android gives a view no touch outside its parent, so the drawer reaches under the half of
+		// the handle that is over the video, without taking that room from the video.
 		div()
+			.relative()
 			.flex()
 			.flex_none()
 			.h_full()
-			.bg(color_scheme(window, cx).background)
-			.child(self.handle(window, cx))
+			.ml(-HANDLE / 2.)
+			.pl(HANDLE / 2.)
 			.child(
-				drawer.child(
+				drawer.bg(color_scheme(window, cx).background).child(
 					div()
 						.size_full()
 						.safe_area_padding_at(Sides::RIGHT | Sides::TOP | Sides::BOTTOM)
@@ -164,6 +180,7 @@ impl Render for ChatDrawer {
 						.children(self.chat.clone()),
 				),
 			)
+			.child(self.handle(window, cx))
 	}
 }
 

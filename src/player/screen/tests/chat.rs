@@ -318,6 +318,31 @@ fn the_chat_can_have_the_screen_while_the_video_waits() {
 }
 
 #[test]
+fn holding_the_title_over_the_chat_alone_shows_it_whole_for_a_moment() {
+	let mut phone = Phone::watching_stream();
+	let _irc = phone.join_chat();
+	phone.tap("Chat options");
+	phone.tap("Chat only");
+	let titles = |phone: &Phone| {
+		phone
+			.host
+			.app
+			.all(|view| view.text == "Chess all day")
+			.len()
+	};
+	let shown = titles(&phone);
+	let title = phone.tagged("chat-only-title").unwrap();
+	let held = phone.host.app.parent(title);
+	phone.screen().app.long_press(held, 0., 0.);
+	phone.sync();
+	assert_eq!(titles(&phone), shown + 1, "the tooltip has the whole title");
+	assert_eq!(phone.take_events(), [], "the channel is not opened");
+	phone.until("the tooltip's hiding by itself", |phone| {
+		titles(phone) == shown
+	});
+}
+
+#[test]
 fn a_stream_that_ended_leaves_the_chat_the_screen() {
 	let mut phone = Phone::watching_stream();
 	let _irc = phone.join_chat();
