@@ -53,6 +53,15 @@ pub fn sized_url(url: &str, width: u16, height: u16) -> String {
 	sized.unwrap_or(templated)
 }
 
+/// `url` with `stamp` in its query, so that the phone loads again the picture of something that
+/// changes at one address, as a live stream's does, in place of the one that it keeps for the
+/// address.
+#[must_use]
+pub fn stamped_url(url: &str, stamp: i64) -> String {
+	let separator = if url.contains('?') { '&' } else { '?' };
+	format!("{url}{separator}t={stamp}")
+}
+
 /// The background of a picture that is missing, whose colors `seed` picks, so that one channel or
 /// category always has the same.
 pub(super) fn placeholder_background(seed: &str) -> Background {
@@ -71,7 +80,7 @@ pub(super) fn placeholder_background(seed: &str) -> Background {
 
 #[cfg(test)]
 mod tests {
-	use super::sized_url;
+	use super::{sized_url, stamped_url};
 
 	#[test]
 	fn a_picture_is_asked_for_at_the_size_it_is_shown() {
@@ -87,6 +96,22 @@ mod tests {
 			("https://cdn/boxart/a-b.jpg", "https://cdn/boxart/a-b.jpg"),
 		] {
 			assert_eq!(sized_url(url, 320, 180), sized);
+		}
+	}
+
+	#[test]
+	fn a_stamped_picture_is_asked_for_at_the_size_it_is_shown() {
+		for (url, stamped) in [
+			(
+				"https://cdn/live_ann-{width}x{height}.jpg",
+				"https://cdn/live_ann-320x180.jpg?t=7",
+			),
+			(
+				"https://cdn/live_ann-52x72.jpg?v=2",
+				"https://cdn/live_ann-320x180.jpg?v=2&t=7",
+			),
+		] {
+			assert_eq!(sized_url(&stamped_url(url, 7), 320, 180), stamped);
 		}
 	}
 }

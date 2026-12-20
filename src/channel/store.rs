@@ -1,13 +1,14 @@
 //! What the page of a channel knows, and the requests that it makes for it.
 
 use std::collections::HashSet;
+use std::time::{Duration, SystemTime};
 
 use gpui::{Context, EventEmitter, SharedString, Task};
 use tokio::sync::oneshot;
 
 use crate::api::{
 	ApiError, Channel, ChannelDetails, ChannelSubscription, ChatAccess, ChatRoom, FollowUser,
-	TwitchClient, UnfollowUser, User, Video,
+	TwitchClient, UnfollowUser, User, Video, VideoStatus,
 };
 use crate::ui::LoadState;
 
@@ -30,6 +31,14 @@ pub enum Viewer {
 #[derive(Debug)]
 pub struct Problem(pub SharedString);
 
+/// The past broadcast that the channel's stream is still recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+	pub video_id: String,
+	/// When it started by the phone's clock, which its length grows from.
+	pub since: SystemTime,
+}
+
 /// One channel. Dropping it aborts the requests for what it would show.
 pub struct ChannelStore {
 	twitch: TwitchClient,
@@ -37,6 +46,7 @@ pub struct ChannelStore {
 	/// Whether the user is signed in as the channel.
 	is_own: bool,
 	channel: Option<Channel>,
+	recording: Option<Recording>,
 	channel_state: LoadState,
 	more_videos_state: LoadState,
 	/// What the pages after the first were asked for with, so that none is loaded twice.
@@ -61,6 +71,7 @@ impl ChannelStore {
 			is_own: is_owner(account, &login),
 			login,
 			channel: None,
+			recording: None,
 			channel_state: LoadState::Loading,
 			more_videos_state: LoadState::Loaded,
 			used_cursors: HashSet::new(),
@@ -78,6 +89,11 @@ impl ChannelStore {
 	/// The channel with the videos of every page that is loaded, once the first one is.
 	pub fn channel(&self) -> Option<&Channel> {
 		self.channel.as_ref()
+	}
+
+	/// The video that the channel's stream was recording when the channel last loaded.
+	pub fn recording(&self) -> Option<&Recording> {
+		self.recording.as_ref()
 	}
 
 	pub fn videos(&self) -> &[Video] {
@@ -133,6 +149,7 @@ impl ChannelStore {
 	fn channel_loaded(&mut self, result: Result<Channel, ApiError>, cx: &mut Context<Self>) {
 		self.channel_state = match result {
 			Ok(channel) => {
+				self.recording = recording(&channel, SystemTime::now());
 				self.channel = Some(channel);
 				self.used_cursors.clear();
 				LoadState::Loaded
@@ -323,6 +340,19 @@ impl ChannelStore {
 		}
 		cx.notify();
 	}
+}
+
+/// The video of `channel` that its stream records, which Twitch said at `now` was as long as it
+/// says.
+fn recording(channel: &Channel, now: SystemTime) -> Option<Recording> {
+	channel.stream.as_ref()?;
+	let video =
+		(channel.videos.items.iter()).find(|video| video.status == Some(VideoStatus::Recording))?;
+	let length = Duration::from_secs(video.length_seconds?);
+	Some(Recording {
+		video_id: video.id.clone(),
+		since: now.checked_sub(length)?,
+	})
 }
 
 fn is_owner(account: Option<&User>, login: &str) -> bool {

@@ -1,10 +1,15 @@
 //! A past broadcast in a channel's list, and its placeholder.
 
-use gpui::android::ImageCachePolicy;
+use std::time::{Duration, SystemTime};
+
+use gpui::android::{ContextExt, ImageCachePolicy, WindowExt};
 use gpui::components::TypeStyleExt;
 use gpui::material_symbols::PLAY_ARROW;
 use gpui::prelude::*;
-use gpui::{App, Div, Hsla, Pixels, SharedString, Stateful, Window, black, div, px, white};
+use gpui::{
+	AnyElement, App, Div, Entity, Hsla, Pixels, SharedString, Stateful, Subscription, Task, Window,
+	black, div, px, white,
+};
 use jiff::Timestamp;
 
 use crate::api::Video;
@@ -12,8 +17,12 @@ use crate::ui::{Skeleton, color_scheme, compact_count, radius, remote_image, spa
 
 const THUMBNAIL_WIDTH: Pixels = px(148.);
 
-/// `video` with its length, title, age at `now`, category and views.
-pub fn video_card(video: &Video, now: Timestamp, window: &Window, cx: &App) -> Stateful<Div> {
+/// `video` with its length, title, age at `now`, category and views. A video that is still being
+/// recorded shows `recording` in place of the length that Twitch gave.
+pub fn video_card(
+	video: &Video, recording: Option<Entity<RecordingLength>>, now: Timestamp, window: &Window,
+	cx: &App,
+) -> Stateful<Div> {
 	let scheme = color_scheme(window, cx);
 	let muted = Hsla::from(scheme.on_surface_variant);
 	let title = video.title.as_deref().filter(|title| !title.is_empty());
@@ -45,6 +54,7 @@ pub fn video_card(video: &Video, now: Timestamp, window: &Window, cx: &App) -> S
 		.rounded(radius::SM)
 		.child(thumbnail(
 			video,
+			recording,
 			muted,
 			scheme.surface_container_highest.into(),
 		))
@@ -94,9 +104,11 @@ fn thumbnail_frame() -> Div {
 		.overflow_hidden()
 }
 
-/// The video's picture with its length over it, or an icon on `container` in `muted` while it has
-/// none.
-fn thumbnail(video: &Video, muted: Hsla, container: Hsla) -> Div {
+/// The video's picture with its length, or `recording`, over it, or an icon on `container` in
+/// `muted` while it has none.
+fn thumbnail(
+	video: &Video, recording: Option<Entity<RecordingLength>>, muted: Hsla, container: Hsla,
+) -> Div {
 	let missing = move || {
 		div()
 			.flex()
@@ -107,13 +119,17 @@ fn thumbnail(video: &Video, muted: Hsla, container: Hsla) -> Div {
 			.child(PLAY_ARROW.svg().size(px(30.)).text_color(muted))
 			.into_any_element()
 	};
+	let length: Option<AnyElement> = match recording {
+		Some(recording) => Some(recording.into_any_element()),
+		None => (video.length_seconds).map(|seconds| length(seconds).into_any_element()),
+	};
 	thumbnail_frame()
 		.child(remote_image(
 			Some(video.preview_thumbnail_url.clone().into()),
 			ImageCachePolicy::Memory,
 			missing,
 		))
-		.when_some(video.length_seconds, |thumbnail, seconds| {
+		.when_some(length, |thumbnail, length| {
 			thumbnail.child(
 				div()
 					.absolute()
@@ -125,9 +141,78 @@ fn thumbnail(video: &Video, muted: Hsla, container: Hsla) -> Div {
 					.bg(black().alpha(0.6))
 					.type_style(typography::BADGE)
 					.text_color(white())
-					.child(length(seconds)),
+					.child(length),
 			)
 		})
+}
+
+/// The length so far of a video that is still being recorded, which grows by a second each second
+/// while the window is in sight, and renders only itself as it does.
+#[derive(Debug)]
+pub struct RecordingLength {
+	since: SystemTime,
+}
+
+impl RecordingLength {
+	/// The length of a video whose recording started `since`.
+	pub fn new(since: SystemTime) -> Self {
+		Self { since }
+	}
+}
+
+impl Render for RecordingLength {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let since = self.since;
+		window.use_keyed_state("tick", cx, |window, cx| Ticks::new(since, window, cx));
+		let recorded = SystemTime::now().duration_since(since).unwrap_or_default();
+		div().child(length(recorded.as_secs()))
+	}
+}
+
+/// What notifies at each whole second after `since` while the Activity that shows the window is
+/// started, and once as it starts again.
+struct Ticks {
+	since: SystemTime,
+	ticking: Option<Task<()>>,
+	_start: Subscription,
+}
+
+impl Ticks {
+	fn new(since: SystemTime, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let mut ticks = Self {
+			since,
+			ticking: None,
+			_start: cx.observe_activity_start(window, |ticks, window, cx| {
+				let started = window.is_activity_started();
+				ticks.tick_while(started, cx);
+				if started {
+					cx.notify();
+				}
+			}),
+		};
+		ticks.tick_while(window.is_activity_started(), cx);
+		ticks
+	}
+
+	fn tick_while(&mut self, started: bool, cx: &mut Context<Self>) {
+		const SECOND: Duration = Duration::from_secs(1);
+		let since = self.since;
+		self.ticking = started.then(|| {
+			cx.spawn(async move |ticks, cx| {
+				loop {
+					let elapsed = SystemTime::now().duration_since(since).unwrap_or_default();
+					let into_second = Duration::from_nanos(elapsed.subsec_nanos().into());
+					(cx.background_executor())
+						.timer(SECOND.saturating_sub(into_second))
+						.await;
+					// The ticks end with the length that they are for.
+					if ticks.update(cx, |_, cx| cx.notify()).is_err() {
+						return;
+					}
+				}
+			})
+		});
+	}
 }
 
 /// `seconds` as a player shows them, as in `1:02:03` and `4:05`.

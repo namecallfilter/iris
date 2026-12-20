@@ -15,9 +15,11 @@ use gpui::{
 };
 use jiff::Timestamp;
 
-use super::header::{channel_header, channel_header_skeleton, follow_button_skeleton, name};
-use super::store::{ChannelStore, Problem, Viewer};
-use super::video_card::{video_card, video_card_skeleton};
+use super::header::{
+	CategoryHandler, channel_header, channel_header_skeleton, follow_button_skeleton, name,
+};
+use super::store::{ChannelStore, Problem, Recording, Viewer};
+use super::video_card::{RecordingLength, video_card, video_card_skeleton};
 use crate::api::{TwitchClient, User, Video};
 use crate::ui::{
 	ListScroll, LoadState, PageHeader, PullToRefresh, ScrollChrome, SectionBody, SectionHeader,
@@ -55,6 +57,9 @@ pub struct ChannelScreen {
 	on_open_login: Option<Handler>,
 	on_open_live_player: Option<StreamHandler>,
 	on_open_vod_player: Option<VideoHandler>,
+	on_open_category: Option<CategoryHandler>,
+	/// The length of the video that the channel's stream records, which renders itself as it grows.
+	recording: Option<(Recording, Entity<RecordingLength>)>,
 	store_changes: [Subscription; 2],
 	_scrolls: Subscription,
 }
@@ -94,6 +99,8 @@ impl ChannelScreen {
 			on_open_login: None,
 			on_open_live_player: None,
 			on_open_vod_player: None,
+			on_open_category: None,
+			recording: None,
 			store_changes,
 			_scrolls: cx.subscribe(&scroll, |this, _, scrolled: &ListScrollEvent, cx| {
 				this.sight_end = scrolled.visible_range.end;
@@ -135,12 +142,22 @@ impl ChannelScreen {
 		self
 	}
 
+	/// Called to open the category of the channel's stream.
+	#[must_use]
+	pub fn on_open_category(
+		mut self, handler: impl Fn(&StreamChannel, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.on_open_category = Some(Rc::new(handler));
+		self
+	}
+
 	/// Shows the channel whose login is `login` in place of the one that is shown, whose requests
 	/// are aborted.
 	pub fn show_channel(&mut self, login: impl Into<String>, cx: &mut Context<Self>) {
 		(self.store, self.store_changes) =
 			Self::open(self.twitch.clone(), login.into(), self.account.as_ref(), cx);
 		self.snackbars = cx.new(|_| SnackbarHostState::default());
+		self.recording = None;
 		self.asks_to_unfollow = false;
 		self.sight_end = 0;
 		self.list.reset(OTHER_ROWS);
@@ -190,6 +207,14 @@ impl ChannelScreen {
 	}
 
 	fn store_changed(&mut self, cx: &mut Context<Self>) {
+		let recording = self.store.read(cx).recording();
+		if self.recording.as_ref().map(|(shown, _)| shown) != recording {
+			let recording = recording.cloned();
+			self.recording = recording.map(|recording| {
+				let length = cx.new(|_| RecordingLength::new(recording.since));
+				(recording, length)
+			});
+		}
 		let videos = self.store.read(cx).videos().len();
 		let shown = self.list.item_count() - OTHER_ROWS;
 		let kept = shown.min(videos);
@@ -242,19 +267,32 @@ impl ChannelScreen {
 					Viewer::Loading | Viewer::SignedOut | Viewer::Owner | Viewer::Unknown => None,
 				};
 				let stream = channel.stream.as_ref().map(|stream| {
-					let card = StreamCard::new(stream.into());
-					match self.on_open_live_player.clone() {
+					let card = StreamCard::new(stream.into()).with_uptime();
+					let card = match self.on_open_live_player.clone() {
 						Some(open) => card
 							.on_open_stream(move |channel, window, cx| open(channel, window, cx)),
+						None => card,
+					};
+					match self.on_open_category.clone() {
+						Some(open) => card
+							.on_open_category(move |channel, window, cx| open(channel, window, cx)),
 						None => card,
 					}
 				});
 				let button = self.follow_button(store, cx);
-				row.child(channel_header(channel, is_subscribed, button, window, cx))
-					.when_some(stream, |row, stream| {
-						row.child(SectionHeader::new("Live now")).child(stream)
-					})
-					.child(SectionHeader::new("Past broadcasts"))
+				let on_open_category = self.on_open_category.clone();
+				row.child(channel_header(
+					channel,
+					is_subscribed,
+					button,
+					on_open_category,
+					window,
+					cx,
+				))
+				.when_some(stream, |row, stream| {
+					row.child(SectionHeader::new("Live now")).child(stream)
+				})
+				.child(SectionHeader::new("Past broadcasts"))
 			}
 			None if *store.videos_state() == LoadState::Loading => {
 				row.child(channel_header_skeleton(window, cx))
@@ -314,7 +352,10 @@ impl ChannelScreen {
 		let ripple = color_scheme(window, cx).on_surface.alpha(0.1);
 		let user = self.store.read(cx).channel().map(|channel| &channel.user);
 		let opens = self.on_open_vod_player.clone().zip(user);
-		let card = video_card(video, Timestamp::now(), window, cx);
+		let recording = (self.recording.as_ref())
+			.filter(|(recording, _)| recording.video_id == video.id)
+			.map(|(_, length)| length.clone());
+		let card = video_card(video, recording, Timestamp::now(), window, cx);
 		let card = card.when_some(opens, |card, (open, user)| {
 			let (user, video) = (user.clone(), video.clone());
 			card.ripple(ripple)

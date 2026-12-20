@@ -1,6 +1,8 @@
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Entity, Task};
+use jiff::Timestamp;
 use tokio::sync::oneshot;
 use tokio::try_join;
 
@@ -9,7 +11,15 @@ use crate::api::{
 	TopStreams, TwitchClient, User,
 };
 use crate::settings::PreferencesStore;
-use crate::ui::{LoadState, StreamChannel, StreamSort};
+use crate::ui::{LoadState, StreamChannel, StreamSort, stamped_url};
+
+/// How old the channels get before [`FollowingStore::keep_fresh`] loads them again. Tests have them
+/// get old sooner, to see them load again without waiting as long.
+const REFRESH_PERIOD: Duration = if cfg!(test) {
+	Duration::from_millis(400)
+} else {
+	Duration::from_secs(25)
+};
 
 /// What the Following tab shows: the channels that the signed-in user follows, or the channels that
 /// are live on Twitch while nobody is signed in.
@@ -22,6 +32,8 @@ pub struct FollowingStore {
 	state: LoadState,
 	/// The load of the first page. Dropping it cancels it.
 	loading: Option<Task<()>>,
+	/// When the last load of the first page started.
+	refreshed_at: Instant,
 	/// Dropping it cancels the pages that load for it.
 	shown: Shown,
 }
@@ -33,6 +45,14 @@ pub(super) enum Shown {
 	LiveChannels(Option<Paged<TopStreams>>),
 	/// The channels that `user` follows.
 	Following { user: User, feed: Option<Followed> },
+}
+
+/// Whether a load of the first page shows that it runs and that it failed, or leaves what is shown
+/// as it is unless it loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Load {
+	Shown,
+	Quiet,
 }
 
 /// The channels that a user follows, as far as they are loaded.
@@ -51,6 +71,8 @@ pub(super) struct Followed {
 pub(super) struct Paged<O: PageOf> {
 	pub items: Vec<O::Item>,
 	pub rest: Rest<O>,
+	/// The keys of the items that came with the first page.
+	first_page: HashSet<String>,
 	/// The keys of the items, and of those that the list leaves out.
 	listed: HashSet<String>,
 	/// The cursors that Twitch gave. One that comes up again would lead around in circles.
@@ -99,6 +121,7 @@ impl FollowingStore {
 			preferences,
 			state: LoadState::Loading,
 			loading: None,
+			refreshed_at: Instant::now(),
 			shown: Shown::LiveChannels(None),
 		};
 		store.set_account(account, cx);
@@ -119,9 +142,53 @@ impl FollowingStore {
 	/// Loads the channels again. The task ends once they are loaded, failed to load or are not
 	/// wanted anymore, and dropping it cancels nothing.
 	pub fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		self.state = LoadState::Loading;
+		let ended = self.load_first_page(Load::Shown, cx);
+		cx.notify();
+		cx.spawn(async move |_, _| {
+			// The sender is only ever dropped, at the end of the load or with its task.
+			let _ = ended.await;
+		})
+	}
+
+	/// Loads the channels again each time that they are [`REFRESH_PERIOD`] old, at once if they are
+	/// already, without showing that they load or that they failed to. The pages after the first
+	/// that are loaded stay. Dropping the task stops it.
+	pub(super) fn keep_fresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
+		let mut fresh_for = self.refresh_if_old(cx);
+		cx.spawn(async move |this, cx| {
+			loop {
+				cx.background_executor().timer(fresh_for).await;
+				match this.update(cx, Self::refresh_if_old) {
+					Ok(next) => fresh_for = next,
+					// A store that is gone has no channels to keep fresh.
+					Err(_) => return,
+				}
+			}
+		})
+	}
+
+	/// Loads the channels again quietly if they are [`REFRESH_PERIOD`] old, and returns how long
+	/// they stay fresh.
+	fn refresh_if_old(&mut self, cx: &mut Context<Self>) -> Duration {
+		match REFRESH_PERIOD.checked_sub(self.refreshed_at.elapsed()) {
+			Some(fresh_for) if !fresh_for.is_zero() => fresh_for,
+			_ => {
+				// A load that shows itself is fresh as it ends.
+				if self.state != LoadState::Loading {
+					drop(self.load_first_page(Load::Quiet, cx));
+				}
+				REFRESH_PERIOD
+			}
+		}
+	}
+
+	/// Starts to load the first page of the list in place of the load before, and returns what is
+	/// dropped once this load ends or is not wanted anymore.
+	fn load_first_page(&mut self, load: Load, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
 		let client = self.client.clone();
 		let (loading, ended) = oneshot::channel::<()>();
-		self.state = LoadState::Loading;
+		self.refreshed_at = Instant::now();
 		self.loading = Some(match &self.shown {
 			Shown::LiveChannels(_) => {
 				let first = TopStreams {
@@ -133,8 +200,9 @@ impl FollowingStore {
 					let _loading = loading;
 					let loaded = client.send(first.clone()).await;
 					// A store that is gone has no use for the channels.
-					let _ =
-						this.update(cx, |this, cx| this.loaded_live_channels(first, loaded, cx));
+					let _ = this.update(cx, |this, cx| {
+						this.loaded_live_channels(first, loaded, load, cx);
+					});
 				})
 			}
 			Shown::Following { .. } => cx.spawn(async move |this, cx| {
@@ -144,14 +212,10 @@ impl FollowingStore {
 					client.send(FollowedUsers::default()),
 				);
 				// A store that is gone has no use for the channels.
-				let _ = this.update(cx, |this, cx| this.loaded_followed(loaded, cx));
+				let _ = this.update(cx, |this, cx| this.loaded_followed(loaded, load, cx));
 			}),
 		});
-		cx.notify();
-		cx.spawn(async move |_, _| {
-			// The sender is only ever dropped, at the end of the load or with its task.
-			let _ = ended.await;
-		})
+		ended
 	}
 
 	/// Puts the live channels in the order `sort`. The live channels of Twitch load again in it.
@@ -211,7 +275,7 @@ impl FollowingStore {
 	}
 
 	fn loaded_live_channels(
-		&mut self, first: TopStreams, loaded: Result<Page<Stream>, ApiError>,
+		&mut self, first: TopStreams, loaded: Result<Page<Stream>, ApiError>, load: Load,
 		cx: &mut Context<Self>,
 	) {
 		match loaded {
@@ -220,31 +284,42 @@ impl FollowingStore {
 				if let Shown::LiveChannels(channels) = &mut self.shown {
 					let mut paged = Paged::new([]);
 					paged.append(first, page);
+					if let (Load::Quiet, Some(old)) = (load, channels.take()) {
+						paged.keep_later_pages(old);
+					}
 					*channels = Some(paged);
 				}
 				self.arrange();
 			}
 			Err(error) => self.failed(&error, cx, |this| {
-				this.state = LoadState::Failed("Couldn't load the live channels.".into());
+				if load == Load::Shown {
+					this.state = LoadState::Failed("Couldn't load the live channels.".into());
+				}
 			}),
 		}
 		cx.notify();
 	}
 
 	fn loaded_followed(
-		&mut self, loaded: Result<(Vec<Stream>, Page<FollowedChannel>), ApiError>,
+		&mut self, loaded: Result<(Vec<Stream>, Page<FollowedChannel>), ApiError>, load: Load,
 		cx: &mut Context<Self>,
 	) {
 		match loaded {
 			Ok((live, followed)) => {
 				self.state = LoadState::Loaded;
 				if let Shown::Following { feed, .. } = &mut self.shown {
-					*feed = Some(Followed::new(&live, followed, self.sort));
+					let mut fresh = Followed::new(&live, followed, self.sort);
+					if let (Load::Quiet, Some(old)) = (load, feed.take()) {
+						fresh.keep_later_pages(old);
+					}
+					*feed = Some(fresh);
 				}
 			}
 			Err(error) => self.failed(&error, cx, |this| {
-				let message = "Couldn't load the channels you follow.";
-				this.state = LoadState::Failed(message.into());
+				if load == Load::Shown {
+					let message = "Couldn't load the channels you follow.";
+					this.state = LoadState::Failed(message.into());
+				}
 			}),
 		}
 		cx.notify();
@@ -305,7 +380,7 @@ impl Followed {
 		let mut offline = Paged::new(ids);
 		offline.append(FollowedUsers::default(), followed);
 		let mut feed = Self {
-			relevant: live.iter().map(StreamChannel::from).collect(),
+			relevant: live.iter().map(live_channel).collect(),
 			live: Vec::new(),
 			offline,
 		};
@@ -317,6 +392,20 @@ impl Followed {
 		self.live.clone_from(&self.relevant);
 		sort.sort(&mut self.live);
 	}
+
+	/// Takes the channels that are not live from the pages after the first that `old`, the feed
+	/// before this one, had loaded, unless a channel that was live then would be missing between
+	/// them now that it is not.
+	fn keep_later_pages(&mut self, old: Self) {
+		let listed = &self.offline.listed;
+		let lost = old
+			.relevant
+			.iter()
+			.any(|channel| !listed.contains(&*channel.id));
+		if !lost {
+			self.offline.keep_later_pages(old.offline);
+		}
+	}
 }
 
 impl<O: PageOf> Paged<O> {
@@ -325,6 +414,7 @@ impl<O: PageOf> Paged<O> {
 		Self {
 			items: Vec::new(),
 			rest: Rest::Nothing,
+			first_page: HashSet::new(),
 			listed: left_out.into_iter().collect(),
 			cursors: HashSet::new(),
 		}
@@ -335,6 +425,10 @@ impl<O: PageOf> Paged<O> {
 		let listed = &mut self.listed;
 		let items = page.items.into_iter().map(O::item);
 		(self.items).extend(items.filter(|item| listed.insert(O::key(item).to_owned())));
+		if self.cursors.is_empty() {
+			let keys = self.items.iter().map(|item| O::key(item).to_owned());
+			self.first_page = keys.collect();
+		}
 		self.rest = if page.has_next_page {
 			let cursor = page.next_cursor;
 			match cursor.filter(|cursor| self.cursors.insert(cursor.clone())) {
@@ -344,6 +438,30 @@ impl<O: PageOf> Paged<O> {
 		} else {
 			Rest::Nothing
 		};
+	}
+
+	/// Takes from `old`, the list before this one, which has its first page alone, the pages that
+	/// `old` had loaded after the first, without the items that this has, and the rest after them.
+	fn keep_later_pages(&mut self, old: Self) {
+		let Self {
+			items,
+			rest,
+			first_page,
+			cursors,
+			..
+		} = old;
+		let has_later_pages =
+			items.len() > first_page.len() || matches!(rest, Rest::Loading { .. });
+		if !has_later_pages {
+			return;
+		}
+		let listed = &mut self.listed;
+		let later = items
+			.into_iter()
+			.filter(|item| !first_page.contains(O::key(item)));
+		(self.items).extend(later.filter(|item| listed.insert(O::key(item).to_owned())));
+		self.rest = rest;
+		self.cursors.extend(cursors);
 	}
 
 	/// Loads the next page, if one waits or failed to load.
@@ -369,7 +487,7 @@ impl PageOf for TopStreams {
 	type Item = StreamChannel;
 
 	fn item(stream: Stream) -> StreamChannel {
-		StreamChannel::from(&stream)
+		live_channel(&stream)
 	}
 
 	fn key(channel: &StreamChannel) -> &str {
@@ -415,6 +533,15 @@ impl PageOf for FollowedUsers {
 			Shown::LiveChannels(_) => None,
 		}
 	}
+}
+
+/// What the tab shows of `stream`, whose picture the phone loads again rather than keep the one
+/// from an earlier load, as a live stream's picture changes.
+fn live_channel(stream: &Stream) -> StreamChannel {
+	let mut channel = StreamChannel::from(stream);
+	let stamp = Timestamp::now().as_millisecond();
+	channel.thumbnail_url = (channel.thumbnail_url).map(|url| stamped_url(&url, stamp).into());
+	channel
 }
 
 /// The order in which Twitch lists the live channels for `sort`.

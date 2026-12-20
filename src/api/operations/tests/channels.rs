@@ -140,20 +140,26 @@ fn channel_details_include_a_page_of_videos() {
 	channel["broadcastSettings"] = json!({"title": "Title"});
 	channel["followers"] = json!({"totalCount": 3});
 	channel["stream"] = stream("1");
-	let video = json!({
-		"id": "v1",
-		"title": null,
-		"game": null,
-		"lengthSeconds": 60,
-		"previewThumbnailURL": "https://images.test/video.jpg",
-		"publishedAt": null,
-		"createdAt": null,
-		"viewCount": null,
-	});
-	channel["videos"] = json!({
-		"edges": [{"cursor": "next", "node": video}],
-		"pageInfo": {"hasNextPage": true},
-	});
+	let video = |id: &str, status: Value| {
+		json!({
+			"id": id,
+			"title": null,
+			"game": null,
+			"lengthSeconds": 60,
+			"previewThumbnailURL": "https://images.test/video.jpg",
+			"publishedAt": null,
+			"createdAt": null,
+			"viewCount": null,
+			"status": status,
+		})
+	};
+	let videos = [
+		video("v1", json!("RECORDING")),
+		video("v2", json!("RECORDED")),
+		video("v3", json!(null)),
+	];
+	let edges = videos.map(|node| json!({"cursor": "next", "node": node}));
+	channel["videos"] = json!({"edges": edges, "pageInfo": {"hasNextPage": true}});
 	let operation = ChannelDetails {
 		login: id("login1"),
 		videos_cursor: None,
@@ -163,6 +169,12 @@ fn channel_details_include_a_page_of_videos() {
 	assert_eq!(channel.followers_count, Some(3));
 	assert!(channel.stream.is_some());
 	assert_eq!(channel.videos.items[0].length_seconds, Some(60));
+	let statuses = channel.videos.items.iter().map(|video| video.status);
+	assert_eq!(statuses.collect::<Vec<_>>(), [
+		Some(VideoStatus::Recording),
+		Some(VideoStatus::Other),
+		None,
+	]);
 	assert_eq!(channel.videos.next_cursor.as_deref(), Some("next"));
 
 	let error = answer(&operation, &json!({"user": null})).unwrap_err();

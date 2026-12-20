@@ -247,6 +247,18 @@ pub struct Video {
 	pub published_at: Option<Timestamp>,
 	pub created_at: Option<Timestamp>,
 	pub view_count: Option<u64>,
+	pub status: Option<VideoStatus>,
+}
+
+/// How far along Twitch is with a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum VideoStatus {
+	/// The video is the broadcast of a stream that is live, and grows until the stream ends.
+	Recording,
+	/// Recorded, uploaded or being processed.
+	#[serde(other)]
+	Other,
 }
 
 #[derive(Debug, Deserialize)]

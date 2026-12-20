@@ -29,7 +29,7 @@ pub use category::{BrowseCategory, CategoryCard, CategoryCardSkeleton};
 pub use header::{PageHeader, SectionHeader};
 pub use list_scroll::ListScroll;
 pub use pull_to_refresh::{PullToRefresh, refreshable};
-pub use remote_image::{remote_image, sized_url};
+pub use remote_image::{remote_image, sized_url, stamped_url};
 pub use scroll_chrome::{ScrollChrome, header_room};
 pub use section_body::{EmptyMessage, ErrorBanner, LoadState, SectionBody, loading_row};
 pub use segmented_group::{SegmentedGroup, SegmentedItem};
