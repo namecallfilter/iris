@@ -69,8 +69,18 @@ fn emotes_are_picked_by_category() {
 	);
 	let image = room.screen.only(|view| view.image.contains("id-subWave"));
 	assert!(room.screen.view(image).image.starts_with("https://"));
-	room.screen.tap("LUL");
-	assert_eq!(picked_from(&room.screen), ["LUL", "subWave", "Kappa"]);
+	for _ in 0..2 {
+		room.screen.tap("LUL");
+	}
+	assert_eq!(
+		room.screen.composer().text,
+		"Kappa LUL Kappa subWave LUL LUL "
+	);
+	assert_eq!(
+		picked_from(&room.screen),
+		["subWave", "Kappa", "LUL"],
+		"what is picked from the recent ones stays where it is"
+	);
 }
 
 /// The tokens of the emotes that the picker shows.

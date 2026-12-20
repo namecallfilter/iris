@@ -63,8 +63,12 @@ impl EmotePicker {
 	}
 
 	fn pick(&self, token: &str, cx: &mut Context<Self>) {
-		self.assets
-			.update(cx, |assets, cx| assets.remember_used([token], cx));
+		// What the user picks from the recent ones stays where it is until it is sent, for they may
+		// tap it several times in a row.
+		if self.shown_page(cx) != Page::Recent {
+			self.assets
+				.update(cx, |assets, cx| assets.remember_used([token], cx));
+		}
 		cx.emit(EmotePicked(token.to_owned()));
 	}
 

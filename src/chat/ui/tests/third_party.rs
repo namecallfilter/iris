@@ -402,8 +402,16 @@ fn the_emotes_of_every_provider_that_the_user_completes_sends_or_picks_are_the_r
 	room.screen.tap("catJAM");
 	assert_eq!(recent(&mut room), ["catJAM", "Kappa", "LilZ", "wideEmote"]);
 	room.screen.tap("LilZ");
+	room.screen.submit();
+	wait(room.irc.receive()).unwrap();
+	wait(
+		room.irc
+			.send("@id=mine-2 :tmi.twitch.tv USERSTATE #channel\r\n"),
+	);
+	room.screen
+		.until(|screen| screen.composer().text.is_empty());
 	let latest = ["LilZ", "catJAM", "Kappa", "wideEmote"];
-	assert_eq!(recent(&mut room), latest, "one used again is the latest");
+	assert_eq!(recent(&mut room), latest, "one sent again is the latest");
 	assert_eq!(room.preferences().recent_emotes.tokens(), latest);
 
 	room.prefer(|chat| chat.seven_tv_emotes = false);
