@@ -7,7 +7,7 @@ use std::{any, thread};
 
 use gpui::android::{AppExt, DragEnded, RangeAction};
 use gpui::{Bounds, Corners, Edges, Pixels, point, px, size};
-use gpui_android_wire::{DefiniteLength, NodeKind, PropId, SystemBarIcons};
+use gpui_android_wire::{DefiniteLength, NodeKind, PropId, SystemBarIcons, ValueSource};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, stream_live_for, video};
@@ -173,6 +173,39 @@ fn the_chat_beside_a_turned_video_keeps_the_width_that_the_user_gives_it() {
 }
 
 #[test]
+fn the_handle_of_the_chat_beside_a_turned_video_takes_no_room_and_lights_up_while_held() {
+	let mut phone = Phone::watching_stream();
+	phone.turn(true);
+	phone.tap("Show chat");
+	let [handle, video, chat] = ["chat-handle", "video", "chat"].map(|tag| {
+		let node = phone.tagged(tag).unwrap();
+		phone.area(node)
+	});
+	assert_eq!(
+		chat.left, video.right,
+		"nothing is between the video and the chat"
+	);
+	assert_eq!(
+		(handle.left, handle.right),
+		(video.right - 12., video.right + 12.),
+		"the handle is as far over the video as over the chat"
+	);
+	let handle_node = phone.tagged("chat-handle").unwrap();
+	let drawer = phone.host.app.parent(handle_node);
+	assert!(
+		phone.area(drawer).holds(handle),
+		"a touch reaches all of the handle"
+	);
+	let sources = phone.screen().sources.values();
+	assert!(
+		sources
+			.into_iter()
+			.any(|source| matches!(source, ValueSource::Pressed { .. })),
+		"the edge shows while the finger holds the handle"
+	);
+}
+
+#[test]
 fn the_controls_hide_while_the_video_plays_and_a_tap_shows_them() {
 	let mut phone = Phone::watching_stream();
 	assert!(phone.tagged("controls").is_some());
@@ -299,24 +332,27 @@ fn a_stream_tells_to_the_second_how_long_it_has_been_live() {
 }
 
 #[test]
-fn holding_the_title_shows_it_whole_and_opens_no_channel() {
+fn holding_the_title_shows_it_whole_for_a_moment_and_opens_no_channel() {
 	let mut phone = Phone::watching_stream();
 	let title = phone.tagged("live-title").unwrap();
 	let held = phone.host.app.parent(title);
 	phone.screen().app.long_press(held, 0., 0.);
 	phone.sync();
-	let titles = phone.host.app.all(|view| view.text == "Chess all day");
-	assert_eq!(titles.len(), 2, "the tooltip has the whole title");
+	let titles = |phone: &Phone| {
+		phone
+			.host
+			.app
+			.all(|view| view.text == "Chess all day")
+			.len()
+	};
+	assert_eq!(titles(&phone), 2, "the tooltip has the whole title");
 	assert_eq!(phone.take_events(), [], "the channel is not opened");
 	thread::sleep(CONTROLS_STAY + Duration::from_millis(500));
 	phone.host.run();
 	phone.sync();
+	assert_eq!(titles(&phone), 1, "the tooltip hides by itself");
 	assert!(phone.tagged("controls").is_some(), "the title is read");
 
-	phone.back();
-	let titles = phone.host.app.all(|view| view.text == "Chess all day");
-	assert_eq!(titles.len(), 1, "back closes the tooltip");
-	assert!(phone.tagged("mini-player").is_none());
 	phone.screen().app.click(held);
 	phone.sync();
 	assert_eq!(phone.take_events(), [PlayerScreenEvent::OpenChannel(
@@ -328,7 +364,7 @@ fn holding_the_title_shows_it_whole_and_opens_no_channel() {
 fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
 	let mut phone = Phone::watching_stream();
 	for (cutout, from_sides) in [
-		(Edges::default(), 12.),
+		(Edges::default(), 20.),
 		(
 			Edges {
 				left: px(48.),
@@ -363,7 +399,7 @@ fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
 }
 
 #[test]
-fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_hidden_bars() {
+fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_shown_bars() {
 	let mut phone = Phone::watching_stream();
 	let corners = |phone: &mut Phone| {
 		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
@@ -384,20 +420,28 @@ fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_hi
 	}
 	phone.turn(false);
 
-	// The system bars are hidden over the video until a swipe shows them over it.
+	// The full screen hides the system bars, which take no room even as a swipe shows them over
+	// the video for a moment.
+	let bars = Edges {
+		top: px(24.),
+		bottom: px(16.),
+		..Edges::default()
+	};
 	phone.change(|environment| {
 		environment.display_corner_radii = Corners::default();
-		environment.window_insets.stable = Edges {
-			top: px(24.),
-			bottom: px(16.),
-			..Edges::default()
-		};
+		environment.window_insets.stable = bars;
 	});
+	phone.turn(true);
+	let [(_, top), (_, bottom)] = corners(&mut phone);
+	assert_eq!((top, bottom), (8., 8.), "from the top and the bottom");
+	phone.turn(false);
+
+	phone.change(|environment| environment.safe_area = bars);
 	phone.turn(true);
 	let [(_, top), (_, bottom)] = corners(&mut phone);
 	assert!(
 		top >= 24. && bottom >= 16.,
-		"{top} from the top, {bottom} from the bottom"
+		"{top} from the top, {bottom} from the bottom of the bars that Android shows"
 	);
 }
 
@@ -478,6 +522,28 @@ fn a_double_tap_skips_ten_seconds_of_a_video() {
 	assert!(phone.says("−10 s"));
 	let seeks = told(&mut phone, "seek_to");
 	assert_eq!(seeks.last().unwrap()["millis"], 50_000);
+}
+
+#[test]
+fn a_double_tap_on_the_right_of_a_turned_stream_shows_or_hides_the_chat() {
+	let mut phone = Phone::watching_stream();
+	phone.turn(true);
+	let double_tap = |phone: &mut Phone, width: f32, x: f32| {
+		let surface = phone.tagged("player-surface").unwrap();
+		let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(400.)));
+		phone.screen().app.laid_out(surface, bounds);
+		phone.screen().app.double_tap(surface, x, 200.);
+		phone.sync();
+	};
+	double_tap(&mut phone, 800., 399.);
+	assert!(
+		phone.tagged("chat").is_none(),
+		"the left half shows no chat"
+	);
+	double_tap(&mut phone, 800., 400.);
+	assert!(phone.tagged("chat").is_some());
+	double_tap(&mut phone, 512., 300.);
+	assert!(phone.tagged("chat").is_none());
 }
 
 #[test]

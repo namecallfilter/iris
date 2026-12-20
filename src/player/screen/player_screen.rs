@@ -6,7 +6,7 @@ use gpui::android::{
 	DrivenValue, KeyboardAvoidingElement, MeasuredElement, Role, SafeAreaElement,
 	ScreenOrientation, Sides, WindowExt,
 };
-use gpui::components::{IconButton, Theme, TypeStyleExt};
+use gpui::components::{IconButton, RichTooltip, Theme, TooltipBox, TooltipState, TypeStyleExt};
 use gpui::prelude::*;
 use gpui::{
 	App, Axis, Bounds, ClickEvent, Div, Entity, EventEmitter, FontWeight, Pixels, ReadGlobal,
@@ -58,6 +58,9 @@ pub struct PlayerScreen {
 	pull: Entity<DrivenValue>,
 	/// How far the system's back gesture has moved the player that fills the window.
 	back: Entity<DrivenValue>,
+	/// Whether the whole title is shown over the line that cuts it short over a chat that has the
+	/// screen to itself.
+	title_tooltip: Entity<TooltipState>,
 	_block_failures: Subscription,
 	_subscriptions: [Subscription; 5],
 }
@@ -183,6 +186,7 @@ impl PlayerScreen {
 			shown: Shown::default(),
 			pull,
 			back,
+			title_tooltip: cx.new(|_| TooltipState::new(/* persistent= */ false)),
 			_subscriptions: subscriptions,
 		}
 	}
@@ -530,16 +534,25 @@ impl PlayerScreen {
 	}
 
 	/// What is over a chat that has the screen to itself: the button that leaves the player, and
-	/// the channel and what it streams, which opens the channel.
+	/// the channel and what it streams, which opens the channel, and whose title a long press shows
+	/// whole.
 	fn chat_only_header(&self, watched: &Watched, cx: &Context<Self>) -> Div {
 		let (label, icon) = leave(self.chats.preferences.read(cx));
 		let minimize = IconButton::standard("minimize", label, icon.svg())
 			.on_click(cx.listener(|this, _, window, cx| this.minimize(window, cx)));
 		let show = watched.watching.read(cx).show();
-		let title = div()
-			.type_style(typography::STATUS)
-			.truncate()
-			.child(show.title());
+		let title = show.title();
+		// A long press shows the whole title, and opens no channel.
+		let title = TooltipBox::new(&self.title_tooltip, RichTooltip::new().child(title.clone()))
+			.child(
+				div()
+					.test_tag("chat-only-title")
+					.flex_1()
+					.min_w_0()
+					.type_style(typography::STATUS)
+					.truncate()
+					.child(title),
+			);
 		let channel = show.channel().map(|channel| {
 			let open = cx.listener(|this, _: &ClickEvent, window, cx| {
 				let login = (this.watched.as_ref())

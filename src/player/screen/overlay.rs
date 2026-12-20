@@ -40,8 +40,10 @@ const SKIP_STAYS: Duration = Duration::from_millis(600);
 const CONTROL: Pixels = px(48.);
 /// How large the picture of the channel is in the header.
 const AVATAR: Pixels = px(40.);
-/// The least room at each edge of the controls over a video that fills the screen.
-const MARGIN: Pixels = spacing::SM;
+/// The least room above and under the controls over a video that fills the screen.
+const END_MARGIN: Pixels = spacing::SM;
+/// The least room at each side of the controls over a video that fills the screen.
+const SIDE_MARGIN: Pixels = spacing::LG;
 
 /// What is over the video: the controls, which a tap shows and which hide by themselves, and what
 /// keeps the video from playing.
@@ -88,7 +90,7 @@ impl Overlay {
 		seek_bar: Option<Entity<SeekBar>>, preferences: Entity<PreferencesStore>,
 		window: &mut Window, cx: &mut Context<Self>,
 	) -> Self {
-		let title_tooltip = cx.new(|_| TooltipState::new(/* persistent= */ true));
+		let title_tooltip = cx.new(|_| TooltipState::new(/* persistent= */ false));
 		let mut subscriptions = vec![
 			cx.observe_in(&player, window, |this, player, window, cx| {
 				this.player_changed(&player, window, cx);
@@ -194,15 +196,17 @@ impl Overlay {
 		cx.notify();
 	}
 
+	/// Skips a video back or ahead by the half of it that the user double tapped, and shows or hides
+	/// the chat beside a stream by its right half.
 	fn double_tapped(&mut self, event: DoubleTapEvent, cx: &mut Context<Self>) {
+		let is_right = event.position.x >= self.bounds.center().x;
 		let Some(bar) = &self.seek_bar else {
+			if is_right {
+				cx.emit(OverlayEvent::ToggleChat);
+			}
 			return;
 		};
-		let skip = if event.position.x < self.bounds.center().x {
-			Skip::Back
-		} else {
-			Skip::Ahead
-		};
+		let skip = if is_right { Skip::Ahead } else { Skip::Back };
 		bar.update(cx, |bar, cx| bar.skip(skip, cx));
 		self.skipped = Some(skip);
 		self.skip_timer = cx.spawn(async move |this, cx| {
@@ -530,7 +534,7 @@ impl Overlay {
 			.on_click(toggle)
 	}
 
-	fn ad(&self, cx: &App) -> Option<Div> {
+	fn ad(&self, margins: Edges<Pixels>, cx: &App) -> Option<Div> {
 		let ad = self.player.read(cx).ad(cx)?;
 		let text = format!(
 			"Ad {} of {} · {}",
@@ -542,8 +546,9 @@ impl Overlay {
 			pill(text)
 				.test_tag("ad")
 				.absolute()
-				.left(spacing::LG)
-				.bottom(px(56.)),
+				// Just above the footer, where it starts.
+				.left(margins.left + spacing::LG)
+				.bottom(margins.bottom + CONTROL + spacing::SM),
 		)
 	}
 
@@ -600,36 +605,39 @@ impl Overlay {
 	}
 
 	/// The room that the controls leave at each edge of the video: none on an upright phone, and on
-	/// a turned one, where the video fills the screen, room clear of its cutouts, of its rounded
-	/// corners and of the system bars that a swipe shows over it, as much at the right as at the left
-	/// unless the chat is there.
+	/// a turned one, where the video fills the screen, room clear of its cutouts, of the system bars
+	/// that Android shows and of its rounded corners, as much at the right as at the left unless the
+	/// chat is there. The bars that the full screen hides take no room, though a swipe shows them
+	/// over the video for a moment.
 	fn margins(&self, window: &Window) -> Edges<Pixels> {
 		if !is_landscape(window) {
 			return Edges::default();
 		}
-		let insets = window.stable_safe_area_insets();
+		let insets = window.safe_area_insets();
 		// A row this far in from both edges at a rounded corner keeps its own corner inside it.
 		let corners = window.display_corner_radii();
 		let corners = corners.map(|radius| *radius * (1. - FRAC_1_SQRT_2));
-		let margin = |inset: Pixels, corner: Pixels, other_corner: Pixels| {
-			inset.max(corner).max(other_corner).max(MARGIN)
+		let clear = |inset: Pixels, corner: Pixels, other_corner: Pixels| {
+			inset.max(corner).max(other_corner)
 		};
-		let left = margin(insets.left, corners.top_left, corners.bottom_left);
-		let right = margin(insets.right, corners.top_right, corners.bottom_right);
+		let left = clear(insets.left, corners.top_left, corners.bottom_left).max(SIDE_MARGIN);
+		let right = clear(insets.right, corners.top_right, corners.bottom_right).max(SIDE_MARGIN);
 		let (left, right) = if self.is_chat_open {
 			(left, px(0.))
 		} else {
 			(left.max(right), left.max(right))
 		};
 		Edges {
-			top: margin(insets.top, corners.top_left, corners.top_right),
+			top: clear(insets.top, corners.top_left, corners.top_right).max(END_MARGIN),
 			right,
-			bottom: margin(insets.bottom, corners.bottom_left, corners.bottom_right),
+			bottom: clear(insets.bottom, corners.bottom_left, corners.bottom_right).max(END_MARGIN),
 			left,
 		}
 	}
 
-	fn controls(&self, is_shown: bool, window: &Window, cx: &Context<Self>) -> Div {
+	fn controls(
+		&self, is_shown: bool, margins: Edges<Pixels>, window: &Window, cx: &Context<Self>,
+	) -> Div {
 		let notice = self.notice(cx);
 		let middle = || div().flex().flex_col().items_center().justify_center();
 		let controls = div().absolute().inset_0().text_color(white());
@@ -644,7 +652,6 @@ impl Overlay {
 			.child(notice.unwrap_or_else(|| self.play_button(cx).into_any_element()));
 		// The rows keep their margins at the sides, and the play button between them stays over the
 		// middle of the video.
-		let margins = self.margins(window);
 		let row = |row: Div| row.ml(margins.left).mr(margins.right);
 		controls.child(
 			div()
@@ -825,12 +832,12 @@ impl Render for Overlay {
 				}),
 			)
 			// The controls stay while a screen reader is on, so a tap would change nothing, and
-			// the seek bar skips as a double tap does.
+			// the seek bar skips and the chat button shows the chat as a double tap does.
 			.when(!window.is_touch_exploration_enabled(), |surface| {
 				surface
 					.accessibility(|surface| surface.click_label(click_label))
 					.on_click(cx.listener(|this, _, window, cx| this.toggle_controls(window, cx)))
-					.when(self.seek_bar.is_some(), |surface| {
+					.when(self.seek_bar.is_some() || is_landscape(window), |surface| {
 						surface.on_double_tap(
 							cx.listener(|this, event, _, cx| this.double_tapped(*event, cx)),
 						)
@@ -868,12 +875,13 @@ impl Render for Overlay {
 				cx,
 			)
 		});
+		let margins = self.margins(window);
 		div()
 			.absolute()
 			.inset_0()
 			.child(surface)
-			.child(self.controls(are_controls_shown, window, cx))
-			.children(self.ad(cx))
+			.child(self.controls(are_controls_shown, margins, window, cx))
+			.children(self.ad(margins, cx))
 			.children(skipped)
 			.children(sheet)
 	}
