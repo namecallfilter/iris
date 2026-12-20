@@ -1,5 +1,7 @@
 //! The suggestions that complete the word that the user writes.
 
+use gpui::android::Environment;
+use gpui::px;
 use serde_json::json;
 
 use super::room::{Room, operation};
@@ -88,4 +90,40 @@ fn suggestions_hide_while_the_user_is_elsewhere() {
 
 	focus(&mut room, false);
 	assert!(!room.screen.has("suggestions"));
+}
+
+/// Has the keyboard cover `height` dp of the bottom of the screen.
+fn keyboard(room: &mut Room, height: f32) {
+	let mut environment = Environment::default();
+	environment.window_insets.ime.bottom = px(height);
+	room.screen.app.environment_changed(environment);
+	room.screen.sync();
+}
+
+#[test]
+fn putting_the_keyboard_away_leaves_the_composer_and_its_suggestions() {
+	let mut room = room();
+	room.receive("1", "hi");
+	focus(&mut room, true);
+	room.screen.write("@b");
+	room.screen.until(|screen| screen.has("suggestions"));
+	keyboard(&mut room, 300.);
+	assert!(room.screen.has("suggestions"));
+	keyboard(&mut room, 0.);
+	assert!(!room.screen.has("suggestions"));
+	assert_eq!(
+		room.screen.composer().text,
+		"@b",
+		"what the user wrote stays"
+	);
+
+	room.screen.tap("Show emotes");
+	focus(&mut room, true);
+	keyboard(&mut room, 300.);
+	assert!(
+		!room.screen.has("emote-picker"),
+		"the keyboard takes its place"
+	);
+	keyboard(&mut room, 0.);
+	assert!(room.screen.has("emote-picker") && !room.screen.has("suggestions"));
 }

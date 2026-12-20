@@ -71,7 +71,7 @@ struct SevenTvConnection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmoteCategory {
-	/// The Twitch emotes of the channel, whether or not the user can send them.
+	/// The Twitch emotes of the channel that the signed-in user can send.
 	Channel,
 	Global,
 	/// All Twitch emotes that the signed-in user can send.
@@ -97,6 +97,9 @@ impl EmoteCategory {
 pub struct EmoteList<'a> {
 	/// The emotes, in parts that follow one another.
 	parts: [&'a [ChatEmote]; 2],
+	/// The set that has each of the emotes that the list has, if the list has only those of its
+	/// parts that are in it.
+	within: Option<&'a EmoteSet>,
 	pub state: LoadState,
 }
 
@@ -104,13 +107,18 @@ impl<'a> EmoteList<'a> {
 	fn twitch(set: Option<&'a EmoteSet>, state: LoadState) -> Self {
 		Self {
 			parts: [set.map_or(&[], EmoteSet::as_slice), &[]],
+			within: None,
 			state,
 		}
 	}
 
 	pub fn iter(&self) -> impl Iterator<Item = &'a ChatEmote> + use<'a> {
 		let [first, second] = self.parts;
-		first.iter().chain(second)
+		let within = self.within;
+		first
+			.iter()
+			.chain(second)
+			.filter(move |emote| within.is_none_or(|set| set.find(&emote.token) == Some(*emote)))
 	}
 }
 
@@ -165,14 +173,12 @@ impl ChatAssets {
 	/// Loads `category`, unless it is there or on its way.
 	pub fn load(&mut self, category: EmoteCategory, cx: &mut Context<Self>) {
 		match category {
-			EmoteCategory::Channel | EmoteCategory::Global => {
-				if self.shared.is_needed() {
+			EmoteCategory::Channel | EmoteCategory::Global | EmoteCategory::Unlocked => {
+				if category != EmoteCategory::Unlocked && self.shared.is_needed() {
 					self.shared.failed = false;
 					self.load_shared(cx);
 				}
-			}
-			EmoteCategory::Unlocked => {
-				if self.unlocked.is_needed() {
+				if category != EmoteCategory::Global && self.unlocked.is_needed() {
 					self.unlocked.failed = false;
 					self.load_unlocked(cx);
 				}
@@ -252,6 +258,54 @@ impl ChatAssets {
 		})
 	}
 
+	/// The emote that `token` stands for in what the user sends, of those that they can send and
+	/// `preferences` show. One of 7TV, BetterTTV or FrankerFaceZ wins over Twitch's, as it does in a
+	/// message.
+	pub fn usable_emote(&self, token: &str, preferences: &ChatPreferences) -> Option<&ChatEmote> {
+		let twitch = || {
+			let shown = Provider::Twitch.shows_emotes(preferences);
+			let unlocked = || self.unlocked.value.as_ref()?.find(token);
+			let global = || self.shared.value.as_ref()?.global_emotes.find(token);
+			shown.then(|| unlocked().or_else(global)).flatten()
+		};
+		self.third_party_emote(token, preferences).or_else(twitch)
+	}
+
+	/// The emotes that the user used lately in any chat, the latest first, of those that they can
+	/// send here and want to see.
+	pub fn recent_emotes<'a>(&'a self, cx: &'a App) -> Vec<&'a ChatEmote> {
+		let preferences = self.preferences.read(cx).preferences();
+		let tokens = preferences.recent_emotes.tokens().iter();
+		tokens
+			.filter_map(|token| self.usable_emote(token, &preferences.chat))
+			.collect()
+	}
+
+	/// Makes the emotes among `words`, which the user used in this order, the latest of their
+	/// recent emotes.
+	pub fn remember_used<'w>(
+		&self, words: impl IntoIterator<Item = &'w str>, cx: &mut Context<Self>,
+	) {
+		let preferences = self.preferences(cx);
+		let words = words.into_iter();
+		let used: Vec<&str> = words
+			.filter(|word| self.usable_emote(word, &preferences).is_some())
+			.collect();
+		if used.is_empty() {
+			return;
+		}
+		self.preferences.update(cx, |store, cx| {
+			store.update(
+				|preferences| {
+					for token in used {
+						preferences.recent_emotes.add(token);
+					}
+				},
+				cx,
+			);
+		});
+	}
+
 	/// The Twitch emote that `token` stands for in a message of the user.
 	pub fn twitch_emote(&self, token: &str) -> Option<&ChatEmote> {
 		let unlocked = self.unlocked.value.as_ref().and_then(|set| set.find(token));
@@ -265,10 +319,15 @@ impl ChatAssets {
 	pub fn emotes(&self, category: EmoteCategory) -> EmoteList<'_> {
 		let shared = self.shared.value.as_ref();
 		match category {
-			EmoteCategory::Channel => EmoteList::twitch(
-				shared.map(|shared| &shared.channel_emotes),
-				self.shared.state(),
-			),
+			EmoteCategory::Channel => {
+				let usable = self.unlocked.value.as_ref();
+				let channel = usable.and(shared).map(|shared| &shared.channel_emotes);
+				let state = combined([self.shared.state(), self.unlocked.state()]);
+				EmoteList {
+					within: usable,
+					..EmoteList::twitch(channel, state)
+				}
+			}
 			EmoteCategory::Global => EmoteList::twitch(
 				shared.map(|shared| &shared.global_emotes),
 				self.shared.state(),
@@ -291,15 +350,11 @@ impl ChatAssets {
 			emotes.map_or(&[][..], |emotes| emotes.emotes.as_slice())
 		});
 		let states = loads.map(|load| load.map_or(LoadState::Loading, Load::state));
-		let failed = states
-			.iter()
-			.find(|state| matches!(state, LoadState::Failed(_)));
-		let state = if states.contains(&LoadState::Loading) {
-			LoadState::Loading
-		} else {
-			failed.cloned().unwrap_or(LoadState::Loaded)
-		};
-		EmoteList { parts, state }
+		EmoteList {
+			parts,
+			within: None,
+			state: combined(states),
+		}
 	}
 
 	/// Loads what neither loaded nor is loading, apart from what only the signed-in user can send.
@@ -490,6 +545,17 @@ impl ChatAssets {
 			});
 		}));
 	}
+}
+
+/// The state of a list of what is in parts that load as `states` say.
+fn combined(states: [LoadState; 2]) -> LoadState {
+	if states.contains(&LoadState::Loading) {
+		return LoadState::Loading;
+	}
+	let failed = states
+		.into_iter()
+		.find(|state| matches!(state, LoadState::Failed(_)));
+	failed.unwrap_or(LoadState::Loaded)
 }
 
 /// Loads again the sources that `changes` says changed.

@@ -21,7 +21,7 @@ mod tokens;
 
 pub use delay::ChatVideo;
 pub use panel::ChatPanel;
-pub use room_modes::{StatusChip, room_mode_chips};
+pub use room_modes::StatusChip;
 
 #[cfg(test)]
 pub(crate) mod tests;

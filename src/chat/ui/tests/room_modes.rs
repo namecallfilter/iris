@@ -21,14 +21,14 @@ fn can_write(screen: &Screen) -> bool {
 }
 
 #[test]
-fn the_room_modes_are_shown_apart_from_the_hint() {
+fn the_room_modes_are_left_to_the_options_rather_than_shown_over_the_composer() {
 	let since = followed(SignedDuration::from_hours(1));
 	let mut room = Room::open(
 		// is_signed_in=
 		true,
 		move |request| chat_access(request, &[], &since),
 	);
-	assert!(!room.screen.has("room-status"));
+	assert_eq!(room.status(), [""; 0]);
 
 	wait(
 		room.irc
@@ -40,15 +40,17 @@ fn the_room_modes_are_shown_apart_from_the_hint() {
 		"Emotes only",
 		"Unique chat",
 	];
-	room.screen
-		.until(|screen| screen.texts_in("room-status") == shown);
+	room.until_status(&shown);
+	for mode in shown {
+		assert!(!room.screen.says(mode), "{mode:?} is not over the composer");
+	}
 	assert!(can_write(&room.screen));
 
 	wait(
 		room.irc
 			.send(&modes("followers-only=-1;slow=0;emote-only=0;r9k=0")),
 	);
-	room.screen.until(|screen| !screen.has("room-status"));
+	room.until_status(&[]);
 }
 
 #[test]
@@ -62,8 +64,7 @@ fn a_user_who_does_not_follow_is_told_so_and_can_follow() {
 		chat_access(request, &[], &Value::Null)
 	});
 	wait(room.irc.send(&modes("followers-only=0")));
-	room.screen
-		.until(|screen| screen.texts_in("room-status") == ["Followers only"]);
+	room.until_status(&["Followers only"]);
 	room.screen.until(|screen| !can_write(screen));
 
 	room.screen.tap("Send a message");

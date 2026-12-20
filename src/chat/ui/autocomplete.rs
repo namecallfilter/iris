@@ -154,18 +154,22 @@ impl Autocomplete {
 
 	/// Puts `token` in the place of the word that the user writes, and lets them write on.
 	fn complete(&self, token: &str, window: &mut Window, cx: &mut Context<Self>) {
-		self.input.update(cx, |input, cx| {
-			let Some(word) = word_at(input.text(), input.selection()) else {
-				return;
-			};
-			let text = input.text();
-			let start = &text[..word.range.start];
-			let completed = format!("{start}{token} ");
-			let cursor = completed.len();
-			let text = format!("{completed}{}", &text[word.range.end..]);
-			input.set_text(text, cx);
-			input.set_selection(cursor..cursor, cx);
-		});
+		let input = self.input.read(cx);
+		if let Some(word) = word_at(input.text(), input.selection()) {
+			self.input.update(cx, |input, cx| {
+				let text = input.text();
+				let start = &text[..word.range.start];
+				let completed = format!("{start}{token} ");
+				let cursor = completed.len();
+				let text = format!("{completed}{}", &text[word.range.end..]);
+				input.set_text(text, cx);
+				input.set_selection(cursor..cursor, cx);
+			});
+			if word.kind == WordKind::Emote {
+				self.assets
+					.update(cx, |assets, cx| assets.remember_used([token], cx));
+			}
+		}
 		let focus = self.input.read(cx).focus_handle().clone();
 		window.focus(&focus, cx);
 	}

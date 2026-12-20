@@ -28,7 +28,11 @@ fn counts_down(screen: &Screen) -> bool {
 fn messages_wait_for_the_video_and_the_chat_says_when_it_is_in_sync() {
 	let mut room = Room::signed_in();
 	room.play(ChatVideo::playing(Some(Duration::from_secs(5)), None));
-	assert_eq!(room.screen.texts_in("room-status"), ["Auto · 5.0s"]);
+	assert_eq!(room.status(), ["Auto · 5.0s"]);
+	assert!(
+		!room.screen.says("Auto · 5.0s"),
+		"it is not over the composer"
+	);
 
 	receive(&mut room, "1", "hello", Timestamp::now());
 	room.screen.until(counts_down);
@@ -78,21 +82,18 @@ fn what_the_user_writes_shows_at_once() {
 fn the_user_can_choose_how_long_the_chat_waits() {
 	let mut room = Room::signed_in();
 	room.play(ChatVideo::playing(None, None));
-	assert!(
-		!room.screen.has("room-status"),
-		"the latency is not known yet"
-	);
+	assert_eq!(room.status(), [""; 0], "the latency is not known yet");
 
 	room.prefer(|chat| {
 		chat.auto_sync = false;
 		chat.manual_delay_seconds = 5.;
 	});
-	assert_eq!(room.screen.texts_in("room-status"), ["Delay · 5.0s"]);
+	assert_eq!(room.status(), ["Delay · 5.0s"]);
 	receive(&mut room, "1", "hello", Timestamp::now());
 	room.screen.until(counts_down);
 
 	room.prefer(|chat| chat.manual_delay_seconds = 0.);
 	room.screen
 		.until(|screen| screen.says("Bob: hello") && !counts_down(screen));
-	assert!(!room.screen.has("room-status"));
+	assert_eq!(room.status(), [""; 0]);
 }

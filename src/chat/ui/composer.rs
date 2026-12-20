@@ -1,3 +1,4 @@
+use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -5,7 +6,7 @@ use gpui::android::{
 	Accessibility, AccessibleElement, BackHandlingElement, ImeAction, LiveRegion, Role, StyledExt,
 	TextInputEvent, TextInputState, WindowExt, text_input,
 };
-use gpui::components::{Button, ButtonSize, IconButton, Theme, TypeStyleExt};
+use gpui::components::{Button, IconButton, Theme, TypeStyleExt};
 use gpui::material_symbols::{CLOSE, MOOD, MORE_VERT, REPLY, SEND};
 use gpui::prelude::*;
 use gpui::{
@@ -28,14 +29,17 @@ use crate::api::TwitchClient;
 use crate::ui::{color_scheme, radius, spacing, typography};
 
 const PICKER_HEIGHT: Pixels = px(280.);
-/// As tall as a medium button, which the button beside the field is.
-pub(super) const FIELD_HEIGHT: Pixels = px(56.);
+/// As tall as the room that the small buttons in and beside the field take for a touch.
+pub(super) const FIELD_HEIGHT: Pixels = px(48.);
 
 /// Where the user writes messages, or is asked to sign in.
 pub struct Composer {
 	chat: Rc<LiveChat>,
 	room: Room,
 	input: Entity<TextInputState>,
+	/// Whether the keyboard was shown when the composer was last rendered.
+	was_keyboard_shown: bool,
+	assets: Entity<ChatAssets>,
 	reply_to: Option<Arc<ChatMessage>>,
 	sending: Option<Task<()>>,
 	/// Why the last message wasn't sent.
@@ -99,7 +103,10 @@ impl Composer {
 			let login = channel.login;
 			cx.new(|cx| Autocomplete::new(input, state, assets, client, login, cx))
 		};
-		let picker = cx.new(|cx| EmotePicker::new(assets, cx));
+		let picker = {
+			let assets = assets.clone();
+			cx.new(|cx| EmotePicker::new(assets, cx))
+		};
 		Self {
 			chat,
 			room,
@@ -113,6 +120,8 @@ impl Composer {
 				composer.insert(token, cx);
 			}),
 			input,
+			was_keyboard_shown: false,
+			assets,
 			reply_to: None,
 			sending: None,
 			error: None,
@@ -221,6 +230,9 @@ impl Composer {
 				{
 					self.reply_to = None;
 				}
+				self.assets.update(cx, |assets, cx| {
+					assets.remember_used(text.split_whitespace(), cx);
+				});
 				cx.emit(MessageSent);
 			}
 			Err(SendError::Refused { text, .. }) => self.error = Some(text.into()),
@@ -243,6 +255,17 @@ impl Composer {
 			input.set_selection(cursor..cursor, cx);
 		});
 		cx.notify();
+	}
+
+	/// Takes focus from the input once the user puts the keyboard away while writing there, as with
+	/// back or a swipe, which closes the suggestions with it.
+	fn follow_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let is_shown = window.keyboard_inset() > px(0.);
+		let was_shown = mem::replace(&mut self.was_keyboard_shown, is_shown);
+		let is_writing = self.input.read(cx).focus_handle().is_focused(window);
+		if was_shown && !is_shown && is_writing {
+			window.blur(cx);
+		}
 	}
 
 	fn shows_picker(&self, window: &Window) -> bool {
@@ -300,7 +323,6 @@ impl Composer {
 	fn options_button(&self) -> Option<IconButton> {
 		let open_options = self.on_open_options.clone()?;
 		let button = IconButton::standard("composer-action", "Chat options", MORE_VERT.svg())
-			.button_size(ButtonSize::Medium)
 			.on_click(move |_, window, cx| open_options(window, cx));
 		Some(button)
 	}
@@ -418,7 +440,6 @@ impl Composer {
 				"Send message",
 				SEND.svg().auto_mirrored(),
 			)
-			.button_size(ButtonSize::Medium)
 			.disabled(!self.can_send(text))
 			.on_click(cx.listener(|composer, _, _, cx| composer.send(cx)));
 			Some(send)
@@ -464,6 +485,7 @@ fn action_row(main: Div) -> Div {
 
 impl Render for Composer {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		self.follow_keyboard(window, cx);
 		let shows_picker =
 			self.room.account == AccountStatus::SignedIn && self.shows_picker(window);
 		let composer = div()
