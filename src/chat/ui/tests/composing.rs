@@ -80,8 +80,8 @@ fn a_long_press_answers_a_message() {
 	room.receive("parent", "a question");
 	room.screen.long_press("Bob: a question");
 	assert_eq!(room.screen.texts_in("reply"), [
-		"Replying to Bob",
-		"a question"
+		"Replying to",
+		"Bob: a question"
 	]);
 	room.screen.tap("Cancel the reply");
 	assert!(!room.screen.has("reply"));
@@ -110,8 +110,8 @@ fn a_hidden_message_is_not_readable_as_the_one_to_answer() {
 	let notice = "Bob was timed out for 10 minutes.";
 	room.screen.until(|screen| screen.says(notice));
 	assert_eq!(room.screen.texts_in("reply"), [
-		"Replying to Bob",
-		"Message deleted"
+		"Replying to",
+		"Bob: Message deleted"
 	]);
 
 	room.screen.submit();

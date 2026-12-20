@@ -36,6 +36,14 @@ pub struct Painted {
 	pub shadows: usize,
 }
 
+/// The color and weight of a part of a text, where either is not the text's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Styled {
+	/// As `0xRRGGBBAA`.
+	pub color: Option<u32>,
+	pub is_bold: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct View {
 	kind: Option<NodeKind>,
@@ -54,6 +62,7 @@ pub struct View {
 	images: Vec<(Range<u32>, TextImage)>,
 	/// The parts of the text that are filled with a paint or cast shadows.
 	painted: Vec<(Range<u32>, Painted)>,
+	styled: Vec<(Range<u32>, Styled)>,
 	links: Vec<Range<u32>>,
 	on: Vec<PropId>,
 }
@@ -85,6 +94,14 @@ impl View {
 		let painted = self.painted.iter();
 		painted
 			.map(|(range, run)| (self.part(range), run))
+			.collect()
+	}
+
+	/// The parts of the text that are in a color or weight of their own.
+	pub fn styled(&self) -> Vec<(String, Styled)> {
+		let styled = self.styled.iter();
+		styled
+			.map(|(range, styled)| (self.part(range), *styled))
 			.collect()
 	}
 
@@ -136,11 +153,15 @@ impl View {
 				});
 				self.images = images.collect();
 				self.painted = runs.iter().filter_map(painted).collect();
+				self.styled = runs.iter().filter_map(styled).collect();
 			}
 			PropChange::Set(Prop::ClickableRanges(ranges)) => {
 				self.links = ranges.iter().map(|range| range.start..range.end).collect();
 			}
 			PropChange::Set(Prop::Clickable(on)) => self.turn(PropId::Clickable, on),
+			PropChange::Set(Prop::BorderLeftWidth(width)) => {
+				self.turn(PropId::BorderLeftWidth, width > 0.);
+			}
 			PropChange::Set(Prop::LongPressable(on)) => self.turn(PropId::LongPressable, on),
 			PropChange::Set(Prop::Disabled(on)) => self.turn(PropId::Disabled, on),
 			PropChange::Set(Prop::InputDisabled(on)) => self.turn(PropId::InputDisabled, on),
@@ -149,6 +170,7 @@ impl View {
 			PropChange::Reset(PropId::TextRuns) => {
 				self.images.clear();
 				self.painted.clear();
+				self.styled.clear();
 			}
 			PropChange::Reset(PropId::ClickableRanges) => self.links.clear(),
 			PropChange::Reset(prop) => self.turn(prop, false),
@@ -170,6 +192,17 @@ fn painted(run: TextRun<'_>) -> Option<(Range<u32>, Painted)> {
 		shadows,
 	};
 	Some((run.start..run.end, painted))
+}
+
+fn styled(run: TextRun<'_>) -> Option<(Range<u32>, Styled)> {
+	if run.text_color.is_none() && run.font_weight.is_none() {
+		return None;
+	}
+	let styled = Styled {
+		color: run.text_color.map(|color| color.0),
+		is_bold: run.font_weight.is_some_and(|weight| weight >= 700.),
+	};
+	Some((run.start..run.end, styled))
 }
 
 /// A window as the host has it. The host asks for every row of its lists.
@@ -324,6 +357,13 @@ impl Screen {
 		self.texts_of(self.shown())
 	}
 
+	/// The views shown within the one that has the test tag `tag`.
+	pub fn views_in(&self, tag: &str) -> Vec<&View> {
+		let top = self.app.find_tag(tag);
+		let nodes = top.map_or_else(Vec::new, |top| self.within(top));
+		nodes.into_iter().map(|(node, _)| self.view(node)).collect()
+	}
+
 	/// The texts shown within the view that has the test tag `tag`.
 	pub fn texts_in(&self, tag: &str) -> Vec<&str> {
 		let top = self.app.find_tag(tag);
@@ -369,6 +409,17 @@ impl Screen {
 		});
 		let target = targets.next();
 		target.unwrap_or_else(|| panic!("{text:?} has {prop:?} among {:?}", self.texts()))
+	}
+
+	/// Whether the view that says `text`, or one that it is in, has `prop` on.
+	pub fn is_within(&self, text: &str, prop: PropId) -> bool {
+		let mut shown = self.shown().into_iter();
+		shown.any(|(node, around)| {
+			self.view(node).text == text
+				&& iter::once(node)
+					.chain(around)
+					.any(|node| self.view(node).is(prop))
+		})
 	}
 
 	/// Whether the button that says `text` can't be used.

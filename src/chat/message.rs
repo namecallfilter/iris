@@ -127,6 +127,25 @@ pub struct Chatter {
 	pub display_name: String,
 }
 
+impl Chatter {
+	/// Whether `name`, in any case, is the login or the display name of the chatter.
+	#[must_use]
+	pub fn is_named(&self, name: &str) -> bool {
+		fn lowercase(text: &str) -> impl Iterator<Item = char> + '_ {
+			text.chars().flat_map(char::to_lowercase)
+		}
+		name.eq_ignore_ascii_case(&self.login) || lowercase(name).eq(lowercase(&self.display_name))
+	}
+}
+
+/// A chatter, and the color of their name as far as a chat knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownChatter {
+	pub chatter: Chatter,
+	/// The color of the name as `0xRRGGBB`, if the chatter chose one.
+	pub color: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sender {
 	pub chatter: Chatter,

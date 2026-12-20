@@ -93,8 +93,8 @@ fn the_thread_is_answered_from_its_sheet() {
 	room.screen.tap("Reply");
 	assert!(!room.screen.has("thread"));
 	assert_eq!(room.screen.texts_in("reply"), [
-		"Replying to Bob",
-		"a question"
+		"Replying to",
+		"Bob: a question"
 	]);
 
 	room.screen.tap("Replying to Bob: a question");
@@ -103,8 +103,8 @@ fn the_thread_is_answered_from_its_sheet() {
 	room.screen.long_press("Cat: an early answer");
 	assert!(!room.screen.has("thread"));
 	assert_eq!(room.screen.texts_in("reply"), [
-		"Replying to Cat",
-		"an early answer"
+		"Replying to",
+		"Cat: an early answer"
 	]);
 }
 

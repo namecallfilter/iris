@@ -21,7 +21,12 @@ pub struct Paint {
 #[derive(Debug, Clone, PartialEq)]
 enum Fill {
 	Color(Rgba),
-	Gradient(TextPaint),
+	Gradient {
+		paint: TextPaint,
+		/// That of its first stop that can be seen, opaque, which a text that draws no paint fills
+		/// a name with.
+		color: Option<Rgba>,
+	},
 	/// A picture, of which there may be one that plays and one that stands still.
 	Image {
 		animated: Option<SharedUri>,
@@ -31,7 +36,9 @@ enum Fill {
 
 impl Paint {
 	/// `name` filled with the paint, which plays if it is animated and `animates`, and casting its
-	/// shadows. A name that the paint doesn't fill keeps its color.
+	/// shadows. A gradient gives the name the color of its first stop that can be seen as well,
+	/// which a text that draws no paint, such as a text input, fills it with. A name that the paint doesn't fill keeps
+	/// its color.
 	pub fn style(&self, name: HighlightStyle, animates: bool) -> HighlightStyle {
 		let mut style = HighlightStyle {
 			shadows: self.shadows.clone(),
@@ -39,7 +46,12 @@ impl Paint {
 		};
 		match &self.fill {
 			Some(Fill::Color(color)) => style.color = Some((*color).into()),
-			Some(Fill::Gradient(gradient)) => style.paint = Some(gradient.clone()),
+			Some(Fill::Gradient { paint, color }) => {
+				if let Some(color) = color {
+					style.color = Some((*color).into());
+				}
+				style.paint = Some(paint.clone());
+			}
 			Some(Fill::Image { animated, still }) => {
 				let image = animated.as_ref().filter(|_| animates).or(still.as_ref());
 				style.paint = image.map(|image| TextPaint::image(image.clone()));
@@ -190,17 +202,22 @@ fn gradient(
 		[] => None,
 		[only] => Some(Fill::Color(only.color.into())),
 		_ => {
+			let mut colors = stops.iter().map(|stop| Rgba::from(stop.color));
+			let seen = colors.find(|color| color.a > 0.);
 			// 7TV's stops are CSS's, where one before the stop before it is at that stop.
 			let stops = stops.iter().scan(f32::NEG_INFINITY, |furthest, stop| {
 				*furthest = furthest.max(stop.at);
 				Some(linear_color_stop(Rgba::from(stop.color), *furthest))
 			});
 			let gradient = draw(stops.collect());
-			Some(Fill::Gradient(if repeating {
-				gradient.repeating()
-			} else {
-				gradient
-			}))
+			Some(Fill::Gradient {
+				paint: if repeating {
+					gradient.repeating()
+				} else {
+					gradient
+				},
+				color: seen.map(|color| Rgba { a: 1., ..color }),
+			})
 		}
 	}
 }
@@ -296,14 +313,16 @@ mod tests {
 
 	#[test]
 	fn a_gradient_fills_the_name_and_its_shadows_follow_it() {
-		let stops = [(0., color(255, 0, 0)), (1., color(0, 0, 255))];
+		let faded_red = json!({"r": 255, "g": 0, "b": 0, "a": 128});
+		let stops = [(0., faded_red), (1., color(0, 0, 255))];
 		let shadow = json!({"color": {"r": 0, "g": 0, "b": 0, "a": 128}, "offsetX": 1, "offsetY": 2.5, "blur": 3});
 		let style = paint(&[linear(&stops)], &[shadow]).style(name(), true);
 		let gradient = [
-			linear_color_stop(rgb(255, 0, 0), 0.),
+			linear_color_stop(rgba(255, 0, 0, 128), 0.),
 			linear_color_stop(rgb(0, 0, 255), 1.),
 		];
 		assert_eq!(style, HighlightStyle {
+			color: Some(rgb(255, 0, 0)),
 			paint: Some(TextPaint::linear_gradient(90., gradient).repeating()),
 			shadows: vec![TextShadow {
 				color: rgba(0, 0, 0, 128),
@@ -324,6 +343,7 @@ mod tests {
 			linear_color_stop(rgb(0, 0, 255), 1.),
 		];
 		let filled = HighlightStyle {
+			color: Some(rgb(255, 0, 0)),
 			paint: Some(farthest_corner_circle(gradient)),
 			shadows: vec![TextShadow {
 				color: rgba(0, 0, 0, 128),
@@ -337,6 +357,23 @@ mod tests {
 			painted.style(name(), false),
 			filled,
 			"a gradient doesn't play"
+		);
+	}
+
+	#[test]
+	fn a_gradient_gives_the_name_the_color_of_its_first_stop_that_can_be_seen() {
+		let clear = json!({"r": 9, "g": 9, "b": 9, "a": 0});
+		let fill = |stops: &[(f32, Value)]| paint(&[linear(stops)], &[]).style(name(), true).color;
+		let stops = [
+			(0., clear.clone()),
+			(0.5, color(0, 255, 0)),
+			(1., color(0, 0, 255)),
+		];
+		assert_eq!(fill(&stops), Some(rgb(0, 255, 0)));
+		assert_eq!(
+			fill(&[(0., clear.clone()), (1., clear)]),
+			name().color,
+			"the name keeps its color"
 		);
 	}
 

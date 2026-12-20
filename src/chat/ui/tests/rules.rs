@@ -67,8 +67,8 @@ fn the_rules_come_before_a_reply() {
 	room.screen.tap("Okay, Got It!");
 	room.screen.until(can_write);
 	assert_eq!(room.screen.texts_in("reply"), [
-		"Replying to Bob",
-		"a question"
+		"Replying to",
+		"Bob: a question"
 	]);
 }
 

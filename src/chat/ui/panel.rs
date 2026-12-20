@@ -113,9 +113,9 @@ impl ChatPanel {
 			cx.new(|cx| ChatGate::new(client, channel, room, viewer_id, preferences, cx))
 		};
 		let composer = {
-			let (gate, client) = (gate.clone(), client.clone());
+			let (gate, client, viewer) = (gate.clone(), client.clone(), viewer.clone());
 			let (channel, assets) = (channel.clone(), assets.clone());
-			cx.new(|cx| Composer::new(chat, room, gate, client, channel, assets, cx))
+			cx.new(|cx| Composer::new(chat, viewer, gate, client, channel, assets, cx))
 		};
 		let updates = follow(state.clone(), cx);
 		let live = Live {
@@ -332,12 +332,8 @@ impl ChatPanel {
 			}
 		};
 		let messages = self.release(messages, status, cx);
-		let senders = messages
-			.iter()
-			.filter_map(|message| message.sender.as_ref());
-		let user_ids = senders.map(|sender| sender.chatter.id.as_str());
 		self.assets
-			.update(cx, |assets, cx| assets.observe(user_ids, cx));
+			.update(cx, |assets, cx| assets.observe(&messages, cx));
 		self.timeline.show(messages);
 		self.status = status;
 		cx.notify();
