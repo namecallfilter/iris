@@ -23,8 +23,9 @@ enum Fill {
 	Color(Rgba),
 	Gradient {
 		paint: TextPaint,
-		/// That of its first stop, opaque, which a text that draws no paint fills a name with.
-		color: Rgba,
+		/// That of its first stop that can be seen, opaque, which a text that draws no paint fills
+		/// a name with.
+		color: Option<Rgba>,
 	},
 	/// A picture, of which there may be one that plays and one that stands still.
 	Image {
@@ -35,8 +36,8 @@ enum Fill {
 
 impl Paint {
 	/// `name` filled with the paint, which plays if it is animated and `animates`, and casting its
-	/// shadows. A gradient gives the name the color of its first stop as well, which a text that
-	/// draws no paint, such as a text input, fills it with. A name that the paint doesn't fill keeps
+	/// shadows. A gradient gives the name the color of its first stop that can be seen as well,
+	/// which a text that draws no paint, such as a text input, fills it with. A name that the paint doesn't fill keeps
 	/// its color.
 	pub fn style(&self, name: HighlightStyle, animates: bool) -> HighlightStyle {
 		let mut style = HighlightStyle {
@@ -46,7 +47,9 @@ impl Paint {
 		match &self.fill {
 			Some(Fill::Color(color)) => style.color = Some((*color).into()),
 			Some(Fill::Gradient { paint, color }) => {
-				style.color = Some((*color).into());
+				if let Some(color) = color {
+					style.color = Some((*color).into());
+				}
 				style.paint = Some(paint.clone());
 			}
 			Some(Fill::Image { animated, still }) => {
@@ -198,8 +201,9 @@ fn gradient(
 	match stops {
 		[] => None,
 		[only] => Some(Fill::Color(only.color.into())),
-		[first, ..] => {
-			let first = Rgba::from(first.color);
+		_ => {
+			let mut colors = stops.iter().map(|stop| Rgba::from(stop.color));
+			let seen = colors.find(|color| color.a > 0.);
 			// 7TV's stops are CSS's, where one before the stop before it is at that stop.
 			let stops = stops.iter().scan(f32::NEG_INFINITY, |furthest, stop| {
 				*furthest = furthest.max(stop.at);
@@ -212,7 +216,7 @@ fn gradient(
 				} else {
 					gradient
 				},
-				color: Rgba { a: 1., ..first },
+				color: seen.map(|color| Rgba { a: 1., ..color }),
 			})
 		}
 	}
@@ -353,6 +357,23 @@ mod tests {
 			painted.style(name(), false),
 			filled,
 			"a gradient doesn't play"
+		);
+	}
+
+	#[test]
+	fn a_gradient_gives_the_name_the_color_of_its_first_stop_that_can_be_seen() {
+		let clear = json!({"r": 9, "g": 9, "b": 9, "a": 0});
+		let fill = |stops: &[(f32, Value)]| paint(&[linear(stops)], &[]).style(name(), true).color;
+		let stops = [
+			(0., clear.clone()),
+			(0.5, color(0, 255, 0)),
+			(1., color(0, 0, 255)),
+		];
+		assert_eq!(fill(&stops), Some(rgb(0, 255, 0)));
+		assert_eq!(
+			fill(&[(0., clear.clone()), (1., clear)]),
+			name().color,
+			"the name keeps its color"
 		);
 	}
 

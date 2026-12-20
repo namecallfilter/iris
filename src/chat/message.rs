@@ -131,8 +131,10 @@ impl Chatter {
 	/// Whether `name`, in any case, is the login or the display name of the chatter.
 	#[must_use]
 	pub fn is_named(&self, name: &str) -> bool {
-		name.eq_ignore_ascii_case(&self.login)
-			|| name.to_lowercase() == self.display_name.to_lowercase()
+		fn lowercase(text: &str) -> impl Iterator<Item = char> + '_ {
+			text.chars().flat_map(char::to_lowercase)
+		}
+		name.eq_ignore_ascii_case(&self.login) || lowercase(name).eq(lowercase(&self.display_name))
 	}
 }
 

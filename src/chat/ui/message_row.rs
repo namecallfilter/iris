@@ -451,7 +451,8 @@ impl MessageLook<'_> {
 			gifs: GifPlace::Below,
 			names: Names::Colored(background),
 		};
-		self.push_body(&mut text, &body, &self.tokens_of(&body, None), None, style);
+		let tokens = tokens(&body, |_| None, |name| self.assets.chatter(name));
+		self.push_body(&mut text, &body, &tokens, None, style);
 		if let PrivateNotice::Callout {
 			link: Some(link), ..
 		} = notice
