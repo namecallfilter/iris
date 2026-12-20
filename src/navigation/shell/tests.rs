@@ -34,7 +34,12 @@ struct Launched {
 
 impl Launched {
 	fn new() -> Self {
-		let server = Server::start(answer);
+		Self::answering(answer)
+	}
+
+	/// The shell, whose requests `reply` answers.
+	fn answering(reply: impl FnMut(&Request) -> Reply + Send + 'static) -> Self {
+		let server = Server::start(reply);
 		let twitch = TwitchClient::with_endpoint(&server.endpoint).unwrap();
 		let (chat, dial) = MockTwitch::new();
 		let connector = ChatConnector::with_dial(twitch.clone(), dial);
@@ -940,6 +945,37 @@ fn back_from_the_channel_opened_from_the_player_shows_the_player_again() {
 }
 
 #[test]
+fn opening_a_screen_under_the_channel_from_the_player_leaves_the_player_in_its_bar() {
+	let mut launched = Launched::answering(|request| {
+		let login = request.body["variables"]["login"].as_str();
+		if operation(request) != "ChannelDetails" || login != Some("ann") {
+			return answer(request);
+		}
+		let mut ann = channel_page::channel("ann", &["7"]);
+		ann["stream"] = browse::stream("Ann", 1);
+		channel_page::details(&ann)
+	});
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	let chess = launched.route();
+	launched.open("Ann, 1 viewers");
+	launched.tap("Ann");
+	launched.until_says("Live now");
+	let mut live_category = launched.screen.all(|view| view.text == "Chess")[0];
+	while launched.screen.view(live_category).role != Some(Role::Button) {
+		live_category = launched.screen.parent(live_category);
+	}
+	launched.screen.app.click(live_category);
+	launched.settle();
+	assert_eq!(launched.routes(Tab::Browse), [
+		Route::Tab(Tab::Browse),
+		chess
+	]);
+	assert!(launched.shows("mini-player"));
+	assert!(!launched.shows("live-title"));
+}
+
+#[test]
 fn back_from_the_channel_of_a_chatter_shows_their_card_over_the_player_again() {
 	let card = "Account created · March 5, 2019";
 	let mut launched = Launched::new();
@@ -994,7 +1030,10 @@ fn the_back_gesture_and_a_pull_show_the_tabs_and_their_bar_under_the_player() {
 	}
 	launched.screen.move_value(back, 0.3);
 	let shown = launched.screen.all(|_| true);
-	let at = |node| shown.iter().position(|&shown| shown == node);
+	let at = |node| {
+		let at = shown.iter().position(|&shown| shown == node);
+		at.expect("the bar and the player are shown")
+	};
 	let bar = launched.bar();
 	assert!(
 		bar.iter().all(|&item| at(item) < at(player)),

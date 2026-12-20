@@ -7,7 +7,7 @@ use gpui::{App, Entity, EventEmitter, Result, Subscription, Svg, Task, TaskExt, 
 use crate::api::{TwitchClient, User};
 use crate::auth::{AccountChanged, AuthStore};
 use crate::chat::ChatConnector;
-use crate::navigation::screen::{self, Screens};
+use crate::navigation::screen::{self, Opened, Screens};
 use crate::navigation::{Link, Route, Tab, links};
 use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
 use crate::settings::PreferencesStore;
@@ -35,10 +35,13 @@ pub struct Shell {
 
 /// Where the screen is that the player made way for: on top of the stack of the tab at `tab` when
 /// the stack has `len` screens.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct MadeWay {
 	tab: usize,
 	len: usize,
+	/// Forgets the screen once a screen of the tab opens one under it, which takes it away as Back
+	/// would.
+	_opened: Subscription,
 }
 
 /// A link that the system opened the app with.
@@ -104,9 +107,7 @@ impl Shell {
 				route => {
 					shell.open(route, cx);
 					if player.read(cx).is_minimized() {
-						let tab = shell.tabs.read(cx).selected();
-						let len = shell.navigator(cx).read(cx).len();
-						shell.made_way_for = Some(MadeWay { tab, len });
+						shell.made_way_for = Some(shell.made_way(cx));
 					}
 				}
 			}),
@@ -154,19 +155,36 @@ impl Shell {
 		navigator.update(cx, |navigator, cx| screen::open(navigator, route, cx));
 	}
 
+	/// The screen on top of the tab that the user is on, which the player has made way for.
+	fn made_way(&self, cx: &mut Context<Self>) -> MadeWay {
+		let tab = self.tabs.read(cx).selected();
+		let navigator = self.navigator(cx);
+		let len = navigator.read(cx).len();
+		let opened = cx.subscribe(&navigator, move |shell, navigator, _: &Opened, cx| {
+			if navigator.read(cx).len() < len {
+				shell.made_way_for = None;
+			}
+		});
+		MadeWay {
+			tab,
+			len,
+			_opened: opened,
+		}
+	}
+
 	/// Shows the player in the whole window again once Back has taken away the screen that it made
 	/// way for, and forgets that screen once the user is on another tab.
 	fn return_to_player(&mut self, window: &Window, cx: &mut Context<Self>) {
-		let Some(made_way) = self.made_way_for else {
+		let Some(&MadeWay { tab, len, .. }) = self.made_way_for.as_ref() else {
 			return;
 		};
 		let tabs = self.tabs.read(cx);
-		if tabs.selected() != made_way.tab {
+		if tabs.selected() != tab {
 			self.made_way_for = None;
 			return;
 		}
-		let navigator = tabs.tabs().nth(made_way.tab).flatten();
-		if navigator.is_some_and(|navigator| navigator.read(cx).len() < made_way.len) {
+		let navigator = tabs.tabs().nth(tab).flatten();
+		if navigator.is_some_and(|navigator| navigator.read(cx).len() < len) {
 			self.made_way_for = None;
 			self.player
 				.update(cx, |player, cx| player.expand(window, cx));
