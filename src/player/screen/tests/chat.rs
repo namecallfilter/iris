@@ -5,13 +5,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use super::phone::{Phone, stream, video};
 use super::told;
 use crate::api::test_server::{Reply, Request};
 use crate::chat::mock_twitch::MockSocket;
-use crate::chat::test_room::{chat_access, operation, wait};
+use crate::chat::test_room::{chat_access, operation, wait, written};
 use crate::engagement::tests::poll;
 use crate::player::PlayerScreenEvent;
 
@@ -164,6 +165,68 @@ fn the_polls_of_a_live_channel_show_over_its_chat() {
 	phone.tap("Chat options");
 	assert!(phone.says("Refresh emotes and badges"));
 	assert!(!phone.says("Chatters") && !phone.says("Reconnect"));
+}
+
+/// A poll that started a minute before, and a message that Mod pinned, in the live channel.
+fn twitch_with_poll_and_pin() -> impl FnMut(&Request) -> Option<Reply> + Send + 'static {
+	let started = (Timestamp::now() - SignedDuration::from_mins(1)).to_string();
+	move |request| {
+		Some(Reply::data(&match operation(request) {
+			"ViewablePoll" => {
+				let mut poll = poll("ACTIVE", [3, 1], None);
+				poll["user"]["viewablePoll"]["startedAt"] = json!(started);
+				poll
+			}
+			"PinnedChat" => {
+				let pin = json!({"node": {
+					"id": "pin",
+					"startsAt": "1970-01-01T00:00:00Z",
+					"endsAt": null,
+					"pinnedBy": {"id": "9", "login": "mod", "displayName": "Mod"},
+					"pinnedMessage": written("rules", "Read the rules", None),
+				}});
+				json!({"channel": {"pinnedChatMessages": {"edges": [pin]}}})
+			}
+			_ => return None,
+		}))
+	}
+}
+
+#[test]
+fn what_happens_in_a_live_channel_lies_in_one_deck_with_the_newest_in_front() {
+	let mut phone = Phone::with_twitch(twitch_with_poll_and_pin());
+	phone.watch(stream());
+	phone.plays();
+	let _irc = phone.join_chat();
+	let mut hermes = wait(phone.chat.accept_hermes());
+	let [_, raids] = wait(hermes.subscribe());
+	phone.until("the deck", |phone| phone.has("Show all highlights"));
+	assert!(
+		phone.says("Cat: Read the rules"),
+		"the pin is newer than the poll"
+	);
+	assert!(!phone.says("Next game?"));
+
+	phone.tap("Show all highlights");
+	assert!(phone.says("Pinned by Mod") && phone.says("Next game?"));
+	assert!(!phone.says("75%"), "each card shows at a glance");
+	phone.tap("Next game?");
+	assert!(phone.says("75%") && !phone.says("Pinned by Mod"));
+
+	let raid = json!({"type": "raid_update_v2", "raid": {
+		"id": "raid", "source_id": "1", "target_id": "2", "target_login": "target",
+		"target_display_name": "Target", "target_profile_image": null,
+		"viewer_count": 20, "remaining_duration_seconds": 90, "transition_jitter_seconds": 5,
+	}});
+	wait(hermes.notify(&raids, "1", &raid));
+	phone.until_says("channel is raiding Target with 20 viewers.");
+	assert!(!phone.says("75%"), "the raid that arrived is in front");
+
+	assert_eq!(phone.misfits(), [""; 0]);
+	phone.tap("Show all highlights");
+	assert_eq!(phone.misfits(), [""; 0], "spread");
+	phone.tap("Raid on Target");
+	assert!(phone.says("channel is raiding Target with 20 viewers."));
 }
 
 #[test]

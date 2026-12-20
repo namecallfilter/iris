@@ -6,6 +6,7 @@
 mod avatar;
 mod category;
 mod header;
+mod highlight_deck;
 mod list_scroll;
 mod pull_to_refresh;
 pub mod radius;
@@ -27,6 +28,7 @@ mod viewers;
 pub use avatar::AvatarRing;
 pub use category::{BrowseCategory, CategoryCard, CategoryCardSkeleton};
 pub use header::{PageHeader, SectionHeader};
+pub use highlight_deck::{DeckState, Highlight, HighlightDeck, highlight_card};
 pub use list_scroll::ListScroll;
 pub use pull_to_refresh::{PullToRefresh, refreshable};
 pub use remote_image::{remote_image, sized_url};

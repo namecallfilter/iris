@@ -2,10 +2,12 @@
 //! points, claim the bonus for watching, and share watch streaks and subscription anniversaries.
 //!
 //! The player keeps one [`EngagementController`], tells it which channel is watched and when the
-//! session of its [`TwitchClient`](crate::api::TwitchClient) changes, and places the views, each of
-//! which shows nothing while there is nothing to do:
-//! - [`PollCard`], [`PredictionCard`] and [`MilestoneShareBanner`] above the chat,
-//! - [`ChannelPointsBonusButton`] in the chat's toolbar.
+//! session of its [`TwitchClient`](crate::api::TwitchClient) changes, and places what there is to
+//! do, which is nothing while there is nothing to do:
+//! - the [highlights](crate::ui::Highlight) of [`PollCard`], [`PredictionCard`] and
+//!   [`MilestoneShareBanner`] in the deck above the chat, along with the view of [`PredictionCard`],
+//!   which is the sheet in which the user predicts,
+//! - [`ChannelPointsBonusButton`] above the chat.
 
 mod bonus;
 mod bonus_button;

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::android::TestApp;
 use gpui::prelude::*;
-use gpui::{Entity, SharedString, WindowOptions};
+use gpui::{Entity, SharedString, Window, WindowOptions, div};
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
@@ -202,7 +202,23 @@ pub fn enter(
 	(Screen::new(app), twitch, taps, shown, server)
 }
 
-/// Opens a window with the panel that `make` makes, for a user who has the default preferences.
+/// The panel under the cards of what happens in its chat, one under the other.
+struct Highlighted(Entity<ChatPanel>);
+
+impl Render for Highlighted {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let highlights = self.0.update(cx, |panel, cx| panel.highlights(window, cx));
+		div()
+			.flex()
+			.flex_col()
+			.size_full()
+			.children(highlights.into_iter().map(|highlight| highlight.card))
+			.child(div().flex_1().min_h_0().child(self.0.clone()))
+	}
+}
+
+/// Opens a window with the panel that `make` makes, under what happens in its chat, for a user who
+/// has the default preferences.
 pub fn open_window(
 	make: impl FnOnce(Entity<PreferencesStore>, &mut Context<ChatPanel>) -> ChatPanel + 'static,
 ) -> (TestApp, Shown) {
@@ -215,7 +231,7 @@ pub fn open_window(
 		cx.open_window(WindowOptions::default(), |_, cx| {
 			let view = cx.new(|cx| make(given, cx));
 			panel = Some(view.clone());
-			view
+			cx.new(|_| Highlighted(view))
 		})
 		.unwrap();
 		Shown {

@@ -2,15 +2,15 @@ use gpui::android::TextInputState;
 use gpui::components::{Button, TextField, Theme, TypeStyleExt};
 use gpui::material_symbols::{LOCAL_FIRE_DEPARTMENT, STARS};
 use gpui::prelude::*;
-use gpui::{Context, Div, Empty, Entity, FontWeight, ReadGlobal, Window, div};
+use gpui::{Context, Div, Entity, FontWeight, ReadGlobal, SharedString, Window, div};
 
 use super::EngagementController;
 use super::milestones::{MAX_MESSAGE_CHARACTERS, Milestone};
 use super::parts::ErrorText;
-use crate::ui::{TintedIcon, color_scheme, radius, spacing};
+use crate::ui::{Highlight, TintedIcon, color_scheme, highlight_card, spacing};
 
 /// Offers to share a watch streak or a subscription anniversary in the chat, with a message if the
-/// user likes.
+/// user likes, as a card in the deck above the chat.
 #[derive(Debug)]
 pub struct MilestoneShareBanner {
 	controller: Entity<EngagementController>,
@@ -32,25 +32,20 @@ impl MilestoneShareBanner {
 			composer: None,
 		}
 	}
-}
 
-impl Render for MilestoneShareBanner {
-	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let watched = self.controller.read(cx).watched();
-		let Some((milestones, milestone)) = watched.and_then(|watched| {
-			let milestones = &watched.milestones;
-			Some((milestones, milestones.offered()?))
-		}) else {
-			return Empty.into_any_element();
-		};
-		let (icon, title) = match milestone {
+	/// The card of the milestone that the user can share, if there is one, for the deck above the
+	/// chat.
+	pub fn highlight(&self, window: &Window, cx: &Context<Self>) -> Option<Highlight> {
+		let milestones = &self.controller.read(cx).watched()?.milestones;
+		let milestone = milestones.offered()?;
+		let (icon, title): (_, SharedString) = match milestone {
 			Milestone::WatchStreak { streams, .. } => (
-				LOCAL_FIRE_DEPARTMENT.svg(),
-				format!("You have watched {streams} streams in a row!"),
+				LOCAL_FIRE_DEPARTMENT,
+				format!("You have watched {streams} streams in a row!").into(),
 			),
-			Milestone::SubscriptionAnniversary { months, .. } => (STARS.svg(), match months {
-				1 => "You have subscribed for 1 month!".to_owned(),
-				months => format!("You have subscribed for {months} months!"),
+			Milestone::SubscriptionAnniversary { months, .. } => (STARS, match months {
+				1 => "You have subscribed for 1 month!".into(),
+				months => format!("You have subscribed for {months} months!").into(),
 			}),
 		};
 		let scheme = color_scheme(window, cx);
@@ -59,7 +54,7 @@ impl Render for MilestoneShareBanner {
 			.flex()
 			.items_center()
 			.gap(spacing::MD)
-			.child(TintedIcon::primary(icon))
+			.child(TintedIcon::primary(icon.svg()))
 			.child(
 				div()
 					.flex_1()
@@ -68,13 +63,13 @@ impl Render for MilestoneShareBanner {
 						div()
 							.type_style(typography.title_small)
 							.font_weight(FontWeight::BOLD)
-							.child(title),
+							.child(title.clone()),
 					)
 					.child(
 						div()
 							.type_style(typography.body_small)
 							.text_color(scheme.on_surface_variant)
-							.child("Share it in the chat."),
+							.child(INVITATION),
 					),
 			);
 
@@ -84,22 +79,27 @@ impl Render for MilestoneShareBanner {
 			Some(composer) => composer.form(cx),
 			None => offer(id.to_owned(), cx),
 		};
-		div()
-			.id("milestone")
+		let card = highlight_card("milestone", &scheme)
 			.flex()
 			.flex_col()
 			.gap(spacing::SM)
-			.w_full()
 			.p(spacing::LG)
-			.rounded(radius::LG)
-			.bg(scheme.surface_container_low)
-			.text_color(scheme.on_surface)
 			.child(heading)
 			.children(milestones.error().cloned().map(ErrorText))
-			.child(body)
-			.into_any_element()
+			.child(body);
+		Some(Highlight {
+			key: format!("milestone-{id}").into(),
+			since: None,
+			icon,
+			title,
+			detail: INVITATION.into_any_element(),
+			card: card.into_any_element(),
+		})
 	}
 }
+
+/// What a milestone's card asks of the user.
+const INVITATION: &str = "Share it in the chat.";
 
 impl Composer {
 	fn form(&self, cx: &Context<MilestoneShareBanner>) -> Div {

@@ -21,7 +21,7 @@ use crate::engagement::{
 	ChannelPointsBonusButton, EngagementChannel, MilestoneShareBanner, PollCard, PredictionCard,
 };
 use crate::moderation::{BlockedUsersSet, ChatUserCard, ChattersSheet};
-use crate::ui::{StreamChannel, color_scheme, spacing};
+use crate::ui::{DeckState, HighlightDeck, StreamChannel, color_scheme, spacing};
 
 /// The chat of what the user watches, with what they can do in the channel, and who a chatter is or
 /// who is there over it.
@@ -60,6 +60,8 @@ struct Engagement {
 	prediction: Entity<PredictionCard>,
 	milestone: Entity<MilestoneShareBanner>,
 	bonus: Entity<ChannelPointsBonusButton>,
+	/// The cards of the channel and of its chat, which lie in one deck.
+	deck: Entity<DeckState>,
 }
 
 enum Sheet {
@@ -149,6 +151,7 @@ impl ChatSide {
 			prediction: cx.new(|cx| PredictionCard::new(engagement.clone(), cx)),
 			milestone: cx.new(|_| MilestoneShareBanner::new(engagement.clone())),
 			bonus: cx.new(|_| ChannelPointsBonusButton::new(engagement.clone())),
+			deck: cx.new(|_| DeckState::default()),
 		};
 		Self::new(chats, shown, Chat::Live { chat, engagement }, panel)
 	}
@@ -359,26 +362,42 @@ impl ChatSide {
 		move |window, cx| close(&(), window, cx)
 	}
 
-	/// What the viewers of a live channel can take part in, which scrolls rather than leaving no
-	/// room for the chat.
-	fn cards(&self) -> Option<Stateful<Div>> {
+	/// What stands out in a live channel: the bonus to claim and the deck of what happens and what
+	/// the viewers can take part in, which scrolls rather than leaving no room for the chat.
+	fn highlights(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
 		let Chat::Live { engagement, .. } = &self.chat else {
 			return None;
 		};
-		let cards = div()
+		let mut highlights = self
+			.panel
+			.update(cx, |panel, cx| panel.highlights(window, cx));
+		highlights.extend(
+			engagement
+				.poll
+				.update(cx, |card, cx| card.highlight(window, cx)),
+		);
+		highlights.extend(
+			engagement
+				.prediction
+				.update(cx, |card, cx| card.highlight(cx)),
+		);
+		highlights.extend(
+			engagement
+				.milestone
+				.update(cx, |card, cx| card.highlight(window, cx)),
+		);
+		let highlights = div()
 			.id("engagement")
 			.flex()
 			.flex_col()
 			.flex_none()
-			.gap(spacing::XS)
 			.max_h(relative(0.5))
 			.px(spacing::SM)
 			.overflow_y_scroll()
 			.child(engagement.bonus.clone())
-			.child(engagement.poll.clone())
-			.child(engagement.prediction.clone())
-			.child(engagement.milestone.clone());
-		Some(cards)
+			.child(HighlightDeck::new(&engagement.deck, highlights))
+			.child(engagement.prediction.clone());
+		Some(highlights)
 	}
 }
 
@@ -423,7 +442,7 @@ impl Render for ChatSide {
 			.size_full()
 			.bg(scheme.background)
 			.text_color(scheme.on_background)
-			.children(self.cards())
+			.children(self.highlights(window, cx))
 			.child(div().flex_1().min_h_0().child(self.panel.clone()))
 			.children(sheet)
 	}

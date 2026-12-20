@@ -15,6 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, session};
+use self::screen::phone_screen;
 
 /// Why Twitch refuses a mutation.
 fn refusal() -> Value {
@@ -239,6 +240,27 @@ fn a_card_can_be_minimized_and_closed() {
 	phone.screen.tap("Expand prediction");
 	phone.screen.tap("See details");
 	assert!(phone.shows("You spent 50 points on “Yes”. You won 100 points."));
+}
+
+#[test]
+fn the_cards_fit_in_front_of_the_deck_beside_a_landscape_video() {
+	let mut phone = Phone::watching();
+	phone.answer("ViewablePoll", &poll("ACTIVE", [1, 3], None));
+	phone.answer("Predictions", &PREDICTION.data());
+	phone.answer("WatchStreak", &streak("CAN_SHARE"));
+	phone.wait_for("Chess");
+	phone.wait_for("Yes");
+	phone.wait_for("You have watched 5 streams in a row!");
+	assert!(
+		phone.shows("1") && phone.shows("2"),
+		"the outcomes are numbered"
+	);
+	// The chat beside the video is 280 dp wide at least, and the card in front is in from its
+	// sides.
+	for font_scale in [1., 1.3] {
+		let side = phone_screen(256., 640., font_scale);
+		assert_eq!(phone.screen.misfits(&side), [""; 0], "at {font_scale}");
+	}
 }
 
 #[test]

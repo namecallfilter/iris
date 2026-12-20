@@ -19,7 +19,7 @@ use super::super::live::{AccountStatus, LiveChat, LiveChatState, Raid, can_be_re
 use super::super::message::{ChatMessage, Chatter};
 use super::super::source::PinnedMessage;
 use super::super::vod::{VodChat, VodChatState};
-use super::banners::{pin_banner, raid_banner};
+use super::banners::{pin_highlight, raid_highlight};
 use super::composer::{Composer, FIELD_HEIGHT, MessageSent, Room};
 use super::delay::{ChatVideo, Delay, Hold};
 use super::gate::{ChatGate, Gate};
@@ -32,10 +32,10 @@ use super::timeline::{Timeline, shown_messages};
 use crate::api::TwitchClient;
 use crate::moderation::BlockedUsersSet;
 use crate::settings::PreferencesStore;
-use crate::ui::{EmptyMessage, color_scheme, is_dark, radius, spacing, typography};
+use crate::ui::{EmptyMessage, Highlight, color_scheme, is_dark, radius, spacing, typography};
 
-/// A chat with everything around it: what is pinned or happens, its messages, and where to write
-/// one if it is live.
+/// A chat with everything around it: its messages, and where to write one if it is live. What is
+/// pinned or happens in it are [highlights](Self::highlights) for its owner to show above it.
 ///
 /// It takes the size of its parent, which makes room for the keyboard and the system bars.
 pub struct ChatPanel {
@@ -570,8 +570,13 @@ impl ChatPanel {
 		is_shown.then(line)
 	}
 
-	fn banners(&self, live: &Live, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
-		let mut banners = Vec::new();
+	/// What happens in a live chat, for its owner to put in the deck above it: the raid that its
+	/// viewers are sent on, and the message that is pinned, unless the user closed them.
+	pub fn highlights(&self, window: &Window, cx: &Context<Self>) -> Vec<Highlight> {
+		let Source::Live(live) = &self.source else {
+			return Vec::new();
+		};
+		let mut highlights = Vec::new();
 		let raid = live.raid.as_ref();
 		if let Some(raid) = raid.filter(|raid| live.closed_raid.as_ref() != Some(&raid.id)) {
 			let id = raid.id.clone();
@@ -579,8 +584,9 @@ impl ChatPanel {
 				panel.with_live(cx, |live| live.closed_raid = Some(id.clone()));
 			});
 			let scheme = color_scheme(window, cx);
-			let banner = raid_banner(&scheme, &self.channel.login, raid, &self.handlers, close);
-			banners.push(banner.into_any_element());
+			let highlight =
+				raid_highlight(&scheme, &self.channel.login, raid, &self.handlers, close);
+			highlights.push(highlight);
 		}
 		let pin = live.pin.as_ref().filter(|pin| {
 			live.closed_pin.as_ref() != Some(&pin.id) && !self.is_hidden(&pin.message, cx)
@@ -594,10 +600,15 @@ impl ChatPanel {
 				panel.with_live(cx, |live| live.is_pin_expanded = !live.is_pin_expanded);
 			});
 			let look = self.look(window, cx);
-			let banner = pin_banner(&look, pin, live.is_pin_expanded, toggle, close);
-			banners.push(banner.into_any_element());
+			highlights.push(pin_highlight(
+				&look,
+				pin,
+				live.is_pin_expanded,
+				toggle,
+				close,
+			));
 		}
-		banners
+		highlights
 	}
 
 	/// The bar under a recorded chat, which says so and has its options.
@@ -655,13 +666,12 @@ fn follow<S: 'static>(mut state: watch::Receiver<S>, cx: &Context<ChatPanel>) ->
 impl Render for ChatPanel {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let (banners, bottom, thread) = match &self.source {
+		let (bottom, thread) = match &self.source {
 			Source::Live(live) => (
-				self.banners(live, window, cx),
 				live.composer.clone().into_any_element(),
 				self.thread_sheet(live, window, cx),
 			),
-			Source::Replay(_) => (Vec::new(), self.replay_bar(window, cx), None),
+			Source::Replay(_) => (self.replay_bar(window, cx), None),
 		};
 		div()
 			.flex()
@@ -670,7 +680,6 @@ impl Render for ChatPanel {
 			.bg(scheme.background)
 			.text_color(scheme.on_surface)
 			.children(self.reconnecting_line(window, cx))
-			.children(banners)
 			.child(
 				div()
 					.relative()
