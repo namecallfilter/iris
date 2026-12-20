@@ -21,6 +21,7 @@ mod stream;
 pub(crate) mod tests;
 mod theme;
 mod tinted_icon;
+mod title_tooltip;
 pub mod typography;
 mod verified;
 mod viewers;
@@ -41,5 +42,6 @@ pub use theme::{
 	ThemeMode, color_scheme, is_dark, live_red, set_theme, show_system_bar_icons, theme,
 };
 pub use tinted_icon::TintedIcon;
+pub use title_tooltip::{TITLE_TOOLTIP_STAYS, title_tooltip};
 pub use verified::verified_icon;
 pub use viewers::{compact_count, grouped, live_dot};

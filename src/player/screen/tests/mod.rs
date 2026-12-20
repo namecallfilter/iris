@@ -16,7 +16,7 @@ use super::seek_bar::SeekBar;
 use crate::api::test_server::Reply;
 use crate::chat::test_room::operation;
 use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
-use crate::ui::{ThemeMode, set_theme};
+use crate::ui::{TITLE_TOOLTIP_STAYS, ThemeMode, set_theme};
 
 fn track(id: &str, height: u32, frame_rate: u32) -> Value {
 	json!({
@@ -351,7 +351,7 @@ fn holding_the_title_shows_it_whole_for_a_moment_and_opens_no_channel() {
 	};
 	assert_eq!(titles(&phone), 2, "the tooltip has the whole title");
 	assert_eq!(phone.take_events(), [], "the channel is not opened");
-	thread::sleep(CONTROLS_STAY + Duration::from_millis(500));
+	thread::sleep(TITLE_TOOLTIP_STAYS + Duration::from_millis(500));
 	phone.host.run();
 	phone.sync();
 	assert_eq!(titles(&phone), 1, "the tooltip hides by itself");

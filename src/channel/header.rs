@@ -3,15 +3,15 @@
 use std::rc::Rc;
 
 use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role, TouchTargetElement};
-use gpui::components::{RichTooltip, Theme, TooltipBox, TooltipState, TypeStyleExt};
+use gpui::components::{RichTooltip, Theme, TooltipBox, TypeStyleExt};
 use gpui::material_symbols::STAR;
 use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px};
 
 use crate::api::{Channel, Stream, User};
 use crate::ui::{
-	AvatarRing, Skeleton, StreamChannel, color_scheme, compact_count, radius, spacing, typography,
-	verified_icon,
+	AvatarRing, Skeleton, StreamChannel, color_scheme, compact_count, radius, spacing,
+	title_tooltip, typography, verified_icon,
 };
 
 const AVATAR: Pixels = px(72.);
@@ -179,9 +179,7 @@ struct OfflineTitle {
 
 impl RenderOnce for OfflineTitle {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let tooltip = window.use_keyed_state("offline-title", cx, |_, _| {
-			TooltipState::new(/* persistent= */ false)
-		});
+		let tooltip = window.use_keyed_state("offline-title", cx, |_, _| title_tooltip());
 		let shown = div()
 			.type_style(typography::CARD_TITLE)
 			.text_color(self.color)

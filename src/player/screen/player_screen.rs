@@ -30,7 +30,9 @@ use crate::moderation::BlockFailed;
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerEvent, PlayerState, Program};
 use crate::settings::PreferencesStore;
-use crate::ui::{AvatarRing, color_scheme, radius, show_system_bar_icons, spacing, typography};
+use crate::ui::{
+	AvatarRing, color_scheme, radius, show_system_bar_icons, spacing, title_tooltip, typography,
+};
 
 /// How far the user pulls the upright player down to leave it, if the finger is not flung.
 const PULL_AWAY: Pixels = px(80.);
@@ -195,7 +197,7 @@ impl PlayerScreen {
 			pull,
 			is_pulled: false,
 			back,
-			title_tooltip: cx.new(|_| TooltipState::new(/* persistent= */ false)),
+			title_tooltip: cx.new(|_| title_tooltip()),
 			_subscriptions: subscriptions,
 		}
 	}
