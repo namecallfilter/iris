@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui::android::{
 	AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role, WindowExt,
 };
-use gpui::components::{ButtonSize, IconButton, LoadingIndicator, TypeStyleExt};
+use gpui::components::{IconButton, LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::{ARROW_DOWNWARD, MORE_VERT};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px};
@@ -26,7 +26,7 @@ use super::gate::{ChatGate, Gate};
 use super::handlers::{Handler, Handlers};
 use super::message_row::MessageLook;
 use super::notice_text::counted;
-use super::room_modes::{delay_chip, room_mode_chips};
+use super::room_modes::{StatusChip, delay_chip, room_mode_chips};
 use super::thread_sheet::{ReplyHandler, Thread, thread_sheet};
 use super::timeline::{Timeline, shown_messages};
 use crate::api::TwitchClient;
@@ -275,6 +275,17 @@ impl ChatPanel {
 			Source::Live(live) => live.gate.read(cx).rules(),
 			Source::Replay(_) => &[],
 		}
+	}
+
+	/// What holds a live chat back: its room modes, and how far behind the broadcast it waits for
+	/// the video.
+	pub fn status_chips(&self, cx: &App) -> Vec<StatusChip> {
+		let Source::Live(live) = &self.source else {
+			return Vec::new();
+		};
+		let mut chips = room_mode_chips(&live.state.borrow().modes);
+		chips.extend(self.delay(cx).map(delay_chip));
+		chips
 	}
 
 	/// Shows the rules of a live chat, which the user may have accepted already.
@@ -589,34 +600,11 @@ impl ChatPanel {
 		banners
 	}
 
-	/// What holds a live chat back, over where the user writes: its room modes, and how far behind
-	/// the broadcast it waits for the video.
-	fn room_status(&self, live: &Live, window: &Window, cx: &App) -> Option<AnyElement> {
-		let modes = live.state.borrow().modes;
-		let mut chips = room_mode_chips(&modes);
-		chips.extend(self.delay(cx).map(delay_chip));
-		if chips.is_empty() {
-			return None;
-		}
-		let row = div()
-			.id("room-status")
-			.test_tag("room-status")
-			.flex()
-			.flex_none()
-			.gap(spacing::SM)
-			.px(spacing::MD)
-			.pt(spacing::SM)
-			.overflow_x_scroll()
-			.children(chips.iter().map(|chip| chip.render(window, cx)));
-		Some(row.into_any_element())
-	}
-
 	/// The bar under a recorded chat, which says so and has its options.
 	fn replay_bar(&self, window: &Window, cx: &App) -> AnyElement {
 		let scheme = color_scheme(window, cx);
 		let options = self.open_options.clone().map(|open_options| {
 			IconButton::standard("chat-options", "Chat options", MORE_VERT.svg())
-				.button_size(ButtonSize::Medium)
 				.on_click(move |_, window, cx| open_options(window, cx))
 		});
 		div()
@@ -667,14 +655,13 @@ fn follow<S: 'static>(mut state: watch::Receiver<S>, cx: &Context<ChatPanel>) ->
 impl Render for ChatPanel {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let (banners, status, bottom, thread) = match &self.source {
+		let (banners, bottom, thread) = match &self.source {
 			Source::Live(live) => (
 				self.banners(live, window, cx),
-				self.room_status(live, window, cx),
 				live.composer.clone().into_any_element(),
 				self.thread_sheet(live, window, cx),
 			),
-			Source::Replay(_) => (Vec::new(), None, self.replay_bar(window, cx), None),
+			Source::Replay(_) => (Vec::new(), self.replay_bar(window, cx), None),
 		};
 		div()
 			.flex()
@@ -692,7 +679,6 @@ impl Render for ChatPanel {
 					.child(self.messages(cx))
 					.children(self.jump_pill(window, cx)),
 			)
-			.children(status)
 			.child(bottom)
 			.children(thread)
 	}

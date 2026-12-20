@@ -42,7 +42,7 @@ pub(super) struct ChatOptions {
 }
 
 pub(super) struct LiveOptions {
-	/// The room modes.
+	/// The room modes, and how far behind the broadcast the chat waits for the video.
 	pub chips: Vec<StatusChip>,
 	/// Whether the chat can connect anew, as it is available.
 	pub can_reconnect: bool,
@@ -91,7 +91,7 @@ impl ChatOptions {
 	}
 }
 
-/// A sheet with the room modes of a chat over what the user can do with it, which calls `on_pick`
+/// A sheet with what holds a chat back over what the user can do with it, which calls `on_pick`
 /// with what the user picks.
 pub(super) fn chat_options_sheet(
 	state: &Entity<SheetState>, options: &ChatOptions,

@@ -1,9 +1,16 @@
 use gpui::android::{Environment, Role};
-use gpui::px;
+use gpui::prelude::*;
+use gpui::{WindowAppearance, px};
 use gpui_android_wire::PropId;
 
-use super::room::{Room, operation};
+use super::super::super::assets::{ChatAssetStore, ChatAssets, Providers};
+use super::super::super::mock_twitch::MockTwitch;
+use super::super::emote_picker::EmotePicker;
+use super::room::{Room, channel, client, operation, serve};
+use super::screen::Screen;
 use crate::api::test_server::Reply;
+use crate::settings::PreferencesStore;
+use crate::ui::tests::screen::{Screen as LaidOutScreen, phone_screen};
 
 fn open_picker(room: &mut Room) {
 	room.screen.tap("Show emotes");
@@ -55,15 +62,61 @@ fn emotes_are_picked_by_category() {
 	assert_eq!(room.screen.composer().text, "Kappa LUL Kappa subWave ");
 
 	room.screen.tap("Recent");
-	let mut shown = room.screen.texts_in("emote-picker");
-	shown.retain(|text| ["Kappa", "LUL", "subWave"].contains(text));
 	assert_eq!(
-		shown,
-		["subWave", "LUL", "Kappa"],
+		picked_from(&room.screen),
+		["subWave", "Kappa", "LUL"],
 		"the latest first, and once"
 	);
 	let image = room.screen.only(|view| view.image.contains("id-subWave"));
 	assert!(room.screen.view(image).image.starts_with("https://"));
+	room.screen.tap("LUL");
+	assert_eq!(picked_from(&room.screen), ["LUL", "subWave", "Kappa"]);
+}
+
+/// The tokens of the emotes that the picker shows.
+fn picked_from(screen: &Screen) -> Vec<&str> {
+	let mut shown = screen.texts_in("emote-picker");
+	shown.retain(|text| !TABS.contains(text));
+	shown
+}
+
+const TABS: [&str; 7] = [
+	"Recent", "Channel", "Global", "Unlocked", "7TV", "BTTV", "FFZ",
+];
+
+#[test]
+fn the_channel_offers_only_the_emotes_of_it_that_the_user_can_send() {
+	let mut attempts = 0;
+	let mut room = Room::open(/* is_signed_in= */ true, move |request| {
+		(operation(request) == "UnlockedChatEmotes").then(|| {
+			attempts += 1;
+			(attempts == 1).then_some(Reply::Status(500))
+		})?
+	});
+	open_picker(&mut room);
+	room.screen
+		.until(|screen| screen.says("Emotes did not load."));
+	assert!(
+		!room.screen.says("chanHi") && !room.screen.says("chanLocked"),
+		"what the user can send is not known yet"
+	);
+	room.screen.tap("Retry");
+	room.screen.until(|screen| screen.says("chanHi"));
+	assert!(!room.screen.says("chanLocked"));
+}
+
+#[test]
+fn the_emotes_used_in_any_chat_are_the_recent_ones_of_those_that_can_be_sent_here() {
+	let mut room = Room::signed_in();
+	room.remember(|preferences| {
+		for token in ["otherChannelEmote", "chanLocked", "Kappa", "subWave"] {
+			preferences.recent_emotes.add(token);
+		}
+	});
+	open_picker(&mut room);
+	room.screen.tap("Recent");
+	room.screen
+		.until(|screen| picked_from(screen) == ["subWave", "Kappa"]);
 }
 
 #[test]
@@ -110,4 +163,27 @@ fn emotes_that_did_not_load_can_be_tried_again() {
 	room.screen.tap("Retry");
 	room.screen.until(|screen| screen.says("subWave"));
 	assert!(!room.screen.says("Emotes did not load."));
+}
+
+#[test]
+fn the_name_of_every_category_of_emotes_shows_whole_in_a_row_that_scrolls() {
+	let server = serve(|_| None);
+	let client = client(&server, /* is_signed_in= */ true);
+	let (_twitch, dial) = MockTwitch::new();
+	let providers = Providers::local(&server.origin, dial);
+	let mut screen = LaidOutScreen::with_state(
+		WindowAppearance::Dark,
+		move |cx| {
+			let preferences = cx.new(|_| PreferencesStore::default());
+			let store = ChatAssetStore::new(client, providers);
+			let assets = cx.new(|cx| ChatAssets::new(store, channel(), preferences, cx));
+			cx.new(|cx| EmotePicker::new(assets, cx))
+		},
+		|picker, _, _| picker.clone(),
+	);
+	for font_scale in [1., 1.3] {
+		let phone = phone_screen(360., 640., font_scale);
+		assert!(screen.shows_whole(&phone, "Recent"));
+		assert_eq!(screen.misfits(&phone), [""; 0], "at {font_scale}");
+	}
 }

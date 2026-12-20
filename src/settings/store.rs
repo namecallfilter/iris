@@ -201,6 +201,8 @@ mod tests {
 			preferences.following_sort = StreamSort::ViewersHighToLow;
 			preferences.recent_searches.add("chess");
 			preferences.recent_searches.add("go");
+			preferences.recent_emotes.add("Kappa");
+			preferences.recent_emotes.add("catJAM");
 		});
 		let [
 			("gpui.write_preference", stored),
@@ -212,6 +214,7 @@ mod tests {
 		assert!(!stored.contains("password"));
 		let saved = app.update(|cx| store.read(cx).preferences().clone());
 		assert_eq!(saved.theme, ThemeMode::Dark);
+		assert_eq!(saved.recent_emotes.tokens(), ["catJAM", "Kappa"]);
 		assert_eq!(preferences(Ok(Some(stored)), Ok(Some(ad_proxy))), saved);
 		assert!(!format!("{saved:?}").contains("password"));
 	}
@@ -253,6 +256,7 @@ mod tests {
 			"chat": { "font_size": "large" },
 			"browse": { "live_channel_sort": "alphabetical" },
 			"recent_searches": ["chess"],
+			"recent_emotes": {"Kappa": 1},
 			"later": 1,
 		});
 		let ad_proxy = json!({ "enabled": true, "urls": ["http://a.example"] });

@@ -199,13 +199,16 @@ fn bob_says(irc: &mut MockSocket, id: &str, text: &str) {
 fn the_options_of_a_live_chat_tell_its_room_modes_and_connect_it_anew() {
 	let mut phone = Phone::watching_stream();
 	let mut irc = phone.join_chat();
+	phone.tap("Chat options");
 	wait(irc.send("@room-id=1;slow=30;emote-only=1 :tmi.twitch.tv ROOMSTATE #channel\r\n"));
 	phone.until_says("Slow mode · 30s");
-
-	phone.tap("Chat options");
 	assert!(phone.tagged("chat-options-modes").is_some());
 	let emotes_only = phone.host.app.all(|view| view.text == "Emotes only");
-	assert_eq!(emotes_only.len(), 2, "under the chat and over its options");
+	assert_eq!(
+		emotes_only.len(),
+		1,
+		"over its options, not over the composer"
+	);
 	for option in [
 		"Chat only",
 		"Refresh emotes and badges",
@@ -281,11 +284,11 @@ fn the_chat_can_have_the_screen_while_the_video_waits() {
 		preferences.chat.auto_sync = false;
 		preferences.chat.manual_delay_seconds = 5.;
 	});
-	assert!(phone.says("Delay · 5.0s"));
 	let video = phone.video();
 	phone.host.take_calls();
 
 	phone.tap("Chat options");
+	assert!(phone.says("Delay · 5.0s"), "among the options");
 	phone.tap("Chat only");
 	assert!(phone.tagged("chat-only-header").is_some());
 	assert_eq!(phone.video(), video, "the video keeps its view");
@@ -310,6 +313,7 @@ fn the_chat_can_have_the_screen_while_the_video_waits() {
 		true
 	);
 	phone.turn(false);
+	phone.tap("Chat options");
 	assert!(phone.says("Delay · 5.0s"));
 }
 

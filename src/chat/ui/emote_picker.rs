@@ -16,15 +16,11 @@ use crate::ui::{EmptyMessage, LoadState, color_scheme, is_dark, radius, spacing,
 
 const COLUMNS: u16 = 5;
 const EMOTE_SIZE: f32 = 40.;
-const MAX_RECENT: usize = 40;
 
 /// Lets the user pick emotes, which it emits as [`EmotePicked`].
 pub struct EmotePicker {
 	assets: Entity<ChatAssets>,
 	page: Page,
-	/// What the user picked, the latest first. What they pick again stays where it is, for they may
-	/// tap it several times in a row.
-	recent: Vec<ChatEmote>,
 	_assets: Subscription,
 }
 
@@ -55,7 +51,6 @@ impl EmotePicker {
 			_assets: cx.observe(&assets, |_, _, cx| cx.notify()),
 			assets,
 			page: Page::Category(EmoteCategory::Channel),
-			recent: Vec::new(),
 		}
 	}
 
@@ -67,26 +62,17 @@ impl EmotePicker {
 		});
 	}
 
-	fn pick(&mut self, emote: &ChatEmote, cx: &mut Context<Self>) {
-		if !self.recent.contains(emote) {
-			self.recent.insert(0, emote.clone());
-			self.recent.truncate(MAX_RECENT);
-			cx.notify();
-		}
-		cx.emit(EmotePicked(emote.token.clone()));
+	fn pick(&self, token: &str, cx: &mut Context<Self>) {
+		self.assets
+			.update(cx, |assets, cx| assets.remember_used([token], cx));
+		cx.emit(EmotePicked(token.to_owned()));
 	}
 
 	/// The emotes of the page that is shown.
 	fn emotes<'a>(&'a self, cx: &'a App) -> Vec<&'a ChatEmote> {
 		let assets = self.assets.read(cx);
 		match self.shown_page(cx) {
-			Page::Recent => {
-				let preferences = assets.preferences(cx);
-				let recent = self.recent.iter();
-				recent
-					.filter(|emote| emote.provider.shows_emotes(&preferences))
-					.collect()
-			}
+			Page::Recent => assets.recent_emotes(cx),
 			Page::Category(category) => assets.emotes(category).iter().collect(),
 		}
 	}
@@ -112,7 +98,6 @@ impl EmotePicker {
 	}
 
 	fn cell(index: usize, emote: &ChatEmote, window: &Window, cx: &Context<Self>) -> AnyElement {
-		let emote = emote.clone();
 		let token = SharedString::from(&emote.token);
 		let image = SharedUri::from(emote.url(is_dark(window, cx)));
 		let scheme = color_scheme(window, cx);
@@ -139,9 +124,9 @@ impl EmotePicker {
 					.text_center()
 					.type_style(typography::BADGE)
 					.text_color(scheme.on_surface_variant)
-					.child(token),
+					.child(token.clone()),
 			)
-			.on_click(cx.listener(move |picker, _, _, cx| picker.pick(&emote, cx)))
+			.on_click(cx.listener(move |picker, _, _, cx| picker.pick(&token, cx)))
 			.into_any_element()
 	}
 
@@ -221,12 +206,14 @@ impl Render for EmotePicker {
 			.child(
 				div()
 					.id("emote-pages")
+					.flex()
 					.overflow_x_scroll()
 					.px(spacing::MD)
 					.py(spacing::SM)
 					.child(
 						ConnectedButtonGroup::new()
 							.role(ToggleRole::Tab)
+							.flex_none()
 							.buttons(pages),
 					),
 			)

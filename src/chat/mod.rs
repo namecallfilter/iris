@@ -43,7 +43,7 @@ pub use source::{
 };
 #[cfg(test)]
 pub(crate) use ui::tests::room as test_room;
-pub use ui::{ChatPanel, ChatVideo, StatusChip, room_mode_chips};
+pub use ui::{ChatPanel, ChatVideo, StatusChip};
 pub use vod::{VodChat, VodChatState};
 
 /// How a chat gets on with Twitch.

@@ -3,10 +3,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use gpui::android::TestApp;
 use gpui::prelude::*;
-use gpui::{Entity, WindowOptions};
+use gpui::{Entity, SharedString, WindowOptions};
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
@@ -115,6 +117,33 @@ impl Room {
 	pub fn preferences(&mut self) -> Preferences {
 		let preferences = &self.shown.preferences;
 		(self.screen.app).update(|cx| preferences.read(cx).preferences().clone())
+	}
+
+	/// What the chips that say what holds the chat back say, which its options show.
+	pub fn status(&mut self) -> Vec<SharedString> {
+		let panel = &self.shown.panel;
+		self.screen.app.update(|cx| {
+			let chips = panel.read(cx).status_chips(cx).into_iter();
+			chips.map(|chip| chip.label).collect()
+		})
+	}
+
+	/// Waits until the chips that say what holds the chat back say `labels`.
+	#[track_caller]
+	pub fn until_status(&mut self, labels: &[&str]) {
+		let started = Instant::now();
+		loop {
+			self.screen.sync();
+			let status = self.status();
+			if status == labels {
+				return;
+			}
+			assert!(
+				started.elapsed() < Duration::from_secs(20),
+				"the status is still {status:?}"
+			);
+			thread::sleep(Duration::from_millis(5));
+		}
 	}
 
 	/// Plays `video` along with the chat.
@@ -241,7 +270,8 @@ pub fn chat_access(request: &Request, rules: &[&str], follower: &Value) -> Optio
 	})
 }
 
-/// The answer of a channel with a few emotes and no messages, if `request` asks for its chat.
+/// The answer of a channel with a few emotes and no messages, if `request` asks for its chat. The
+/// user can send one of its two emotes.
 pub fn quiet_channel(request: &Request) -> Option<Reply> {
 	if let Some(reply) = quiet_providers(request) {
 		return Some(reply);
@@ -252,7 +282,7 @@ pub fn quiet_channel(request: &Request) -> Option<Reply> {
 		"PinnedChat" => json!({"channel": {"pinnedChatMessages": {"edges": []}}}),
 		"UnlockedChatEmotes" => {
 			let sets = json!({
-				"edges": [{"cursor": "", "node": {"emotes": [emote("subWave")]}}],
+				"edges": [{"cursor": "", "node": {"emotes": [emote("chanHi"), emote("subWave")]}}],
 				"pageInfo": {"hasNextPage": false},
 			});
 			json!({"channel": {"self": {"availableEmoteSetsPaginated": sets}}})
@@ -300,7 +330,7 @@ fn assets() -> Value {
 		"user": {
 			"id": "1", "login": "channel", "displayName": "Channel", "isPartner": true,
 			"profileImageURL": null, "chatColor": null, "broadcastBadges": null,
-			"subscriptionProducts": [{"emotes": [emote("chanHi")]}],
+			"subscriptionProducts": [{"emotes": [emote("chanHi"), emote("chanLocked")]}],
 			"channel": null,
 		},
 	})

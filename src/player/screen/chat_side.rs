@@ -15,7 +15,7 @@ use super::watching::Show;
 use crate::api::{ChatUser, TwitchClient};
 use crate::chat::{
 	Channel, ChatAccount, ChatAssetStore, ChatHistory, ChatPanel, ChatStatus, ChatVideo, LiveChat,
-	VodChat, room_mode_chips,
+	VodChat,
 };
 use crate::engagement::{
 	ChannelPointsBonusButton, EngagementChannel, MilestoneShareBanner, PollCard, PredictionCard,
@@ -295,11 +295,11 @@ impl ChatSide {
 		let live = match &self.chat {
 			Chat::Live { chat, .. } => {
 				let state = chat.state();
-				let state = state.borrow();
+				let panel = self.panel.read(cx);
 				Some(LiveOptions {
-					chips: room_mode_chips(&state.modes),
-					can_reconnect: state.status != ChatStatus::Unavailable,
-					has_rules: !self.panel.read(cx).rules(cx).is_empty(),
+					chips: panel.status_chips(cx),
+					can_reconnect: state.borrow().status != ChatStatus::Unavailable,
+					has_rules: !panel.rules(cx).is_empty(),
 				})
 			}
 			Chat::Replay(_) => None,

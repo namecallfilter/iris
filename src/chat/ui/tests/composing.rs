@@ -158,7 +158,7 @@ fn a_message_that_twitch_refuses_stays_with_the_reason() {
 }
 
 #[test]
-fn the_button_beside_the_field_opens_the_options_until_there_is_something_to_send() {
+fn the_small_button_beside_the_compact_field_opens_the_options_until_there_is_something_to_send() {
 	let mut room = Room::signed_in();
 	let height =
 		|screen: &Screen, label: &str| screen.view(screen.only(|view| view.label == label)).height;
@@ -166,12 +166,13 @@ fn the_button_beside_the_field_opens_the_options_until_there_is_something_to_sen
 		.screen
 		.view(room.screen.app.find_tag("composer-field").unwrap())
 		.height;
-	assert!(field.is_some());
-	assert_eq!(height(&room.screen, "Chat options"), field);
+	assert_eq!(field, Some(48.), "as tall as a touch takes");
+	assert_eq!(height(&room.screen, "Show emotes"), Some(40.));
+	assert_eq!(height(&room.screen, "Chat options"), Some(40.));
 
 	room.screen.write("hi");
 	assert!(!room.screen.says("Chat options"));
-	assert_eq!(height(&room.screen, "Send message"), field);
+	assert_eq!(height(&room.screen, "Send message"), Some(40.));
 
 	room.screen.write("");
 	room.screen.tap("Chat options");

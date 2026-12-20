@@ -364,3 +364,48 @@ fn emotes_that_change_are_loaded_again_until_they_load() {
 		row.is_some_and(|row| row.images().len() == 1)
 	});
 }
+
+/// The emotes that the picker shows on the page of those that the user used lately.
+fn recent(room: &mut Room) -> Vec<String> {
+	room.screen.tap("Recent");
+	let shown = room.screen.texts_in("emote-picker").into_iter();
+	let tabs = [
+		"Recent", "Channel", "Global", "Unlocked", "7TV", "BTTV", "FFZ",
+	];
+	let emotes = shown.filter(|text| !tabs.contains(text));
+	emotes.map(str::to_owned).collect()
+}
+
+#[test]
+fn the_emotes_of_every_provider_that_the_user_completes_sends_or_picks_are_the_recent_ones() {
+	let mut room = opened();
+	let input = room.screen.app.find_tag("composer").unwrap();
+	room.screen.app.focus_changed(Some(input));
+	room.screen.write("so wide");
+	room.screen
+		.until(|screen| screen.texts_in("suggestions") == ["wideEmote"]);
+	room.screen.tap("wideEmote");
+
+	room.screen.write("LilZ Kappa hello");
+	room.screen.submit();
+	wait(room.irc.receive()).unwrap();
+	wait(
+		room.irc
+			.send("@id=mine :tmi.twitch.tv USERSTATE #channel\r\n"),
+	);
+	room.screen
+		.until(|screen| screen.says("Viewer: LilZ Kappa hello"));
+
+	room.screen.tap("Show emotes");
+	room.screen.tap("BTTV");
+	room.screen.until(|screen| screen.says("catJAM"));
+	room.screen.tap("catJAM");
+	assert_eq!(recent(&mut room), ["catJAM", "Kappa", "LilZ", "wideEmote"]);
+	room.screen.tap("LilZ");
+	let latest = ["LilZ", "catJAM", "Kappa", "wideEmote"];
+	assert_eq!(recent(&mut room), latest, "one used again is the latest");
+	assert_eq!(room.preferences().recent_emotes.tokens(), latest);
+
+	room.prefer(|chat| chat.seven_tv_emotes = false);
+	assert_eq!(recent(&mut room), ["LilZ", "catJAM", "Kappa"]);
+}
