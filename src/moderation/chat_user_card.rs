@@ -108,8 +108,8 @@ impl ChatUserCard {
 		}
 	}
 
-	/// Called to stop showing the card, once the user has dismissed it and before it opens another
-	/// screen.
+	/// Called to stop showing the card, once the user has dismissed it and before it opens the report
+	/// or the sign-in in its place.
 	#[must_use]
 	pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
 		self.on_close = Rc::new(handler);
@@ -123,7 +123,8 @@ impl ChatUserCard {
 		self
 	}
 
-	/// Called with the user's login to open their channel.
+	/// Called with the user's login to open their channel, which leaves the card open for when the
+	/// user comes back.
 	#[must_use]
 	pub fn on_open_channel(
 		mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static,
@@ -260,8 +261,11 @@ impl ChatUserCard {
 					),
 			)
 			.child(
-				IconButton::tonal("open-channel", "Open channel", PERSON.svg())
-					.on_click(self.leave_with_login(&self.on_open_channel)),
+				IconButton::tonal("open-channel", "Open channel", PERSON.svg()).on_click({
+					let (open, login) =
+						(Rc::clone(&self.on_open_channel), self.target.login.clone());
+					move |_, window, cx| open(&login, window, cx)
+				}),
 			)
 	}
 

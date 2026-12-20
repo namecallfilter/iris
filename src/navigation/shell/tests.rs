@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use gpui::WindowOptions;
-use gpui::android::{Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp};
+use gpui::android::{
+	DragEnded, Environment, HostEvent, HostRequest, NodeId, RequestId, Role, TestApp,
+};
 use gpui::components::Theme;
 use gpui_android_wire::{NodeKind, ValueSource};
 use serde_json::json;
@@ -239,8 +241,8 @@ fn settle(screen: &mut Screen) {
 
 /// What stands in for Twitch says: every channel has the past broadcast 7, the user follows the
 /// live channel 1 and the channel 2, every channel but `stranger` says that the user follows it,
-/// no other follow goes through, and Ann is live with Chess. It has no streams or videos to play,
-/// and no chat but a quiet one.
+/// no other follow goes through, and Ann is live with Chess, with Bob among her chatters. It has no
+/// streams or videos to play, and no chat but a quiet one.
 fn answer(request: &Request) -> Reply {
 	if let Some(chat) = quiet_channel(request) {
 		return chat;
@@ -268,6 +270,29 @@ fn answer(request: &Request) -> Reply {
 		"SearchChannels" => browse::channels(&[("Bob", None)]),
 		"FollowedLiveUsers" => return following::live(&["1"]),
 		"FollowedUsers" => return following::followed(["1", "2"], None),
+		"Chatters" => json!({"user": {"channel": {"chatters": {
+			"count": 1,
+			"broadcasters": [],
+			"moderators": [],
+			"vips": [],
+			"staff": [],
+			"chatbots": [],
+			"viewers": [{"login": "bob"}],
+		}}}}),
+		"ChatUser" => json!({
+			"targetUser": {
+				"id": "5",
+				"login": "bob",
+				"displayName": "Bob",
+				"isPartner": false,
+				"profileImageURL": null,
+				"createdAt": "2019-03-05T10:30:00Z",
+				"chatColor": null,
+				"displayBadges": [],
+				"relationship": null,
+			},
+			"channelViewer": null,
+		}),
 		"ChannelDetails" => {
 			return channel_page::details(&channel_page::channel(login.unwrap(), &["7"]));
 		}
@@ -832,4 +857,162 @@ fn the_settings_open_from_the_chat_under_the_player() {
 	launched.tap("Settings");
 	assert_eq!(launched.route(), Route::Tab(Tab::Settings));
 	assert!(launched.shows("mini-player"));
+}
+
+#[test]
+fn a_screen_opened_again_is_the_one_on_the_stack_rather_than_another() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.push(category("Chess"));
+	launched.push(channel("ann"));
+	launched.push(channel("ann"));
+	let to_ann = [Route::Tab(Tab::Browse), category("Chess"), channel("ann")];
+	assert_eq!(launched.routes(Tab::Browse), to_ann);
+
+	launched.push(category("Chess"));
+	assert_eq!(launched.routes(Tab::Browse), [
+		Route::Tab(Tab::Browse),
+		category("Chess")
+	]);
+	launched.push(channel("ann"));
+	launched.push(channel("bob"));
+	launched.push(channel("ann"));
+	assert_eq!(launched.routes(Tab::Browse), to_ann);
+}
+
+#[test]
+fn going_back_and_forth_between_a_channel_and_its_stream_leaves_one_screen_of_the_channel() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	let chess = launched.route();
+	launched.open("Ann, 1 viewers");
+	for _ in 0..3 {
+		launched.tap("Ann");
+		launched.tap("Ann plays");
+	}
+	launched.tap("Ann");
+	assert_eq!(launched.routes(Tab::Browse), [
+		Route::Tab(Tab::Browse),
+		chess,
+		channel("ann")
+	]);
+}
+
+#[test]
+fn back_from_the_channel_opened_from_the_player_shows_the_player_again() {
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	let chess = launched.route();
+	launched.open("Ann, 1 viewers");
+	launched.tap("Ann");
+	assert_eq!(launched.route(), channel("ann"));
+	assert!(launched.shows("mini-player"));
+
+	launched.back();
+	assert!(launched.shows("live-title"));
+	assert_eq!(launched.route(), chess);
+	assert_eq!(launched.bar().len(), 0);
+
+	launched.tap("Ann");
+	launched.swipe_back();
+	assert!(launched.shows("live-title"), "a completed back gesture");
+	assert_eq!(launched.route(), chess);
+
+	launched.tap("Ann");
+	launched.select(Tab::Following);
+	launched.select(Tab::Browse);
+	launched.back();
+	assert!(
+		launched.shows("mini-player"),
+		"a channel that the user came back to from another tab leads to the screen under it"
+	);
+	assert_eq!(launched.route(), chess);
+
+	launched.tap("Video");
+	launched.tap("Ann");
+	launched.tap("Close player");
+	launched.back();
+	assert!(!launched.shows("mini-player"));
+	assert!(!launched.shows("live-title"));
+	assert_eq!(launched.route(), chess);
+}
+
+#[test]
+fn back_from_the_channel_of_a_chatter_shows_their_card_over_the_player_again() {
+	let card = "Account created · March 5, 2019";
+	let mut launched = Launched::new();
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	launched.open("Ann, 1 viewers");
+	launched.until_says("Sign in to chat.");
+	launched.tap("Chat options");
+	launched.tap("Chatters");
+	launched.open("bob");
+	launched.until_says(card);
+	launched.tap("Open channel");
+	assert_eq!(launched.route(), channel("bob"));
+	assert!(launched.shows("mini-player"));
+
+	launched.back();
+	assert!(launched.shows("live-title"));
+	assert!(launched.screen.says(card));
+	launched.back();
+	assert!(!launched.screen.says(card));
+	assert!(launched.shows("live-title"));
+}
+
+#[test]
+fn the_back_gesture_and_a_pull_show_the_tabs_and_their_bar_under_the_player() {
+	let mut launched = Launched::new();
+	launched.turn(&phone_screen(412., 915., 1.));
+	launched.select(Tab::Browse);
+	launched.open("Chess");
+	launched.open("Ann, 1 viewers");
+	let shows_under = |launched: &Launched| {
+		let bar = launched.bar();
+		let shows = launched.shows("category-title");
+		assert_eq!(
+			bar.len() == Tab::ALL.len(),
+			shows,
+			"the bar shows with the tabs"
+		);
+		shows
+	};
+	assert!(
+		!shows_under(&launched),
+		"the player has the window to itself"
+	);
+	let player = launched.back_handler().expect("the player takes back");
+	let back = launched.screen.view(player).back_value;
+	let back = back.expect("the back gesture moves the player");
+
+	for (number, shows) in [(0.3, true), (0., false), (-0.3, true), (0., false)] {
+		launched.screen.move_value(back, number);
+		assert_eq!(shows_under(&launched), shows, "back at {number}");
+	}
+	launched.screen.move_value(back, 0.3);
+	let shown = launched.screen.all(|_| true);
+	let at = |node| shown.iter().position(|&shown| shown == node);
+	let bar = launched.bar();
+	assert!(
+		bar.iter().all(|&item| at(item) < at(player)),
+		"the player is drawn over the bar"
+	);
+	launched.screen.move_value(back, 0.);
+
+	let video = launched.screen.app.find_tag("video").unwrap();
+	let pull = launched.screen.view(video).drags;
+	let pull = pull.expect("the video is pulled down");
+	launched.screen.app.drag_started(pull);
+	launched.settle();
+	assert!(shows_under(&launched), "pulled");
+	let settled = DragEnded::Settled {
+		snap: Some(0),
+		number: 0.,
+	};
+	launched.screen.app.drag_ended(pull, settled);
+	launched.settle();
+	assert!(!shows_under(&launched), "the pull is undone");
 }
