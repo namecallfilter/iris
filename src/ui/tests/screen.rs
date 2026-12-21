@@ -169,14 +169,7 @@ impl View {
 				| Prop::TextWrap(_)
 				| Prop::LineClamp(_)),
 			) => self.font.set(prop),
-			PropChange::Reset(
-				prop @ (PropId::TextSize
-				| PropId::LineHeight
-				| PropId::TextWrap
-				| PropId::LineClamp),
-			) => self.font.set(prop.default_value()),
 			PropChange::Set(Prop::ListAxis(axis)) => self.horizontal = axis == Axis::Horizontal,
-			PropChange::Reset(PropId::ListAxis) => self.horizontal = false,
 			PropChange::Set(Prop::ListLanes(lanes)) => self.lanes = Some(lanes),
 			PropChange::Set(Prop::ListLaneGap(gap)) => self.lane_gap = gap,
 			PropChange::Set(Prop::ListContentPaddingStart(padding)) => self.padding_start = padding,
@@ -251,18 +244,28 @@ impl View {
 					_ => {}
 				}
 			}
-			PropChange::Reset(PropId::Drag) => self.drags = None,
-			PropChange::Reset(PropId::BackHandler) => self.back = None,
-			PropChange::Reset(PropId::BackValue) => self.back_value = None,
-			PropChange::Reset(PropId::TouchTarget) => self.touch_target = 0.,
-			PropChange::Reset(PropId::HitSlop) => self.hit_slop = None,
-			PropChange::Reset(PropId::Text) => self.text.clear(),
-			PropChange::Reset(PropId::Hidden) => {
+			PropChange::Reset(prop) => self.reset(prop),
+			PropChange::Set(_) => {}
+		}
+	}
+
+	fn reset(&mut self, prop: PropId) {
+		match prop {
+			PropId::TextSize | PropId::LineHeight | PropId::TextWrap | PropId::LineClamp => {
+				self.font.set(prop.default_value());
+			}
+			PropId::ListAxis => self.horizontal = false,
+			PropId::Drag => self.drags = None,
+			PropId::BackHandler => self.back = None,
+			PropId::BackValue => self.back_value = None,
+			PropId::TouchTarget => self.touch_target = 0.,
+			PropId::HitSlop => self.hit_slop = None,
+			PropId::Text => self.text.clear(),
+			PropId::Hidden => {
 				self.turn(PropId::Hidden, false);
 				self.hidden_at = None;
 			}
-			PropChange::Reset(prop) => self.turn(prop, false),
-			PropChange::Set(_) => {}
+			_ => self.turn(prop, false),
 		}
 	}
 }
