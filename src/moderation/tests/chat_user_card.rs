@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use gpui::Subscription;
+use gpui::android::Role;
 
 use super::*;
 use crate::api::ChatUser;
@@ -10,8 +11,11 @@ use crate::chat::{
 	NoticeKind, Sender as MessageSender, UserNotice,
 };
 use crate::moderation::{BlockedUsersSet, ChatUserCard};
+use crate::ui::tests::screen::phone_screen;
 
+const OPTIONS: &str = "User options";
 const BLOCK: &str = "Block";
+const REPORT: &str = "Report";
 const BLOCK_USER: &str = "Block user";
 const CREATED: &str = "Account created · March 5, 2019";
 const NOT_BLOCKED: &str = "Couldn't block ANN. Try again.";
@@ -109,6 +113,7 @@ impl Phone<Chat> {
 	}
 
 	fn confirm_block(&mut self) {
+		self.tap(OPTIONS);
 		self.tap(BLOCK);
 		self.tap(BLOCK_USER);
 	}
@@ -121,9 +126,9 @@ impl Phone<Chat> {
 		rows.collect()
 	}
 
-	/// How many buttons take taps.
-	fn buttons(&self) -> usize {
-		self.screen.all(|view| view.is(PropId::Clickable)).len()
+	/// Whether the open menu has `item` take taps.
+	fn offers(&self, item: &str) -> bool {
+		self.screen.taps(item).is_some()
 	}
 }
 
@@ -273,15 +278,53 @@ fn a_card_that_did_not_load_can_be_loaded_again() {
 
 	phone.tap(TRY_AGAIN);
 	assert!(phone.screen.has(|view| view.label == "Loading"));
-	let buttons = phone.buttons();
+	phone.tap(OPTIONS);
+	assert!(!phone.offers(BLOCK), "nobody can be blocked before");
+	assert!(phone.offers(REPORT));
 	answer.send(profile("ann")).unwrap();
 	phone.until_says(CREATED);
-	assert_eq!(
-		phone.buttons(),
-		buttons + 2,
-		"nobody can be blocked, nor a badge opened, before"
-	);
 	phone.tap(BLOCK);
+	assert!(phone.says(BLOCK_USER));
+}
+
+#[test]
+fn the_block_and_the_report_are_in_a_menu_that_closes_without_either() {
+	let server = Server::start(|_| profile("ann"));
+	let mut phone = Phone::signed_out(&server, Chat::new);
+	phone.until_says(CREATED);
+	assert!(!phone.says(BLOCK) && !phone.says(REPORT));
+
+	phone.tap(OPTIONS);
+	assert!(phone.offers(BLOCK) && phone.offers(REPORT));
+	let handlers = phone.screen.all(|view| view.back.is_some()).into_iter();
+	let last = handlers.max_by_key(|&node| phone.screen.view(node).back);
+	phone.screen.app.back(last.unwrap(), /* gesture= */ false);
+	phone.sync();
+	assert!(!phone.says(BLOCK) && !phone.says(REPORT));
+	assert!(phone.says(CREATED), "the card stays open");
+	assert_eq!(phone.opened.take(), [""; 0]);
+
+	phone.tap(OPTIONS);
+	phone.tap(BLOCK);
+	assert!(!phone.says(REPORT), "the menu closes for the question");
+	assert!(phone.says(BLOCK_USER));
+}
+
+#[test]
+fn the_picture_and_the_names_are_one_button_that_opens_the_channel() {
+	let server = Server::start(|_| profile("ann"));
+	let mut phone = Phone::signed_out(&server, Chat::new);
+	phone.until_says(CREATED);
+	let button = phone.screen.taps("ANN").unwrap();
+	for part in ["A", "@Ann"] {
+		assert_eq!(phone.screen.taps(part), Some(button), "{part}");
+	}
+	assert_eq!(phone.screen.view(button).role, Some(Role::Button));
+	let area = phone.screen.area(&phone_screen(360., 640., 1.), button);
+	assert!(area.bottom - area.top >= 48., "{area:?}");
+
+	phone.tap("ANN");
+	assert_eq!(phone.opened.take(), ["channel Ann"]);
 }
 
 #[test]
@@ -303,11 +346,12 @@ fn a_card_stays_open_under_the_channel_it_opens_and_closes_as_it_opens_the_repor
 	let server = Server::start(|_| profile("ann"));
 	let mut phone = Phone::signed_out(&server, Chat::new);
 	phone.until_says(CREATED);
-	phone.tap("Open channel");
+	phone.tap("@Ann");
 	assert_eq!(phone.opened.take(), ["channel Ann"]);
 	assert!(phone.says(CREATED));
 
-	phone.tap("Report");
+	phone.tap(OPTIONS);
+	phone.tap(REPORT);
 	assert_eq!(phone.opened.take(), ["close", "report Ann"]);
 }
 
@@ -318,21 +362,17 @@ fn a_block_hides_the_messages_before_twitch_answers() {
 	phone.until_says(CREATED);
 	server.received();
 
+	phone.tap(OPTIONS);
 	phone.tap(BLOCK);
 	phone.tap("Cancel");
 	assert!(!phone.says(BLOCK_USER));
 	assert_eq!(phone.chat(), ["> First", "> Hi Ann", "> Second"]);
 
-	let buttons = phone.buttons();
 	phone.confirm_block();
 	assert_eq!(phone.chat(), ["> Hi Ann"], "Twitch has not answered");
 	assert!(phone.says(HIDDEN) && phone.card_messages().is_empty());
-	assert!(phone.says("Blocked"));
-	assert_eq!(
-		phone.buttons(),
-		buttons - 1,
-		"a block is not asked for twice"
-	);
+	phone.tap(OPTIONS);
+	assert!(!phone.offers("Blocked"), "a block is not asked for twice");
 	let request = server.received();
 	assert_eq!(request.body["variables"], json!({"targetUserID": "id-ann"}));
 	assert!(request.header("authorization").is_some());

@@ -493,8 +493,12 @@ fn the_picker_has_a_page_for_each_provider_that_is_shown() {
 	room.prefer(|chat| chat.bttv_emotes = false);
 	assert!(!room.screen.says("BTTV"));
 	assert!(
-		room.screen.says("Emotes you use will appear here."),
-		"the recent ones are shown instead, without those of BetterTTV"
+		!room.screen.says("Recent"),
+		"the user used none but that of BetterTTV"
+	);
+	assert!(
+		room.screen.says("chanHi"),
+		"the first of the others is shown instead"
 	);
 	room.prefer(|chat| chat.bttv_emotes = true);
 	assert!(

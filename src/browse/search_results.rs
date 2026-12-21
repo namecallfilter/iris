@@ -65,13 +65,11 @@ impl RenderOnce for ChannelRow {
 	}
 }
 
-/// The channel's picture, with the ring of a channel that is live, which opens the channel.
+/// The channel's picture, which opens the channel.
 fn avatar(row: &Rc<ChannelRow>) -> impl IntoElement + use<> {
-	let FoundChannel { channel, is_live } = &row.found;
+	let channel = &row.found.channel;
 	let name = channel.name();
-	let picture = AvatarRing::new(name.clone(), AVATAR)
-		.image_url(channel.avatar_url.clone())
-		.live(*is_live);
+	let picture = AvatarRing::new(name.clone(), AVATAR).image_url(channel.avatar_url.clone());
 	let row = Rc::clone(row);
 	div()
 		.id("channel")
