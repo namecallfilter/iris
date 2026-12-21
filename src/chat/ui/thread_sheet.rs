@@ -157,6 +157,7 @@ pub fn thread_sheet(
 			.test_tag("thread")
 			.flex()
 			.flex_col()
+			.min_h_0()
 			.gap(spacing::SM)
 			.pb(spacing::LG)
 			.child(header(reply, window, cx))

@@ -49,6 +49,7 @@ pub(super) fn rules_sheet(
 				.test_tag("chat-rules")
 				.flex()
 				.flex_col()
+				.min_h_0()
 				.gap(spacing::LG)
 				.px(spacing::XXL)
 				.pb(spacing::XXL)
