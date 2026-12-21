@@ -1,5 +1,6 @@
 mod banners;
 mod composing;
+mod direction;
 mod emotes;
 mod mentions;
 mod notices;

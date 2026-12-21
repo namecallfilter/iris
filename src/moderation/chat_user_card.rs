@@ -23,7 +23,7 @@ use super::{BlockFailed, BlockedUsersSet, Handler, LoginHandler};
 use crate::api::{
 	ChatUser, ChatUserCard as Profile, Subscription as ChannelSubscription, TwitchClient, User,
 };
-use crate::chat::{AssetInfo, ChatLook, ChatMessage, Chatter, Timeline, parse_color};
+use crate::chat::{AssetInfo, ChatLook, ChatMessage, Chatter, Timeline, lone_name, parse_color};
 use crate::ui::{
 	AvatarRing, EmptyMessage, ErrorBanner, SectionHeader, SegmentedGroup, TintedIcon, color_scheme,
 	loading_row, radius, spacing, typography,
@@ -240,7 +240,7 @@ impl ChatUserCard {
 
 	/// The name of the user, in their color or the 7TV paint that they wear, as the chat writes it.
 	fn styled_name(&self, window: &Window, cx: &App) -> StyledText {
-		let name = self.name(cx);
+		let name = lone_name(&self.name(cx));
 		let Some((chatter, color)) = self.chatter(cx) else {
 			return StyledText::new(name);
 		};

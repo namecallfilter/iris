@@ -15,6 +15,7 @@ use gpui::{
 
 use super::super::assets::{ChatAssets, ChatEmote, EmoteCategory, EmoteList};
 use super::super::message::KnownChatter;
+use super::direction::lone_name;
 use super::message_row::{name_style, plain_name_style};
 use crate::api::{ApiError, ChatterList, Chatters, TwitchClient};
 use crate::ui::{color_scheme, is_dark, radius, spacing};
@@ -281,7 +282,9 @@ impl Autocomplete {
 
 /// The row of a chatter, whose `name` is in `style`.
 fn mention_row(row: Stateful<Div>, name: &str, style: HighlightStyle) -> AnyElement {
-	let text = StyledText::new(name.to_owned()).with_highlights([(0..name.len(), style)]);
+	let name = lone_name(name);
+	let len = name.len();
+	let text = StyledText::new(name).with_highlights([(0..len, style)]);
 	let name = div().flex_1().min_w_0().truncate().child(text);
 	row.child(name).into_any_element()
 }
