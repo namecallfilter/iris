@@ -20,7 +20,11 @@ const EMOTE_SIZE: f32 = 40.;
 /// Lets the user pick emotes, which it emits as [`EmotePicked`].
 pub struct EmotePicker {
 	assets: Entity<ChatAssets>,
-	page: Page,
+	/// The page that the user chose.
+	chosen: Page,
+	/// The page that is shown, which is the chosen one unless there is nothing to show on it, or
+	/// `None` if there is nothing to show on any.
+	shown: Option<Page>,
 	_assets: Subscription,
 }
 
@@ -47,11 +51,23 @@ impl EventEmitter<EmotePicked> for EmotePicker {}
 
 impl EmotePicker {
 	pub fn new(assets: Entity<ChatAssets>, cx: &mut Context<Self>) -> Self {
-		Self {
-			_assets: cx.observe(&assets, |_, _, cx| cx.notify()),
+		let mut picker = Self {
+			_assets: cx.observe(&assets, |picker, _, cx| picker.refresh(cx)),
 			assets,
-			page: Page::Category(EmoteCategory::Channel),
-		}
+			chosen: Page::Category(EmoteCategory::Channel),
+			shown: None,
+		};
+		picker.refresh(cx);
+		picker
+	}
+
+	/// Shows the page that the user chose. While there is nothing to show on it, shows the first
+	/// other one and stays there, also when one before it gets its first emotes.
+	fn refresh(&mut self, cx: &mut Context<Self>) {
+		let pages = [Some(self.chosen), self.shown].into_iter().flatten();
+		let mut pages = pages.chain(PAGES.map(|(page, _)| page));
+		self.shown = pages.find(|&page| self.shows(page, cx));
+		cx.notify();
 	}
 
 	/// Loads what there is to pick from, as far as it isn't there.
@@ -65,7 +81,7 @@ impl EmotePicker {
 	fn pick(&self, token: &str, cx: &mut Context<Self>) {
 		// What the user picks from the recent ones stays where it is until it is sent, for they may
 		// tap it several times in a row.
-		if self.shown_page(cx) != Page::Recent {
+		if self.shown != Some(Page::Recent) {
 			self.assets
 				.update(cx, |assets, cx| assets.remember_used([token], cx));
 		}
@@ -75,29 +91,23 @@ impl EmotePicker {
 	/// The emotes of the page that is shown.
 	fn emotes<'a>(&'a self, cx: &'a App) -> Vec<&'a ChatEmote> {
 		let assets = self.assets.read(cx);
-		match self.shown_page(cx) {
-			Page::Recent => assets.recent_emotes(cx),
-			Page::Category(category) => assets.emotes(category).iter().collect(),
+		match self.shown {
+			None => Vec::new(),
+			Some(Page::Recent) => assets.recent_emotes(cx),
+			Some(Page::Category(category)) => assets.emotes(category).iter().collect(),
 		}
 	}
 
-	/// Whether the user wants to see the emotes of `page`.
+	/// Whether `page` has emotes that the user wants to see, or may once it has loaded.
 	fn shows(&self, page: Page, cx: &App) -> bool {
+		let assets = self.assets.read(cx);
 		match page {
-			Page::Recent => true,
+			Page::Recent => !assets.recent_emotes(cx).is_empty(),
 			Page::Category(category) => {
-				let preferences = self.assets.read(cx).preferences(cx);
-				category.provider().shows_emotes(&preferences)
+				let emotes = assets.emotes(category);
+				category.provider().shows_emotes(&assets.preferences(cx))
+					&& (emotes.state != LoadState::Loaded || emotes.iter().next().is_some())
 			}
-		}
-	}
-
-	/// The page that the user chose, unless they turned its emotes off since.
-	fn shown_page(&self, cx: &App) -> Page {
-		if self.shows(self.page, cx) {
-			self.page
-		} else {
-			Page::Recent
 		}
 	}
 
@@ -136,91 +146,85 @@ impl EmotePicker {
 
 	/// What is shown in the place of emotes if there are none.
 	fn empty_page(&self, cx: &Context<Self>) -> Option<AnyElement> {
-		let message = match self.shown_page(cx) {
-			Page::Recent => EmptyMessage::new("Emotes you use will appear here."),
-			Page::Category(category) => match self.assets.read(cx).emotes(category).state {
-				LoadState::Loading => return None,
-				LoadState::Loaded => EmptyMessage::new("There are no emotes here."),
-				LoadState::Failed(message) => {
-					let retry = Button::text("retry-emotes", "Retry").on_click(cx.listener(
-						move |picker, _, _, cx| {
-							picker
-								.assets
-								.update(cx, |assets, cx| assets.load(category, cx));
-						},
-					));
-					let page = div().flex().flex_col().items_center();
-					return Some(
-						page.child(EmptyMessage::new(message))
-							.child(retry)
-							.into_any_element(),
-					);
-				}
-			},
-		};
-		Some(message.into_any_element())
+		match self.shown {
+			None => Some(EmptyMessage::new("There are no emotes here.").into_any_element()),
+			Some(Page::Category(category)) => {
+				let LoadState::Failed(message) = self.assets.read(cx).emotes(category).state else {
+					return None;
+				};
+				let retry = Button::text("retry-emotes", "Retry").on_click(cx.listener(
+					move |picker, _, _, cx| {
+						picker
+							.assets
+							.update(cx, |assets, cx| assets.load(category, cx));
+					},
+				));
+				let page = div().flex().flex_col().items_center();
+				let page = page.child(EmptyMessage::new(message)).child(retry);
+				Some(page.into_any_element())
+			}
+			Some(Page::Recent) => None,
+		}
 	}
 
 	fn is_loading(&self, cx: &Context<Self>) -> bool {
-		match self.shown_page(cx) {
-			Page::Recent => false,
-			Page::Category(category) => {
-				self.assets.read(cx).emotes(category).state == LoadState::Loading
-			}
-		}
+		let Some(Page::Category(category)) = self.shown else {
+			return false;
+		};
+		self.assets.read(cx).emotes(category).state == LoadState::Loading
 	}
 }
 
 impl Render for EmotePicker {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let scheme = color_scheme(window, cx);
-		let shown = self.shown_page(cx);
-		let selected = PAGES.iter().position(|(page, _)| *page == shown);
-		let selected = selected.expect("every page is in the row of tabs");
+		let shown = PAGES.iter().position(|(page, _)| self.shown == Some(*page));
 		let pages = PAGES.into_iter().filter(|(page, _)| self.shows(*page, cx));
 		let pages: Vec<_> = pages
 			.map(|(page, name)| {
-				ToggleButton::tonal(name, name, page == shown)
+				ToggleButton::tonal(name, name, self.shown == Some(page))
 					.button_size(ButtonSize::ExtraSmall)
 					.on_change(cx.listener(move |picker, _: &bool, _, cx| {
-						picker.page = page;
-						cx.notify();
+						picker.chosen = page;
+						picker.refresh(cx);
 					}))
 			})
 			.collect();
 		let count = self.emotes(cx).len();
-		let content = if count == 0 {
-			self.empty_page(cx)
-		} else {
-			let cells = cx.processor(|picker: &mut Self, range: Range<usize>, window, cx| {
-				let emotes = picker.emotes(cx);
-				let cells = range.filter_map(|index| Some((index, *emotes.get(index)?)));
-				cells
-					.map(|(index, emote)| Self::cell(index, emote, window, cx))
-					.collect()
-			});
-			let grid = uniform_list(("emotes", selected), count, cells);
-			Some(grid.lanes(COLUMNS).size_full().into_any_element())
+		let content = match shown {
+			Some(shown) if count > 0 => {
+				let cells = cx.processor(|picker: &mut Self, range: Range<usize>, window, cx| {
+					let emotes = picker.emotes(cx);
+					let cells = range.filter_map(|index| Some((index, *emotes.get(index)?)));
+					cells
+						.map(|(index, emote)| Self::cell(index, emote, window, cx))
+						.collect()
+				});
+				let grid = uniform_list(("emotes", shown), count, cells);
+				Some(grid.lanes(COLUMNS).size_full().into_any_element())
+			}
+			_ => self.empty_page(cx),
 		};
+		let tabs = shown.is_some().then(|| {
+			div()
+				.id("emote-pages")
+				.flex()
+				.overflow_x_scroll()
+				.px(spacing::MD)
+				.py(spacing::SM)
+				.child(
+					ConnectedButtonGroup::new()
+						.role(ToggleRole::Tab)
+						.flex_none()
+						.buttons(pages),
+				)
+		});
 		div()
 			.flex()
 			.flex_col()
 			.size_full()
 			.bg(scheme.surface_container_low)
-			.child(
-				div()
-					.id("emote-pages")
-					.flex()
-					.overflow_x_scroll()
-					.px(spacing::MD)
-					.py(spacing::SM)
-					.child(
-						ConnectedButtonGroup::new()
-							.role(ToggleRole::Tab)
-							.flex_none()
-							.buttons(pages),
-					),
-			)
+			.children(tabs)
 			.when(self.is_loading(cx), |picker| {
 				picker.child(
 					LinearProgressIndicator::indeterminate("loading-emotes", "Loading emotes")
