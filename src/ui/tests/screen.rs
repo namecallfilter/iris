@@ -11,8 +11,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions, px, size};
 use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_android_wire::{
-	AttachmentId, Axis, Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop,
-	PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
+	AttachmentId, Axis, Batch, Binding, DefiniteLength, HitSlop, LiveRegion, Mapping, NodeKind, Op,
+	Prop, PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
 };
 
 use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
@@ -87,6 +87,9 @@ pub(crate) struct View {
 	pub refresh_label: String,
 	/// The value that hides it, and the number of the value that it is hidden at.
 	hidden_at: Option<(ValueId, f32)>,
+	/// How wide and tall the box that it takes touches in is at least.
+	touch_target: f32,
+	hit_slop: Option<HitSlop>,
 }
 
 impl View {
@@ -223,6 +226,8 @@ impl View {
 			}
 			PropChange::Set(Prop::BackHandler(back)) => self.back = back,
 			PropChange::Set(Prop::BackValue(value)) => self.back_value = value,
+			PropChange::Set(Prop::TouchTarget(size)) => self.touch_target = size,
+			PropChange::Set(Prop::HitSlop(slop)) => self.hit_slop = Some(slop),
 			PropChange::Bind(Binding {
 				value,
 				mapping: Mapping::HiddenAt(number),
@@ -239,6 +244,8 @@ impl View {
 			PropChange::Reset(PropId::Drag) => self.drags = None,
 			PropChange::Reset(PropId::BackHandler) => self.back = None,
 			PropChange::Reset(PropId::BackValue) => self.back_value = None,
+			PropChange::Reset(PropId::TouchTarget) => self.touch_target = 0.,
+			PropChange::Reset(PropId::HitSlop) => self.hit_slop = None,
 			PropChange::Reset(PropId::Text) => self.text.clear(),
 			PropChange::Reset(PropId::Hidden) => {
 				self.turn(PropId::Hidden, false);
@@ -602,6 +609,15 @@ impl Screen {
 		shown.into_iter().find(|&(at, _)| at == node).unwrap().1
 	}
 
+	/// The innermost view around `node` that takes taps.
+	pub fn taps_around(&self, node: NodeId) -> NodeId {
+		let mut around = self.parent(node);
+		while !self.views[&around].is(PropId::Clickable) {
+			around = self.parent(around);
+		}
+		around
+	}
+
 	/// Taps the view that says `text` or is labelled so.
 	pub fn tap(&mut self, text: &str) {
 		let takes_taps = self.taps(text);
@@ -686,6 +702,25 @@ impl Screen {
 	/// list and every view that scrolls at its start.
 	pub fn area(&mut self, environment: &Environment, node: NodeId) -> Area {
 		self.lay_out(environment).areas[&node]
+	}
+
+	/// Where the view `node` takes touches that land on no other view, where a host in `environment`
+	/// lays it out.
+	pub fn touch_area(&mut self, environment: &Environment, node: NodeId) -> Area {
+		let area = self.area(environment, node);
+		let view = &self.views[&node];
+		let beyond = |length: f32| ((view.touch_target - length) / 2.).max(0.);
+		let (x, y) = (
+			beyond(area.right - area.left),
+			beyond(area.bottom - area.top),
+		);
+		let slop = view.hit_slop.unwrap_or(HitSlop::NONE);
+		Area {
+			left: area.left - x.max(slop.left),
+			top: area.top - y.max(slop.top),
+			right: area.right + x.max(slop.right),
+			bottom: area.bottom + y.max(slop.bottom),
+		}
 	}
 
 	/// Lays out what is shown as a host in `environment` does.
