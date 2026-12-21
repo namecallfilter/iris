@@ -1,7 +1,7 @@
 //! The screen that shows what the [`PlayerController`](super::PlayerController) plays.
 //!
 //! The app keeps one [`PlayerScreen`], which is over its other screens: it fills the window, or is a
-//! bar under them that plays on while the user looks around.
+//! bar in the room that they leave it, which plays on while the user looks around.
 
 mod chat_drawer;
 mod chat_options;
@@ -17,6 +17,7 @@ mod quality_sheet;
 mod seek_bar;
 mod storyboard;
 mod watching;
+mod way_down;
 
 #[cfg(test)]
 mod tests;

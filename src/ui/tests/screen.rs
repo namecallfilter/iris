@@ -8,11 +8,11 @@ use std::{iter, mem, thread};
 use gpui::android::{Environment, HostRequest, NodeId, Role, Settled, TestApp, ValueId};
 use gpui::components::Theme;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions, px, size};
+use gpui::{AnyElement, App, Bounds, Window, WindowAppearance, WindowOptions, point, px, size};
 use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_android_wire::{
 	AttachmentId, Axis, Batch, Binding, DefiniteLength, HitSlop, LiveRegion, Mapping, NodeKind, Op,
-	Prop, PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
+	Prop, PropChange, PropId, Stops, SystemBarIcons, Toggled, ValueSource,
 };
 
 use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
@@ -77,13 +77,12 @@ pub(crate) struct View {
 	on: Vec<PropId>,
 	pub text_color: u32,
 	pub drags: Option<ValueId>,
+	/// How far the finger moves in dp to take the value that it drags from its least to its most.
+	pub drag_travel: Option<f32>,
 	/// The value that slides it up and down, and how far down it is at the last stop.
 	pub slides: Option<(ValueId, DefiniteLength)>,
 	/// The number of the value at the last stop of what slides it.
 	pub slides_until: Option<f32>,
-	/// The value that fades it in, with the numbers of the value where it starts to show and where
-	/// it shows whole.
-	pub fades_in: Option<(ValueId, [f32; 2])>,
 	/// How far below the top of the list, in dp, the indicator that it refreshes comes down from.
 	pub refresh_offset: f32,
 	/// What accessibility services are told as the list starts to refresh, if not the host's own.
@@ -93,6 +92,8 @@ pub(crate) struct View {
 	/// How wide and tall the box that it takes touches in is at least.
 	touch_target: f32,
 	hit_slop: Option<HitSlop>,
+	/// The props that a value moves, each with the value and what the prop is at its stops.
+	pub moved: HashMap<PropId, (ValueId, Vec<(f32, f32)>)>,
 }
 
 impl View {
@@ -153,6 +154,34 @@ impl View {
 		self.is(PropId::Hidden) || self.hidden_at.is_some_and(is_at)
 	}
 
+	/// What the value that moves `prop` has it at, while the values are at `numbers`.
+	fn moved(&self, prop: PropId, numbers: &HashMap<ValueId, f32>) -> Option<f32> {
+		let (value, stops) = self.moved.get(&prop)?;
+		let number = numbers[value];
+		let after = stops.iter().position(|&(at, _)| at >= number);
+		Some(match after {
+			Some(0) => stops[0].1,
+			Some(after) => {
+				let ((from, start), (to, end)) = (stops[after - 1], stops[after]);
+				start + (end - start) * (number - from) / (to - from)
+			}
+			None => stops[stops.len() - 1].1,
+		})
+	}
+
+	fn bind(&mut self, value: ValueId, stops: Stops<'_>) {
+		if let Some((at, Prop::TranslateY(y))) = stops.iter().last() {
+			self.slides = Some((value, y));
+			self.slides_until = Some(at);
+		}
+		let moved = stops
+			.iter()
+			.map(|(at, prop)| amount(prop).map(|amount| (at, amount)));
+		if let Some(moved) = moved.collect() {
+			self.moved.insert(stops.prop(), (value, moved));
+		}
+	}
+
 	fn turn(&mut self, prop: PropId, on: bool) {
 		self.on.retain(|&other| other != prop);
 		if on {
@@ -206,7 +235,10 @@ impl View {
 				self.turn(PropId::BackgroundGradient, gradient.is_some());
 			}
 			PropChange::Set(Prop::TextColor(color)) => self.text_color = color.0,
-			PropChange::Set(Prop::Drag(drag)) => self.drags = drag.map(|drag| drag.value),
+			PropChange::Set(Prop::Drag(drag)) => {
+				self.drags = drag.map(|drag| drag.value);
+				self.drag_travel = drag.map(|drag| drag.travel);
+			}
 			PropChange::Set(Prop::TrackedFrame(frame)) => {
 				self.turn(PropId::TrackedFrame, frame.is_some());
 			}
@@ -229,23 +261,12 @@ impl View {
 				mapping: Mapping::HiddenAt(number),
 				..
 			}) => self.hidden_at = Some((value, number)),
-			PropChange::Bind(binding) => {
-				let Mapping::Stops(stops) = binding.mapping else {
-					return;
-				};
-				match stops.iter().collect::<Vec<_>>()[..] {
-					[.., (at, Prop::TranslateY(y))] => {
-						self.slides = Some((binding.value, y));
-						self.slides_until = Some(at);
-					}
-					[(from, Prop::Opacity(0.)), (to, Prop::Opacity(1.))] => {
-						self.fades_in = Some((binding.value, [from, to]));
-					}
-					_ => {}
-				}
-			}
+			PropChange::Bind(Binding {
+				value,
+				mapping: Mapping::Stops(stops),
+			}) => self.bind(value, stops),
 			PropChange::Reset(prop) => self.reset(prop),
-			PropChange::Set(_) => {}
+			PropChange::Set(_) | PropChange::Bind(_) => {}
 		}
 	}
 
@@ -265,8 +286,29 @@ impl View {
 				self.turn(PropId::Hidden, false);
 				self.hidden_at = None;
 			}
-			_ => self.turn(prop, false),
+			_ => {
+				self.turn(prop, false);
+				self.moved.remove(&prop);
+			}
 		}
+	}
+}
+
+/// What `prop` draws a view at: how far from its place in dp, how many times its size, how round in
+/// dp its corner is, or how opaque it or its background is.
+fn amount(prop: Prop<'_>) -> Option<f32> {
+	match prop {
+		Prop::TranslateX(DefiniteLength::Dp(amount))
+		| Prop::TranslateY(DefiniteLength::Dp(amount))
+		| Prop::ScaleX(amount)
+		| Prop::ScaleY(amount)
+		| Prop::TopLeftRadius(amount)
+		| Prop::Opacity(amount) => Some(amount),
+		Prop::Background(color) => {
+			let [.., alpha] = color.0.to_be_bytes();
+			Some(f32::from(alpha) / 255.)
+		}
+		_ => None,
 	}
 }
 
@@ -734,6 +776,45 @@ impl Screen {
 			right: area.right + x.max(slop.right),
 			bottom: area.bottom + y.max(slop.bottom),
 		}
+	}
+
+	/// Tells the app where the view with the tag `tag` is, if it is shown, as a host in
+	/// `environment` does once it has laid it out.
+	pub fn lay_out_tagged(&mut self, environment: &Environment, tag: &str) {
+		let node = self.app.find_tag(tag);
+		let area = node.and_then(|node| self.lay_out(environment).areas.remove(&node));
+		if let (Some(node), Some(area)) = (node, area) {
+			let origin = point(px(area.left), px(area.top));
+			let size = size(px(area.right - area.left), px(area.bottom - area.top));
+			(self.app).laid_out_in_window(node, Bounds::new(origin, size));
+			self.sync();
+		}
+	}
+
+	/// Where the view `node` is drawn, with it and what it is in where their values move them.
+	pub fn drawn(&mut self, environment: &Environment, node: NodeId) -> Area {
+		let areas = self.lay_out(environment).areas;
+		let mut drawn = areas[&node];
+		let mut around = Some(node);
+		while let Some(node) = around {
+			let view = &self.views[&node];
+			let at = |prop, still| view.moved(prop, &self.numbers).unwrap_or(still);
+			drawn = drawn.drawn_in(
+				areas[&node],
+				(at(PropId::ScaleX, 1.), at(PropId::ScaleY, 1.)),
+				(at(PropId::TranslateX, 0.), at(PropId::TranslateY, 0.)),
+			);
+			let mut views = self.views.iter();
+			around = views
+				.find(|(_, view)| view.children.contains(&node))
+				.map(|(&around, _)| around);
+		}
+		drawn
+	}
+
+	/// What the value that moves `prop` of the view `node` has it at, if one does.
+	pub fn moved(&self, node: NodeId, prop: PropId) -> Option<f32> {
+		self.views[&node].moved(prop, &self.numbers)
 	}
 
 	/// Lays out what is shown as a host in `environment` does.

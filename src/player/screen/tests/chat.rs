@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{px, size};
-use gpui_android_wire::ValueSource;
+use gpui_android_wire::{PropId, ValueSource};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -434,10 +434,10 @@ fn messages_fade_out_under_the_header_over_a_chat_alone_and_not_the_first_at_the
 		assert!((fade(&mut phone).top - header.bottom).abs() < 0.01);
 
 		let shown = phone.tagged("header-fade").unwrap();
-		let (scrolled, numbers) = phone.screen().view(shown).fades_in.unwrap();
-		assert_eq!(numbers, [0., f32::from(FADE_HEIGHT)]);
+		let (scrolled, stops) = &phone.host.app.view(shown).moved[&PropId::Opacity];
+		assert_eq!(stops[..], [(0., 0.), (f32::from(FADE_HEIGHT), 1.)]);
 		assert!(matches!(
-			phone.screen().sources[&scrolled],
+			phone.host.app.sources[scrolled],
 			ValueSource::ScrollOffset { .. }
 		));
 

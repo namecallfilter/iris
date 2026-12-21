@@ -14,8 +14,7 @@ use crate::settings::PreferencesStore;
 use crate::ui::color_scheme;
 
 /// The app's tabs, each with its own stack of screens, over the bar that selects them, and the
-/// player, which is over the tabs or in a bar between the two. It follows the links that open the
-/// app.
+/// player, which is over both or in a bar between the two. It follows the links that open the app.
 ///
 /// The bar pads itself by the safe area at the bottom, and a screen pads itself at the sides of the
 /// window that it reaches: all of them if it [`fills_window`](Route::fills_window), and all but the
@@ -282,25 +281,22 @@ impl Render for Shell {
 			.is_some_and(Route::fills_window);
 		self.player
 			.update(cx, |player, cx| player.set_covered(covers_player, cx));
+		let room = (self.player).update(cx, |player, cx| player.room_for_bar(window, cx));
 		let player = self.player.read(cx);
 		let signed_in = self.account.read(cx).is_some();
 		let tabs = div().flex_1().min_h(px(0.)).child(self.tabs.clone());
 		let bar = (!covers_player).then(|| player.under(navigation_bar(selected, signed_in, cx)));
-		let shell = div()
+		div()
 			.relative()
 			.flex()
 			.flex_col()
 			.size_full()
 			.bg(scheme.background)
 			.text_color(scheme.on_background)
-			.child(player.under(tabs));
-		// The player is drawn over what comes before it, and only the bar of a minimized one is
-		// between the tabs and the navigation bar.
-		if player.fills_window() {
-			shell.children(bar).child(self.player.clone())
-		} else {
-			shell.child(self.player.clone()).children(bar)
-		}
+			.child(player.under(tabs))
+			.children(room)
+			.children(bar)
+			.child(self.player.clone())
 	}
 }
 

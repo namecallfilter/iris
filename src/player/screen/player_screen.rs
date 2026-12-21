@@ -10,7 +10,7 @@ use gpui::components::{IconButton, RichTooltip, Theme, TooltipBox, TooltipState,
 use gpui::prelude::*;
 use gpui::{
 	App, Axis, Bounds, ClickEvent, Div, Entity, EventEmitter, FontWeight, Pixels, ReadGlobal,
-	SharedString, Stateful, Subscription, Window, black, div, px,
+	SharedString, Stateful, Subscription, Task, Window, black, div, point, px, size,
 };
 use gpui_android_video::Player;
 
@@ -19,10 +19,11 @@ use super::chat_options::VideoOption;
 use super::chat_side::{ChatSide, ChatSideEvent, Playback};
 use super::chats::{Chats, tell_block_failed};
 use super::is_landscape;
-use super::mini_player::{PADDING, bar_height, mini_player};
+use super::mini_player::{VIDEO_ASPECT, bar_height, mini_player, video_in};
 use super::overlay::{Overlay, OverlayEvent, headphones, leave};
 use super::seek_bar::SeekBar;
 use super::watching::{Show, Watching};
+use super::way_down::{WayDown, shows_bar, uncovers};
 use crate::api::{TwitchClient, User};
 use crate::auth::AuthStore;
 use crate::chat::{ChatConnector, ChatVideo};
@@ -44,8 +45,8 @@ const PULL_SNAP_POINTS: [f32; 2] = [0., 1.];
 /// How small the player gets as the system's back gesture previews leaving it.
 const BACK_SCALE: f32 = 0.9;
 
-/// A stream or a video with its controls and its chat, in the whole window or in a bar that its
-/// parent has room for at the bottom.
+/// A stream or a video with its controls and its chat, over all of its parent, which it fills or
+/// shows a bar over. Its parent leaves [room for the bar](Self::room_for_bar).
 pub struct PlayerScreen {
 	player: Entity<PlayerController>,
 	chats: Chats,
@@ -56,11 +57,15 @@ pub struct PlayerScreen {
 	chat_view: ChatView,
 	chat_place: ChatPlace,
 	shown: Shown,
-	/// How far down the user has pulled the upright player that fills the window, as a part of the
-	/// window's height.
+	/// How far the player is on its [way down](WayDown), at 0 where it fills the window and at 1
+	/// where the user leaves it.
 	pull: Entity<DrivenValue>,
 	/// Whether the finger has the player from its pull starting until it comes to rest.
 	is_pulled: bool,
+	/// Forgets itself once the player that the user left with a button comes to rest in the bar.
+	descent: Option<Task<()>>,
+	/// Where the parent has room for the bar, once it is laid out.
+	bar: Option<Bounds<Pixels>>,
 	/// How far the system's back gesture has moved the player that fills the window.
 	back: Entity<DrivenValue>,
 	/// Whether the whole title is shown over the line that cuts it short over a chat that has the
@@ -161,7 +166,8 @@ impl PlayerScreen {
 					this.close(cx);
 				}
 			}),
-			cx.subscribe(&pull, |this, _, _: &DragStarted, cx| {
+			cx.subscribe_in(&pull, window, |this, _, _: &DragStarted, window, cx| {
+				window.blur(cx);
 				this.is_pulled = true;
 				cx.notify();
 			}),
@@ -197,6 +203,8 @@ impl PlayerScreen {
 			shown: Shown::default(),
 			pull,
 			is_pulled: false,
+			descent: None,
+			bar: None,
 			back,
 			title_tooltip: cx.new(|_| title_tooltip()),
 			_subscriptions: subscriptions,
@@ -216,14 +224,17 @@ impl PlayerScreen {
 			}
 			_ => self.open(show, Duration::ZERO, window, cx),
 		}
-		self.is_expanded = true;
-		cx.notify();
+		self.fill_window(cx);
 	}
 
 	/// Whether the player has the window to itself.
-	#[must_use]
-	pub const fn fills_window(&self) -> bool {
+	const fn fills_window(&self) -> bool {
 		self.shown.is_in_picture_in_picture || self.is_expanded && !self.is_covered
+	}
+
+	/// Whether the player is on its way between the window and the bar.
+	const fn is_moving(&self) -> bool {
+		self.is_pulled || self.descent.is_some()
 	}
 
 	/// Whether the player plays in the bar under the app's screens.
@@ -235,10 +246,44 @@ impl PlayerScreen {
 	/// `screen`, which the player covers while it fills the window, shown only while the system's
 	/// back gesture or the finger moves the player off it.
 	pub fn under<E: DrivenElement>(&self, screen: E) -> E {
-		if self.is_pulled || !self.fills_window() {
+		if self.is_moving() || !self.fills_window() {
 			return screen;
 		}
 		screen.bind(&self.back, Bound::hidden_at(0.))
+	}
+
+	/// The room that the player's parent leaves for its bar between the app's screens and the
+	/// navigation bar, for as long as the player can end up there, so that nothing under the player
+	/// moves once it does.
+	pub fn room_for_bar(&self, window: &Window, cx: &Context<Self>) -> Option<Stateful<Div>> {
+		let has_room = self.watched.is_some()
+			&& self.has_bar(cx)
+			&& !self.is_covered
+			&& !self.shown.is_in_picture_in_picture;
+		has_room.then(|| {
+			let insets = window.safe_area_insets();
+			let laid_out = cx.listener(|this, bar: &Bounds<Pixels>, _, cx| {
+				if this.bar != Some(*bar) {
+					this.bar = Some(*bar);
+					cx.notify();
+				}
+			});
+			div()
+				.id("room-for-bar")
+				.test_tag("room-for-bar")
+				.flex_none()
+				.h(bar_height(window))
+				.ml(insets.left + spacing::SM)
+				.mr(insets.right + spacing::SM)
+				.mb(spacing::SM)
+				.on_layout_in_window(laid_out)
+		})
+	}
+
+	/// Whether the user wants the player that they leave in a bar.
+	fn has_bar(&self, cx: &App) -> bool {
+		let preferences = self.chats.preferences.read(cx).preferences();
+		preferences.playback.mini_player
 	}
 
 	/// Says whether another screen fills the window, under which the player plays on unseen.
@@ -479,53 +524,70 @@ impl PlayerScreen {
 
 	/// Shows the player in the whole window again, with its controls.
 	pub fn expand(&mut self, window: &Window, cx: &mut Context<Self>) {
-		self.is_expanded = true;
+		self.fill_window(cx);
 		if let Some(watched) = &self.watched {
 			(watched.overlay).update(cx, |overlay, cx| overlay.show_controls(window, cx));
 		}
+	}
+
+	fn fill_window(&mut self, cx: &mut Context<Self>) {
+		self.is_expanded = true;
+		self.rest_at(0., cx);
 		cx.notify();
 	}
 
-	/// Leaves the window to the app's other screens, with the player in a bar if the user wants one.
+	/// Leaves the window to the app's other screens, with the player on its way down to a bar if the
+	/// user wants one.
 	pub fn minimize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if !self.is_expanded {
 			return;
 		}
 		window.blur(cx);
-		let preferences = self.chats.preferences.read(cx).preferences();
-		if !preferences.playback.mini_player {
+		if !self.has_bar(cx) {
 			return self.close(cx);
 		}
 		self.is_expanded = false;
-		self.rest(cx);
 		cx.set_screen_orientation(None);
+		if self.is_upright(window) && self.way_down(window, cx).is_some() {
+			self.descend(cx);
+		} else {
+			self.rest_at(1., cx);
+		}
 		cx.notify();
 	}
 
-	/// The player in the whole window: `video` over its chat on an upright phone, which the finger
-	/// can pull down, and beside it on a turned one, both in `root`, which the system's back gesture
-	/// shrinks.
+	/// Has the host move the player the rest of the way down to the bar, from wherever a pull or the
+	/// system's back gesture left it.
+	fn descend(&mut self, cx: &mut Context<Self>) {
+		let spring = Theme::global(cx).motion.default_spatial;
+		let [arrived, unshrunk] = [(&self.pull, 1.), (&self.back, 0.)]
+			.map(|(value, to)| value.update(cx, |value, cx| value.animate_to(to, spring, cx)));
+		self.descent = Some(cx.spawn(async move |this, cx| {
+			arrived.await;
+			unshrunk.await;
+			// The player goes with the window.
+			let _ = this.update(cx, |this, cx| {
+				this.descent = None;
+				cx.notify();
+			});
+		}));
+	}
+
+	/// The player that fills the window with its chat alone or, on a turned phone, with the video in
+	/// `place` beside the chat, both in `root`.
 	fn expanded_view(
-		&self, root: Stateful<Div>, video: Stateful<Div>, watched: &Watched, window: &Window,
-		cx: &Context<Self>,
+		&self, root: Stateful<Div>, place: Stateful<Div>, video: Stateful<Div>, watched: &Watched,
+		window: &Window, cx: &Context<Self>,
 	) -> Stateful<Div> {
 		let video = video.child(watched.overlay.clone());
-		let scale = [(-1., BACK_SCALE), (0., 1.), (1., BACK_SCALE)];
-		let root = root
-			.absolute()
-			.inset_0()
-			.when(self.is_covered, Styled::invisible)
-			.bg(color_scheme(window, cx).background)
-			.on_back(cx.listener(|this, _, window, cx| this.minimize(window, cx)))
-			.back_value(&self.back)
-			.bind(&self.back, Bound::scale_x(scale))
-			.bind(&self.back, Bound::scale_y(scale));
+		let place = place.child(video);
+		let root = root.bg(color_scheme(window, cx).background);
 		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
 		if self.chat_view == ChatView::Alone {
 			return root
 				.flex_col()
 				.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
-				.child(video.hidden())
+				.child(place.hidden())
 				.child(
 					div()
 						.flex_none()
@@ -542,29 +604,103 @@ impl PlayerScreen {
 						.children(chat),
 				);
 		}
-		if is_landscape(window) {
-			return root
-				.child(video.flex_1().min_w_0().h_full())
-				.when(self.chat_view == ChatView::Open, |root| {
-					root.child(self.drawer.clone())
-				});
-		}
-		let height = window.viewport_size().height;
-		root.flex_col()
-			.bind(&self.pull, Bound::translate_y([(0., px(0.)), (1., height)]))
-			.safe_area_padding_at(Sides::TOP)
-			.child(
-				(video.w_full().aspect_ratio(16. / 9.))
-					.when_some(self.pull_down(height, cx), DrivenElement::drag),
-			)
-			.child(
-				div()
-					.flex_1()
-					.min_h_0()
-					.safe_area_padding_at(Sides::BOTTOM)
-					.avoid_keyboard()
-					.children(chat),
-			)
+		root.child(place.flex_1().min_w_0().h_full())
+			.when(self.chat_view == ChatView::Open, |root| {
+				root.child(self.drawer.clone())
+			})
+	}
+
+	/// The player on an upright phone with the video in `place` over the chat, or in its bar on any,
+	/// and what it is between the two, where the host moves it. All of it is in `root`, where what
+	/// is drawn over the rest comes last.
+	///
+	/// The video keeps the size that it is laid out at, as its picture would lag behind a new one.
+	fn upright_view(
+		&self, root: Stateful<Div>, place: Stateful<Div>, video: Stateful<Div>, watched: &Watched,
+		window: &Window, cx: &Context<Self>,
+	) -> Stateful<Div> {
+		let pull = &self.pull;
+		let way = self.way_down(window, cx);
+		let is_in_bar = !self.is_expanded && !self.is_moving();
+		// Until its parent has told where the bar is, the player is nowhere else than in the window.
+		let way_or_none = way.unwrap_or_else(|| WayDown::out_of_window(px(0.)));
+		let background = color_scheme(window, cx).background;
+		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
+		let below = div().flex_1().min_h_0();
+		let below = if is_in_bar {
+			below
+		} else {
+			let chat = below
+				.safe_area_padding_at(Sides::BOTTOM)
+				.avoid_keyboard()
+				.bg(background)
+				.children(chat);
+			way_or_none.drops(chat, pull)
+		};
+		let art = self.shown.is_audio_only.then(|| {
+			let headphones = headphones(way_or_none.size_for_bar(px(32.)), window, cx);
+			let art = div()
+				.absolute()
+				.inset_0()
+				.flex()
+				.items_center()
+				.justify_center()
+				.child(headphones);
+			art.bind(pull, Bound::opacity([(0., 0.), (1., 1.)]))
+		});
+		let over = if is_in_bar {
+			let expand = cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx));
+			div()
+				.id("expand-video")
+				.absolute()
+				.inset_0()
+				.accessibility(|video| video.label("Video").click_label("Expand player"))
+				.on_click(expand)
+		} else {
+			let controls = div().id("overlay").absolute().inset_0();
+			way_or_none.hides(controls.child(watched.overlay.clone()), pull)
+		};
+		let video = way_or_none.shrinks(video.children(art).child(over), pull);
+		let frame = upright_video(window);
+		let place = place
+			.absolute()
+			.left(frame.left())
+			.top(frame.top())
+			.w(frame.size.width)
+			.h(frame.size.height)
+			.child(video)
+			.when_some(self.pull_down(way, cx), DrivenElement::drag);
+		uncovers(root, pull, background)
+			.flex_col()
+			.pt(frame.bottom())
+			.when(is_in_bar && way.is_none(), Styled::invisible)
+			.child(below)
+			.children(self.bar(watched, is_in_bar, window, cx))
+			.child(way_or_none.moves(place, pull))
+	}
+
+	/// The bar in the room that the parent leaves for it, which does nothing until the player
+	/// `is_in_bar`.
+	fn bar(
+		&self, watched: &Watched, is_in_bar: bool, window: &Window, cx: &Context<Self>,
+	) -> Option<Div> {
+		let bar = self.bar.filter(|_| self.has_bar(cx))?;
+		let card = mini_player(
+			watched.watching.read(cx).show(),
+			&self.player,
+			self.shown.state,
+			is_in_bar,
+			cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx)),
+			cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
+			&color_scheme(window, cx),
+		);
+		let card = card
+			.absolute()
+			.left(bar.left())
+			.top(bar.top())
+			.w(bar.size.width)
+			.h(bar.size.height);
+		Some(shows_bar(card, &self.pull))
 	}
 
 	/// What is over a chat that has the screen to itself: the button that leaves the player, and
@@ -656,13 +792,31 @@ impl PlayerScreen {
 		}
 	}
 
-	/// The drag that pulls the upright player down a window `height` tall as far as the finger
-	/// moves, and that has it leave once it is pulled far enough. A window that Android has yet to
-	/// give a height has none.
-	fn pull_down(&self, height: Pixels, cx: &App) -> Option<Drag> {
-		(height > Pixels::ZERO).then(|| {
+	/// Whether the video is over the chat in a window that the player fills.
+	fn is_upright(&self, window: &Window) -> bool {
+		self.chat_view != ChatView::Alone && !is_landscape(window)
+	}
+
+	/// The way of the upright player to its bar, once its parent has told where it is, or out of the
+	/// window if the user wants no bar.
+	fn way_down(&self, window: &Window, cx: &App) -> Option<WayDown> {
+		if !self.has_bar(cx) {
+			return Some(WayDown::out_of_window(window.viewport_size().height));
+		}
+		Some(WayDown::into_bar(
+			upright_video(window),
+			video_in(self.bar?),
+		))
+	}
+
+	/// The drag that pulls the player that fills the window along its `way` down as far as the
+	/// finger moves, and that has it leave once it is pulled far enough. A window that Android has
+	/// yet to give a height has none.
+	fn pull_down(&self, way: Option<WayDown>, cx: &App) -> Option<Drag> {
+		let travel = way?.travel();
+		(self.is_expanded && travel > Pixels::ZERO).then(|| {
 			Drag::new(Axis::Vertical, &self.pull)
-				.travel(height)
+				.travel(travel)
 				.snap_points(PULL_SNAP_POINTS)
 				.positional_threshold(PULL_AWAY)
 				.velocity_threshold(PULL_FLING)
@@ -670,12 +824,12 @@ impl PlayerScreen {
 		})
 	}
 
-	/// Puts the player back where a pull or the system's back gesture took it from, for when it
-	/// fills the window again.
-	fn rest(&self, cx: &mut App) {
-		for value in [&self.pull, &self.back] {
-			value.update(cx, |value, cx| value.set(0., cx));
-		}
+	/// Has the player at rest at `pull` on its way down, and no longer shrunk by the system's back
+	/// gesture.
+	fn rest_at(&mut self, pull: f32, cx: &mut App) {
+		self.descent = None;
+		self.pull.update(cx, |value, cx| value.set(pull, cx));
+		self.back.update(cx, |value, cx| value.set(0., cx));
 	}
 
 	/// Has the window fullscreen while the player fills the screen, with the system bars' icons that
@@ -700,86 +854,58 @@ impl PlayerScreen {
 		self.watched = None;
 		self.is_expanded = false;
 		self.chat_view = ChatView::default();
-		self.rest(cx);
+		self.rest_at(0., cx);
 		cx.set_screen_orientation(None);
 		cx.notify();
 	}
+}
+
+/// Where the video is in an upright `window` that the player fills: under the status bar.
+fn upright_video(window: &Window) -> Bounds<Pixels> {
+	let width = window.viewport_size().width;
+	let top = window.safe_area_insets().top;
+	Bounds::new(point(px(0.), top), size(width, width / VIDEO_ASPECT))
 }
 
 impl Render for PlayerScreen {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		self.fill_screen(window, cx);
 		self.place_chat(window, cx);
-		let is_alone = self.shown.is_in_picture_in_picture;
 		let root = div().id("player").flex();
 		let Some(watched) = &self.watched else {
 			return root.hidden();
 		};
-		let scheme = color_scheme(window, cx);
+		let root = root.absolute().inset_0();
+		let place = div().id("video-place");
 		let video = div()
 			.id("video")
 			.relative()
-			.flex_none()
+			.size_full()
 			.overflow_hidden()
 			.bg(black())
 			.children((self.shown.video).map(|video| video.view().key("video").size_full()));
-		if is_alone {
-			return root.absolute().inset_0().child(video.size_full());
+		if self.shown.is_in_picture_in_picture {
+			return root.child(place.size_full().child(video));
 		}
-		let root = root.test_tag("player");
+		let scale = [(-1., BACK_SCALE), (0., 1.), (1., BACK_SCALE)];
+		let root = root
+			.test_tag("player")
+			.when(self.is_covered, Styled::invisible)
+			.bind(&self.back, Bound::scale_x(scale))
+			.bind(&self.back, Bound::scale_y(scale))
+			.when(self.is_expanded, |root| {
+				root.on_back(cx.listener(|this, _, window, cx| this.minimize(window, cx)))
+					.back_value(&self.back)
+			});
 		let video = video.test_tag("video").on_layout_in_window(cx.listener(
 			|this: &mut Self, bounds: &Bounds<Pixels>, _, cx| {
 				(this.player).update(cx, |player, cx| player.set_video_bounds(*bounds, cx));
 			},
 		));
-		if !self.is_expanded {
-			let expand = || cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx));
-			let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
-			let show = watched.watching.read(cx).show();
-			let beside = mini_player(
-				show,
-				&self.player,
-				self.shown.state,
-				expand(),
-				close,
-				window,
-				cx,
-			);
-			let over = div()
-				.id("expand-video")
-				.absolute()
-				.inset_0()
-				.accessibility(|video| video.label("Video").click_label("Expand player"));
-			let insets = window.safe_area_insets();
-			return root
-				.when(self.is_covered, Styled::hidden)
-				.flex_none()
-				.items_center()
-				.h(bar_height(window))
-				.ml(insets.left + spacing::SM)
-				.mr(insets.right + spacing::SM)
-				.mb(spacing::SM)
-				.p(PADDING)
-				.pr(spacing::XS)
-				.rounded(radius::LG)
-				.bg(scheme.surface_container_high)
-				.shadow_md()
-				.child(
-					video
-						.h_full()
-						.aspect_ratio(16. / 9.)
-						.rounded(radius::SM)
-						.when(self.shown.is_audio_only, |video| {
-							video
-								.flex()
-								.items_center()
-								.justify_center()
-								.child(headphones(px(32.), window, cx))
-						})
-						.child(over.on_click(expand())),
-				)
-				.children(beside);
+		if self.is_expanded && !self.is_upright(window) {
+			self.expanded_view(root, place, video, watched, window, cx)
+		} else {
+			self.upright_view(root, place, video, watched, window, cx)
 		}
-		self.expanded_view(root, video, watched, window, cx)
 	}
 }

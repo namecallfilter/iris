@@ -179,6 +179,23 @@ impl Area {
 			&& other.bottom <= self.bottom + 1.
 	}
 
+	/// Where this area is once `around`, which it is in, is drawn `scale` times its size about its
+	/// middle and then moved `by`.
+	pub(crate) fn drawn_in(self, around: Self, scale: (f32, f32), by: (f32, f32)) -> Self {
+		let middle = (
+			f32::midpoint(around.left, around.right),
+			f32::midpoint(around.top, around.bottom),
+		);
+		let x = |x: f32| middle.0 + (x - middle.0) * scale.0 + by.0;
+		let y = |y: f32| middle.1 + (y - middle.1) * scale.1 + by.1;
+		Self {
+			left: x(self.left),
+			top: y(self.top),
+			right: x(self.right),
+			bottom: y(self.bottom),
+		}
+	}
+
 	pub(crate) fn and(self, other: Self) -> Self {
 		Self {
 			left: self.left.max(other.left),
