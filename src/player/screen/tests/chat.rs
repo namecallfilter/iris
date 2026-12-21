@@ -88,9 +88,10 @@ fn what_a_blocked_user_wrote_is_hidden_also_where_a_reply_quotes_it() {
 	phone.until_says("Replying to Bob: a secret");
 
 	open_bob(&mut phone);
+	phone.tap("User options");
 	phone.tap("Block");
 	phone.tap("Block user");
-	phone.until_says("Blocked");
+	phone.until_says("Hidden, as you blocked this user.");
 	assert!(!phone.says("Bob: a secret"));
 	assert!(phone.says("Replying to a blocked user"));
 	assert!(phone.says("Cat: never mind"));
@@ -105,6 +106,7 @@ fn the_card_of_a_chatter_leads_to_their_channel_and_to_the_report() {
 	phone.plays();
 	let _irc = phone.join_chat();
 	open_bob(&mut phone);
+	phone.tap("User options");
 	phone.tap("Report");
 	assert_eq!(phone.take_events(), [PlayerScreenEvent::OpenReport(
 		"bob".into()
@@ -115,7 +117,7 @@ fn the_card_of_a_chatter_leads_to_their_channel_and_to_the_report() {
 	);
 
 	open_bob(&mut phone);
-	phone.tap("Open channel");
+	phone.tap("@bob");
 	assert_eq!(phone.take_events(), [PlayerScreenEvent::OpenChannel(
 		"bob".into()
 	)]);
@@ -137,11 +139,13 @@ fn a_block_that_fails_is_told_by_the_users_card_or_else_by_a_toast() {
 	let _irc = phone.join_chat();
 	open_bob(&mut phone);
 	phone.host.take_calls();
+	phone.tap("User options");
 	phone.tap("Block");
 	phone.tap("Block user");
 	phone.until_says("Couldn't block Bob. Try again.");
 	assert_eq!(phone.host.calls("show_toast"), [&json!(null); 0]);
 
+	phone.tap("User options");
 	phone.tap("Block");
 	phone.tap("Block user");
 	phone.back();

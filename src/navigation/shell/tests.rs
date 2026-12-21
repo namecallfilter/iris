@@ -987,7 +987,7 @@ fn back_from_the_channel_of_a_chatter_shows_their_card_over_the_player_again() {
 	launched.tap("Chatters");
 	launched.open("bob");
 	launched.until_says(card);
-	launched.tap("Open channel");
+	launched.tap("@bob");
 	assert_eq!(launched.route(), channel("bob"));
 	assert!(launched.shows("mini-player"));
 

@@ -3,13 +3,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::android::{
-	Accessibility, AccessibleElement, ImageCachePolicy, ImageElement, RippleElement, Role,
+	Accessibility, AccessibleElement, AnchorAlign, ImageCachePolicy, ImageElement, RippleElement,
+	Role,
 };
 use gpui::components::{
-	AlertDialog, Button, IconButton, ModalBottomSheet, SheetState, Theme, TypeStyleExt,
+	AlertDialog, Button, DropdownMenu, DropdownMenuItem, IconButton, ModalBottomSheet, SheetState,
+	Theme, TypeStyleExt,
 };
 use gpui::material_symbols::{
-	CALENDAR_TODAY, FAVORITE, FLAG, LOGIN, PERSON, REFRESH, STAR, VISIBILITY_OFF,
+	CALENDAR_TODAY, FAVORITE, FLAG, LOGIN, MORE_VERT, REFRESH, STAR, VISIBILITY_OFF,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -59,6 +61,7 @@ pub struct ChatUserCard {
 	/// Those of the messages that the user of the app wants to see.
 	timeline: Timeline,
 	shows_all_badges: bool,
+	shows_menu: bool,
 	asks_to_block: bool,
 	block_failed: Option<BlockFailed>,
 	sheet: Entity<SheetState>,
@@ -100,6 +103,7 @@ impl ChatUserCard {
 			messages: Vec::new(),
 			timeline: Timeline::default(),
 			shows_all_badges: false,
+			shows_menu: false,
 			asks_to_block: false,
 			block_failed: None,
 			sheet: cx.new(|cx| SheetState::new(cx).skip_partially_expanded()),
@@ -294,49 +298,89 @@ impl ChatUserCard {
 		self.leave_to(Rc::new(move |window, cx| open(&login, window, cx)))
 	}
 
-	fn identity(&self, window: &Window, cx: &App) -> Div {
+	fn identity(&self, window: &Window, cx: &Context<Self>) -> Div {
 		let scheme = color_scheme(window, cx);
 		let name = self.name(cx);
 		let picture = self.user().and_then(|user| user.profile_image_url.clone());
 		let avatar = AvatarRing::new(name, AVATAR).image_url(picture.map(Into::into));
-		div()
+		let names = div()
+			.flex_1()
+			.min_w_0()
+			.child(
+				div()
+					.type_style(Theme::global(cx).typography.title_large)
+					.font_weight(FontWeight::EXTRA_BOLD)
+					.text_color(scheme.on_surface)
+					.truncate()
+					.child(self.styled_name(window, cx)),
+			)
+			.child(
+				div()
+					.type_style(typography::CARD_DETAIL)
+					.text_color(scheme.on_surface_variant)
+					.truncate()
+					.child(format!("@{}", self.target.login)),
+			);
+		let (open, login) = (Rc::clone(&self.on_open_channel), self.target.login.clone());
+		let person = div()
+			.id("open-channel")
 			.flex()
+			.flex_1()
+			.min_w_0()
 			.items_center()
 			.gap(spacing::MD)
+			.rounded(radius::SM)
+			.accessibility(|person| person.role(Role::Button).click_label("Open channel"))
+			.ripple(scheme.on_surface.alpha(0.1))
+			.on_click(move |_, window, cx| open(&login, window, cx))
 			.child(
 				div()
 					.flex_none()
 					.accessibility(Accessibility::hidden)
 					.child(avatar),
 			)
-			.child(
-				div()
-					.flex_1()
-					.min_w_0()
-					.child(
-						div()
-							.type_style(Theme::global(cx).typography.title_large)
-							.font_weight(FontWeight::EXTRA_BOLD)
-							.text_color(scheme.on_surface)
-							.truncate()
-							.accessibility(|name| name.role(Role::Heading))
-							.child(self.styled_name(window, cx)),
-					)
-					.child(
-						div()
-							.type_style(typography::CARD_DETAIL)
-							.text_color(scheme.on_surface_variant)
-							.truncate()
-							.child(format!("@{}", self.target.login)),
-					),
-			)
-			.child(
-				IconButton::tonal("open-channel", "Open channel", PERSON.svg()).on_click({
-					let (open, login) =
-						(Rc::clone(&self.on_open_channel), self.target.login.clone());
-					move |_, window, cx| open(&login, window, cx)
-				}),
-			)
+			.child(names);
+		div()
+			.flex()
+			.items_center()
+			.gap(spacing::MD)
+			.child(person)
+			.child(self.menu(cx))
+	}
+
+	/// The button of the menu with what the user of the app can do to the user, and the menu while
+	/// it is open.
+	fn menu(&self, cx: &Context<Self>) -> Div {
+		let open = cx.listener(|this, _, _, cx| {
+			this.shows_menu = true;
+			cx.notify();
+		});
+		let button =
+			IconButton::standard("user-options", "User options", MORE_VERT.svg()).on_click(open);
+		let menu = self.shows_menu.then(|| {
+			let is_blocked = self.is_blocked(cx);
+			let label = if is_blocked { "Blocked" } else { "Block" };
+			let block = DropdownMenuItem::new("block", label)
+				.leading_icon(VISIBILITY_OFF.svg())
+				.disabled(is_blocked || self.user().is_none())
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.shows_menu = false;
+					this.asks_to_block = true;
+					cx.notify();
+				}));
+			let report = DropdownMenuItem::new("report", "Report")
+				.leading_icon(FLAG.svg())
+				.on_click(self.leave_with_login(&self.on_open_report));
+			let close = cx.listener(|this, _, _, cx| {
+				this.shows_menu = false;
+				cx.notify();
+			});
+			DropdownMenu::new("user-menu", close)
+				.align(AnchorAlign::End)
+				.child(block)
+				.child(report)
+		});
+		div().flex_none().child(button).children(menu)
 	}
 
 	fn details(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -449,34 +493,6 @@ impl ChatUserCard {
 			})
 	}
 
-	fn actions(&self, window: &Window, cx: &Context<Self>) -> SegmentedGroup {
-		let is_blocked = self.is_blocked(cx);
-		let label = if is_blocked { "Blocked" } else { "Block" };
-		let can_block = self.user().is_some() && !is_blocked;
-		let ask = cx.listener(|this, _, _, cx| {
-			this.asks_to_block = true;
-			cx.notify();
-		});
-		let report = self.leave_with_login(&self.on_open_report);
-		SegmentedGroup::new()
-			.child(option(
-				"block",
-				VISIBILITY_OFF.svg(),
-				label,
-				can_block.then_some(ask),
-				window,
-				cx,
-			))
-			.child(option(
-				"report",
-				FLAG.svg(),
-				"Report",
-				Some(report),
-				window,
-				cx,
-			))
-	}
-
 	/// Why the user is not blocked although the user of the app asked for it.
 	fn block_failure(&self, cx: &App) -> Option<Div> {
 		let failed = self.block_failed.as_ref()?;
@@ -571,8 +587,7 @@ impl Render for ChatUserCard {
 			.pb(spacing::LG)
 			.child(self.identity(window, cx))
 			.child(self.details(window, cx))
-			.children(self.block_failure(cx))
-			.child(self.actions(window, cx));
+			.children(self.block_failure(cx));
 		let content = div()
 			.flex()
 			.flex_col()
@@ -603,37 +618,6 @@ fn tile(window: &Window, cx: &App) -> Div {
 		.bg(scheme.surface_container_high)
 		.type_style(Theme::global(cx).typography.body_medium)
 		.text_color(scheme.on_surface)
-}
-
-/// Something the user can do to the user on the card, which is disabled without `on_click`.
-fn option(
-	id: &'static str, icon: Svg, label: &'static str,
-	on_click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>, window: &Window,
-	cx: &App,
-) -> Stateful<Div> {
-	let scheme = color_scheme(window, cx);
-	let is_disabled = on_click.is_none();
-	let color = if is_disabled {
-		scheme.on_surface_variant
-	} else {
-		scheme.on_surface
-	};
-	tile(window, cx)
-		.id(id)
-		.accessibility(|option| option.role(Role::Button).disabled(is_disabled))
-		.text_color(color)
-		.child(
-			div()
-				.flex_none()
-				.accessibility(Accessibility::hidden)
-				.child(icon.size(px(24.)).text_color(color)),
-		)
-		.child(div().flex_1().min_w_0().child(label))
-		.when_some(on_click, |option, on_click| {
-			option
-				.ripple(scheme.on_surface.alpha(0.1))
-				.on_click(on_click)
-		})
 }
 
 /// What Twitch tells about a user, one line each.
