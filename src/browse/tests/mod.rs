@@ -206,6 +206,20 @@ impl Phone {
 		self.screen.app.submit_text(field, self.edits, text);
 	}
 
+	/// Types `query` and waits until its channels are shown.
+	fn search_for(&mut self, query: &str) {
+		let found = format!("{query} channel");
+		self.type_text(query);
+		self.request("SearchChannels")
+			.answer(&channels(&[(&found, None)]));
+		self.look_at(0..2);
+		self.wait_for(&found);
+	}
+
+	fn assert_remembers(&mut self, queries: &[&str]) {
+		assert_eq!(self.kept().recent_searches.queries(), queries);
+	}
+
 	fn take_opened(&self) -> Vec<String> {
 		self.opened.take()
 	}
@@ -727,8 +741,30 @@ fn results_of_the_query_before_are_gone_with_it() {
 	assert!(phone.is_loading());
 
 	phone.screen.tap("Clear");
-	assert!(phone.shows("Find channels and categories on Twitch."));
+	assert!(phone.shows("Recent searches"));
 	phone.assert_sends_nothing();
+}
+
+#[test]
+fn a_query_is_remembered_once_its_channels_have_loaded() {
+	let mut phone = Phone::search();
+	phone.type_text("chess");
+	phone.look_at(0..2);
+	phone
+		.request("SearchCategories")
+		.answer(&found_categories(&["Chess"], false));
+	phone.wait_for("Chess");
+	phone.request("SearchChannels").fail();
+	phone.wait_for(UNAVAILABLE);
+	phone.assert_remembers(&[]);
+
+	phone.screen.tap("Try again");
+	phone.request("SearchChannels").answer(&channels(&[]));
+	phone.wait_for("No matching channels.");
+	phone.assert_remembers(&["chess"]);
+
+	phone.type_text("");
+	assert_eq!(phone.shown_of(&["chess"]), ["chess"]);
 }
 
 #[test]
@@ -738,16 +774,64 @@ fn a_query_is_remembered_once_it_is_submitted_or_one_of_its_results_is_opened() 
 	phone.submit("chess");
 	phone.type_text("go");
 	phone
-		.request("SearchChannels")
-		.answer(&channels(&[("Gopher", None)]));
+		.request("SearchCategories")
+		.answer(&found_categories(&["Go"], false));
 	phone.look_at(0..2);
-	phone.wait_for("Gopher");
-	assert_eq!(phone.kept().recent_searches.queries(), ["chess"]);
-	phone.screen.tap("Gopher");
+	phone.wait_for("Go");
+	phone.assert_remembers(&["chess"]);
+	phone.screen.tap("Go");
 	phone.type_text("typed but not searched for");
 	phone.type_text("");
-	assert_eq!(phone.kept().recent_searches.queries(), ["go", "chess"]);
+	phone.assert_remembers(&["go", "chess"]);
 	assert_eq!(phone.shown_of(&["go", "chess"]), ["go", "chess"]);
+}
+
+#[test]
+fn a_search_that_is_typed_with_pauses_is_remembered_as_it_ends_up() {
+	let mut phone = Phone::search();
+	for query in ["che", "ches", "chses", "chess"] {
+		phone.search_for(query);
+		phone.assert_remembers(&[query]);
+	}
+	phone.search_for("go");
+	phone.assert_remembers(&["go", "chess"]);
+
+	phone.search_for("god");
+	phone.type_text("god of war");
+	phone.submit("god of war");
+	phone.type_text("");
+	phone.assert_remembers(&["god of war", "chess"]);
+}
+
+#[test]
+fn a_search_that_the_user_goes_back_to_is_still_the_same_one() {
+	let mut phone = Phone::search();
+	phone.search_for("chess");
+	phone.type_text("chessb");
+	phone.type_text("chess");
+	phone.look_at(0..2);
+	phone.wait_for("chess channel");
+	phone.assert_remembers(&["chess"]);
+	phone.search_for("chessboxing");
+	phone.assert_remembers(&["chessboxing"]);
+}
+
+#[test]
+fn what_the_user_searched_for_before_stays_as_they_type_past_it() {
+	let mut phone = Phone::search();
+	for query in ["Che", "go"] {
+		phone.type_text(query);
+		phone.submit(query);
+	}
+	phone.type_text("");
+	for query in ["ch", "che", "ches", "chess"] {
+		phone.search_for(query);
+	}
+	phone.assert_remembers(&["chess", "che", "go"]);
+
+	phone.submit("chess");
+	phone.search_for("chessboxing");
+	phone.assert_remembers(&["chessboxing", "chess", "che", "go"]);
 }
 
 #[test]
@@ -832,6 +916,14 @@ fn live_channels_are_found_before_those_that_are_offline() {
 		"Amy", "Abe", "Ann", "Offline", "Ada", "Offline"
 	]);
 	phone.wait_for("No matching categories.");
+	let screen = phone_screen(412., 915., 1.);
+	let initials = phone.screen.all(|view| view.text == "A");
+	let widths = initials.iter().map(|&initials| {
+		let picture = phone.screen.parent(initials);
+		let picture = phone.screen.area(&screen, picture);
+		picture.right - picture.left
+	});
+	assert_eq!(widths.collect::<Vec<_>>(), [48.; 4], "no ring takes room");
 
 	phone.screen.tap("Amy");
 	phone.screen.tap("Ann");

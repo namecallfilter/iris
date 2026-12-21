@@ -81,20 +81,6 @@ fn an_avatar_without_a_picture_has_initials() {
 }
 
 #[test]
-fn an_avatar_has_a_ring_while_the_channel_is_live() {
-	let ring = |live| {
-		let screen = Screen::new(move |_, _| {
-			AvatarRing::new("Ann", px(28.))
-				.image_url(Some(PICTURE.into()))
-				.live(live)
-		});
-		screen.has(|view| view.is(PropId::BackgroundGradient))
-	};
-	assert!(ring(true));
-	assert!(!ring(false));
-}
-
-#[test]
 fn an_avatar_has_a_live_badge_only_when_asked_for_one() {
 	let says_live = |badge| {
 		let screen = Screen::new(move |_, _| {
@@ -471,8 +457,12 @@ fn an_error_is_read_out() {
 }
 
 fn sort_screen() -> Screen {
+	sort_screen_in(WindowAppearance::Dark)
+}
+
+fn sort_screen_in(appearance: WindowAppearance) -> Screen {
 	Screen::with_state(
-		WindowAppearance::Dark,
+		appearance,
 		|cx| cx.new(|_| StreamSort::RecommendedForYou),
 		|sort, _, cx| {
 			let chosen = sort.clone();
@@ -503,6 +493,22 @@ fn the_sort_selector_shows_and_changes_the_order() {
 	screen.tap(MOST_VIEWERS);
 	assert_eq!(screen.texts(), [MOST_VIEWERS]);
 	assert_eq!(screen.take_haptics(), 1);
+}
+
+#[test]
+fn the_selected_order_is_in_the_purple_of_the_primary_container() {
+	for (appearance, color) in [
+		(WindowAppearance::Light, 0x4a34_71ff),
+		(WindowAppearance::Dark, 0xecdc_ffff),
+	] {
+		let mut screen = sort_screen_in(appearance);
+		screen.tap(RECOMMENDED);
+		let shown = screen.all(|view| view.text == RECOMMENDED);
+		let [_, selected] = shown[..] else {
+			panic!("the pill and the menu say the order, not {shown:?}");
+		};
+		assert_eq!(screen.view(selected).text_color, color);
+	}
 }
 
 #[test]

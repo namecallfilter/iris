@@ -36,6 +36,8 @@ pub fn set_theme(mode: ThemeMode, cx: &mut App) {
 /// The color roles are Material's tonal spot schemes of Twitch's purple, `0x9146ff`, on a soft
 /// white background in light mode and a black one in dark mode, with surface containers that step
 /// apart in tone from each other and from the background, so that cards stand out without borders.
+/// The tertiary roles are the primary ones, in place of the pink that Material derives from the
+/// purple, so that what a component marks with them, as a menu does its selected item, is purple.
 /// Its shapes are the steps of [`radius`], and it moves by Material's expressive springs.
 #[must_use]
 pub fn theme() -> Theme {
@@ -103,10 +105,10 @@ fn light() -> ColorScheme {
 		on_secondary: rgb(0xff_ffff),
 		secondary_container: rgb(0xe1_d7ed),
 		on_secondary_container: rgb(0x4b_4357),
-		tertiary: rgb(0x7f_525c),
+		tertiary: rgb(0x69_548d),
 		on_tertiary: rgb(0xff_ffff),
-		tertiary_container: rgb(0xff_d9e0),
-		on_tertiary_container: rgb(0x64_3b45),
+		tertiary_container: rgb(0xe8_daff),
+		on_tertiary_container: rgb(0x4a_3471),
 		background: rgb(0xf8_f8f8),
 		on_background: rgb(0x1d_1a20),
 		surface: rgb(0xfe_f7ff),
@@ -138,10 +140,10 @@ fn light() -> ColorScheme {
 		secondary_fixed_dim: rgb(0xce_c2db),
 		on_secondary_fixed: rgb(0x1f_182a),
 		on_secondary_fixed_variant: rgb(0x4b_4357),
-		tertiary_fixed: rgb(0xff_d9e0),
-		tertiary_fixed_dim: rgb(0xf1_b7c3),
-		on_tertiary_fixed: rgb(0x32_101a),
-		on_tertiary_fixed_variant: rgb(0x64_3b45),
+		tertiary_fixed: rgb(0xec_dcff),
+		tertiary_fixed_dim: rgb(0xd5_bbfc),
+		on_tertiary_fixed: rgb(0x24_0e45),
+		on_tertiary_fixed_variant: rgb(0x51_3c73),
 	}
 }
 
@@ -156,10 +158,10 @@ fn dark() -> ColorScheme {
 		on_secondary: rgb(0x35_2d40),
 		secondary_container: rgb(0x3e_3849),
 		on_secondary_container: rgb(0xea_def7),
-		tertiary: rgb(0xf1_b7c3),
-		on_tertiary: rgb(0x4b_252f),
-		tertiary_container: rgb(0x64_3b45),
-		on_tertiary_container: rgb(0xff_d9e0),
+		tertiary: rgb(0xd5_bbfc),
+		on_tertiary: rgb(0x3a_255b),
+		tertiary_container: rgb(0x55_3b85),
+		on_tertiary_container: rgb(0xec_dcff),
 		background: rgb(0x00_0000),
 		on_background: rgb(0xe7_e0e8),
 		surface: rgb(0x15_1218),
@@ -191,9 +193,9 @@ fn dark() -> ColorScheme {
 		secondary_fixed_dim: rgb(0xce_c2db),
 		on_secondary_fixed: rgb(0x1f_182a),
 		on_secondary_fixed_variant: rgb(0x4b_4357),
-		tertiary_fixed: rgb(0xff_d9e0),
-		tertiary_fixed_dim: rgb(0xf1_b7c3),
-		on_tertiary_fixed: rgb(0x32_101a),
-		on_tertiary_fixed_variant: rgb(0x64_3b45),
+		tertiary_fixed: rgb(0xec_dcff),
+		tertiary_fixed_dim: rgb(0xd5_bbfc),
+		on_tertiary_fixed: rgb(0x24_0e45),
+		on_tertiary_fixed_variant: rgb(0x51_3c73),
 	}
 }
