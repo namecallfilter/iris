@@ -47,6 +47,8 @@ impl Render for Scene {
 pub(crate) struct View {
 	pub kind: Option<NodeKind>,
 	children: Vec<NodeId>,
+	/// Whether the host has taken it out of the window to put another view in its place, and back.
+	was_detached: bool,
 	rows: Vec<Option<NodeId>>,
 	/// Whether it is a list that lays its rows out side by side.
 	horizontal: bool,
@@ -499,7 +501,9 @@ impl Screen {
 			}
 			Op::SetRoot { node } => self.root = Some(node),
 			Op::SetChildren { node, children } => {
-				self.view_mut(node).children = children.collect();
+				let children = children.collect();
+				let attached = mem::replace(&mut self.view_mut(node).children, children);
+				self.reach_children(node, attached);
 			}
 			Op::SetProps { node, props } => {
 				let view = self.view_mut(node);
@@ -616,6 +620,28 @@ impl Screen {
 
 	pub fn view(&self, node: NodeId) -> &View {
 		&self.views[&node]
+	}
+
+	/// Has the host put the children of `node` in place, of which it has `attached`: to reach one
+	/// that it has, it takes out the views before it, also those that it needs again.
+	fn reach_children(&mut self, node: NodeId, mut attached: Vec<NodeId>) {
+		for (index, child) in self.views[&node].children.clone().into_iter().enumerate() {
+			if !attached.contains(&child) {
+				attached.insert(index, child);
+			}
+			while attached[index] != child {
+				let taken_out = attached.remove(index);
+				if let Some(view) = self.views.get_mut(&taken_out) {
+					view.was_detached = true;
+				}
+			}
+		}
+	}
+
+	/// Whether the host has taken `node`, or what it is in, out of the window and put it back.
+	pub fn was_detached(&self, node: NodeId) -> bool {
+		self.views[&node].was_detached
+			|| self.root != Some(node) && self.was_detached(self.parent(node))
 	}
 
 	/// The view that `node` is in.

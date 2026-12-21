@@ -47,6 +47,7 @@ fn an_upright_phone_shows_the_chat_under_the_video_and_a_turned_one_fills_the_sc
 	assert!(phone.tagged("chat").is_some());
 	assert!(phone.says("Channel") && phone.says("Chess all day"));
 	assert!(phone.has("Enter landscape"));
+	let controls = phone.tagged("controls").expect("the controls are shown");
 
 	phone.host.take_calls();
 	phone.tap("Enter landscape");
@@ -62,6 +63,7 @@ fn an_upright_phone_shows_the_chat_under_the_video_and_a_turned_one_fills_the_sc
 		Some(video),
 		"the video plays on in the same view"
 	);
+	assert_eq!(phone.tagged("controls"), Some(controls), "they stay");
 	assert!(
 		phone.tagged("chat").is_none(),
 		"the chat is closed at first"

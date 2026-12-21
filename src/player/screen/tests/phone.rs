@@ -277,7 +277,13 @@ impl Phone {
 			.app
 			.all(|view| view.kind == Some(NodeKind::NativeView));
 		assert!(videos.len() < 2, "the video is shown once");
-		videos.first().copied()
+		let video = videos.first().copied();
+		let was_detached = video.is_some_and(|video| self.host.app.was_detached(video));
+		assert!(
+			!was_detached,
+			"the video goes black as it leaves the window"
+		);
+		video
 	}
 
 	pub fn back(&mut self) {

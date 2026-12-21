@@ -579,8 +579,7 @@ impl PlayerScreen {
 		&self, root: Stateful<Div>, place: Stateful<Div>, video: Stateful<Div>, watched: &Watched,
 		window: &Window, cx: &Context<Self>,
 	) -> Stateful<Div> {
-		let video = video.child(watched.overlay.clone());
-		let place = place.child(video);
+		let place = place.child(video.child(controls(watched)));
 		let root = root.bg(color_scheme(window, cx).background);
 		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
 		if self.chat_view == ChatView::Alone {
@@ -615,6 +614,8 @@ impl PlayerScreen {
 	/// is drawn over the rest comes last.
 	///
 	/// The video keeps the size that it is laid out at, as its picture would lag behind a new one.
+	/// What comes before it has ids, as the host takes the video out of the window, and its picture
+	/// with it, to reach a view that is after it and that is reused for something before it.
 	fn upright_view(
 		&self, root: Stateful<Div>, place: Stateful<Div>, video: Stateful<Div>, watched: &Watched,
 		window: &Window, cx: &Context<Self>,
@@ -626,7 +627,7 @@ impl PlayerScreen {
 		let way_or_none = way.unwrap_or_else(|| WayDown::out_of_window(px(0.)));
 		let background = color_scheme(window, cx).background;
 		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
-		let below = div().flex_1().min_h_0();
+		let below = div().id("below").flex_1().min_h_0();
 		let below = if is_in_bar {
 			below
 		} else {
@@ -657,8 +658,7 @@ impl PlayerScreen {
 				.accessibility(|video| video.label("Video").click_label("Expand player"))
 				.on_click(expand)
 		} else {
-			let controls = div().id("overlay").absolute().inset_0();
-			way_or_none.hides(controls.child(watched.overlay.clone()), pull)
+			way_or_none.hides(controls(watched), pull)
 		};
 		let video = way_or_none.shrinks(video.children(art).child(over), pull);
 		let frame = upright_video(window);
@@ -683,7 +683,7 @@ impl PlayerScreen {
 	/// `is_in_bar`.
 	fn bar(
 		&self, watched: &Watched, is_in_bar: bool, window: &Window, cx: &Context<Self>,
-	) -> Option<Div> {
+	) -> Option<Stateful<Div>> {
 		let bar = self.bar.filter(|_| self.has_bar(cx))?;
 		let card = mini_player(
 			watched.watching.read(cx).show(),
@@ -695,6 +695,7 @@ impl PlayerScreen {
 			&color_scheme(window, cx),
 		);
 		let card = card
+			.id("bar")
 			.absolute()
 			.left(bar.left())
 			.top(bar.top())
@@ -858,6 +859,12 @@ impl PlayerScreen {
 		cx.set_screen_orientation(None);
 		cx.notify();
 	}
+}
+
+/// The controls over the video, which stay as they are when the phone is turned.
+fn controls(watched: &Watched) -> Stateful<Div> {
+	let controls = div().id("overlay").absolute().inset_0();
+	controls.child(watched.overlay.clone())
 }
 
 /// Where the video is in an upright `window` that the player fills: under the status bar.

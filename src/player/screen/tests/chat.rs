@@ -404,6 +404,25 @@ fn the_chat_can_have_the_screen_while_the_video_waits() {
 	assert!(phone.says("Delay · 5.0s"));
 }
 
+#[test]
+fn a_video_comes_back_from_a_chat_alone_in_the_same_view() {
+	let show_video: fn(&mut Phone) = |phone| {
+		phone.tap("Chat options");
+		phone.tap("Show video");
+	};
+	for leave in [show_video, Phone::back] {
+		let mut phone = Phone::watching_stream();
+		let _irc = phone.join_chat();
+		let video = phone.video();
+		phone.tap("Chat options");
+		phone.tap("Chat only");
+		assert_eq!(phone.video(), video);
+		leave(&mut phone);
+		assert!(phone.tagged("chat-only-header").is_none());
+		assert_eq!(phone.video(), video);
+	}
+}
+
 /// Where the messages of the chat that has the screen to itself fade out.
 fn fade(phone: &mut Phone) -> Area {
 	let fade = phone.tagged("header-fade").expect("the messages fade out");
