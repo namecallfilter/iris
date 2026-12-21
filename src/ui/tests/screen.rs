@@ -81,6 +81,9 @@ pub(crate) struct View {
 	pub slides: Option<(ValueId, DefiniteLength)>,
 	/// The number of the value at the last stop of what slides it.
 	pub slides_until: Option<f32>,
+	/// The value that fades it in, with the numbers of the value where it starts to show and where
+	/// it shows whole.
+	pub fades_in: Option<(ValueId, [f32; 2])>,
 	/// How far below the top of the list, in dp, the indicator that it refreshes comes down from.
 	pub refresh_offset: f32,
 	/// What accessibility services are told as the list starts to refresh, if not the host's own.
@@ -234,11 +237,18 @@ impl View {
 				..
 			}) => self.hidden_at = Some((value, number)),
 			PropChange::Bind(binding) => {
-				if let Mapping::Stops(stops) = binding.mapping
-					&& let Some((at, Prop::TranslateY(y))) = stops.iter().last()
-				{
-					self.slides = Some((binding.value, y));
-					self.slides_until = Some(at);
+				let Mapping::Stops(stops) = binding.mapping else {
+					return;
+				};
+				match stops.iter().collect::<Vec<_>>()[..] {
+					[.., (at, Prop::TranslateY(y))] => {
+						self.slides = Some((binding.value, y));
+						self.slides_until = Some(at);
+					}
+					[(from, Prop::Opacity(0.)), (to, Prop::Opacity(1.))] => {
+						self.fades_in = Some((binding.value, [from, to]));
+					}
+					_ => {}
 				}
 			}
 			PropChange::Reset(PropId::Drag) => self.drags = None,

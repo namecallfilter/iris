@@ -32,6 +32,7 @@ use crate::player::{PlayerController, PlayerEvent, PlayerState, Program};
 use crate::settings::PreferencesStore;
 use crate::ui::{
 	AvatarRing, color_scheme, radius, show_system_bar_icons, spacing, title_tooltip, typography,
+	veil,
 };
 
 /// How far the user pulls the upright player down to leave it, if the finger is not flung.
@@ -523,9 +524,15 @@ impl PlayerScreen {
 		if self.chat_view == ChatView::Alone {
 			return root
 				.flex_col()
-				.safe_area_padding_at(Sides::TOP | Sides::LEFT | Sides::RIGHT)
+				.safe_area_padding_at(Sides::LEFT | Sides::RIGHT)
 				.child(video.hidden())
-				.child(self.chat_only_header(watched, cx))
+				.child(
+					div()
+						.flex_none()
+						.safe_area_padding_at(Sides::TOP)
+						.bg(veil(window, cx))
+						.child(self.chat_only_header(watched, cx)),
+				)
 				.child(
 					div()
 						.flex_1()

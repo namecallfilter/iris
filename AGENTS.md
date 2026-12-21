@@ -79,5 +79,5 @@ This section is the user's standing request for separate threads. It overrides a
 
 ## Automated Reviews & Issue Management
 
-- Delegate fresh-context, read-only (`isolation: "shared"`) PR reviews to **Claude Fable 5.2 (`effort: "medium"`)** reading `.github/REVIEW.md` from `master`.
+- Delegate fresh-context, read-only (`isolation: "shared"`) PR reviews to **Claude Opus 5.6 (`effort: "high"`, or `"xhigh"` for High-risk PRs)** reading `.github/REVIEW.md` from `master`.
 - File new issues strictly via `bash .github/scripts/new-issue.sh` with `--type`, `--area`, `--milestone` or `--backlog`, and `--body` / `--body-file` containing `## Problem` (or `## Scope`) and `## Acceptance Criteria` (or `## Reproduction`).
