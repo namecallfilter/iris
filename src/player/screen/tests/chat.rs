@@ -316,6 +316,8 @@ fn a_turned_phone_scrolls_to_the_options_of_a_chat_that_it_has_no_room_for() {
 	phone.tap("Chat options");
 	phone.until_says("Chat rules");
 	assert!(!phone.shows_whole("Settings"));
+	let options = phone.tagged("chat-options").unwrap();
+	assert!(phone.area(options).bottom <= 360., "they end on the phone");
 	assert_eq!(phone.misfits(), [""; 0], "what is out of sight scrolls");
 }
 

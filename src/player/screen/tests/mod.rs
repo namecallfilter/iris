@@ -489,6 +489,11 @@ fn a_turned_phone_scrolls_to_the_qualities_that_it_has_no_room_for() {
 	phone.turn(true);
 	phone.tap("Video quality");
 	assert!(phone.shows_whole("Quality") && !phone.shows_whole("Audio only"));
+	let sheet = phone.tagged("quality-sheet").unwrap();
+	assert!(
+		phone.area(sheet).bottom <= 400.,
+		"the sheet ends on the phone"
+	);
 	assert_eq!(phone.misfits(), [""; 0], "what is out of sight scrolls");
 }
 
