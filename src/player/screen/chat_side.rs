@@ -392,11 +392,7 @@ impl ChatSide {
 		let mut highlights = self
 			.panel
 			.update(cx, |panel, cx| panel.highlights(window, cx));
-		highlights.extend(
-			engagement
-				.poll
-				.update(cx, |card, cx| card.highlight(window, cx)),
-		);
+		highlights.extend(engagement.poll.update(cx, |card, cx| card.highlight(cx)));
 		highlights.extend(
 			engagement
 				.prediction

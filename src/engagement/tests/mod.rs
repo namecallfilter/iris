@@ -15,7 +15,6 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, session};
-use self::screen::phone_screen;
 
 /// Why Twitch refuses a mutation.
 fn refusal() -> Value {
@@ -161,7 +160,8 @@ fn a_vote_shows_at_once_and_is_taken_back_if_twitch_refuses_it() {
 	assert_eq!(asked.variables, json!({"login": "login1"}));
 	asked.answer(&poll("ACTIVE", [1, 3], None));
 	phone.wait_for("Next game?");
-	assert!(phone.shows("1 vote") && phone.shows("25%"));
+	assert_eq!(phone.state("Chess"), "25%, 1 vote");
+	assert!(phone.shows("25%") && phone.shows("1"));
 	assert!(!phone.can_tap("Vote"), "nothing is chosen");
 
 	phone.choose("Chess");
@@ -171,12 +171,13 @@ fn a_vote_shows_at_once_and_is_taken_back_if_twitch_refuses_it() {
 	assert_eq!(input["pollID"], "poll");
 	assert_eq!(input["choiceID"], "chess");
 	assert_eq!(input["userID"], "2");
-	assert!(phone.shows("2 votes · Your choice") && phone.shows("40%") && phone.shows("Voting…"));
+	assert_eq!(phone.state("Chess"), "40%, 2 votes · Your choice");
+	assert!(phone.shows("40%") && phone.shows("Your choice") && phone.shows("Voting…"));
 	assert!(!phone.can_tap("Voting…"));
 
 	vote.answer(&json!({"voteInPoll": {"error": refusal(), "voter": null}}));
 	phone.wait_for(POLL_ERROR);
-	assert!(phone.shows("1 vote") && phone.shows("25%"));
+	assert_eq!(phone.state("Chess"), "25%, 1 vote");
 	phone.answer("ViewablePoll", &poll("ACTIVE", [1, 3], None));
 
 	phone.choose("Chess");
@@ -186,12 +187,13 @@ fn a_vote_shows_at_once_and_is_taken_back_if_twitch_refuses_it() {
 	let voter = json!({"choices": [{"pollChoice": {"id": "chess"}}]});
 	vote.answer(&json!({"voteInPoll": {"error": null, "voter": voter}}));
 	phone.wait_for("You have voted.");
-	assert!(phone.shows("2 votes · Your choice") && !phone.shows(POLL_ERROR));
+	assert_eq!(phone.state("Chess"), "40%, 2 votes · Your choice");
+	assert!(!phone.shows(POLL_ERROR));
 	phone.assert_does_not_send("ViewablePoll");
 
 	phone.refresh();
 	phone.answer("ViewablePoll", &poll("ACTIVE", [2, 8], Some("chess")));
-	phone.wait_for("8 votes");
+	phone.wait_for("8");
 	assert!(phone.shows("You have voted."));
 }
 
@@ -203,7 +205,9 @@ fn a_poll_shows_its_result_until_it_is_gone() {
 	phone.refresh();
 	phone.answer("ViewablePoll", &poll("COMPLETED", [3, 1], Some("go")));
 	phone.wait_for("Poll ended · 4 votes");
-	assert!(phone.shows("1 vote · Your choice") && !phone.shows("You have voted."));
+	assert_eq!(phone.state("Chess"), "75%, 3 votes, the winner");
+	assert_eq!(phone.state("Go"), "25%, 1 vote · Your choice");
+	assert!(!phone.shows("You have voted."));
 	phone.refresh();
 	phone.answer("ViewablePoll", &no_poll());
 	phone.wait_until_gone("Next game?");
@@ -216,16 +220,20 @@ fn a_card_can_be_minimized_and_closed() {
 	phone.answer("ViewablePoll", &poll("ACTIVE", [3, 1], None));
 	phone.wait_for("Chess");
 	phone.screen.tap("Minimize poll");
-	assert!(phone.shows("Next game?") && !phone.shows("Chess"));
+	assert!(phone.shows("Next game?") && phone.mentions(" · 4 votes"));
+	assert!(phone.shows("Chess\u{A0}75%") && phone.shows("Go\u{A0}25%"));
+	assert!(!phone.shows("Chess") && !phone.shows("Vote"));
 	phone.screen.tap("Expand poll");
-	assert!(phone.shows("Chess"));
+	assert!(phone.shows("Chess") && phone.shows("Vote"));
 	phone.screen.tap("Close poll");
 	assert!(phone.is_empty());
 
 	phone.answer("Predictions", &PREDICTION.data());
 	phone.wait_for("Win?");
 	phone.screen.tap("Minimize prediction");
-	assert!(phone.shows("Win?") && !phone.shows("Yes") && phone.can_tap("Predict"));
+	assert!(phone.shows("Win?") && phone.mentions(" · 400 points"));
+	assert!(phone.shows("Yes\u{A0}25%") && phone.shows("No\u{A0}75%"));
+	assert!(!phone.shows("Yes") && phone.can_tap("Predict"));
 	phone.screen.tap("Close prediction");
 	assert!(phone.is_empty());
 
@@ -236,7 +244,7 @@ fn a_card_can_be_minimized_and_closed() {
 		..PREDICTION
 	};
 	phone.answer("Predictions", &resolved.data());
-	phone.wait_for("Winner: Yes");
+	phone.wait_for("Winner: Yes · 450 points");
 	phone.screen.tap("See details");
 	assert!(phone.shows("You spent 50 points on “Yes”. You won 100 points."));
 }
@@ -254,11 +262,94 @@ fn the_cards_fit_in_front_of_the_deck_beside_a_landscape_video() {
 		phone.shows("1") && phone.shows("2"),
 		"the outcomes are numbered"
 	);
-	// The chat beside the video is 280 dp wide at least, and the card in front is in from its
-	// sides.
-	for font_scale in [1., 1.3] {
-		let side = phone_screen(252., 640., font_scale);
-		assert_eq!(phone.screen.misfits(&side), [""; 0], "at {font_scale}");
+	assert_cards_fit(&mut phone);
+	phone.screen.tap("Minimize poll");
+	phone.screen.tap("Minimize prediction");
+	assert_cards_fit(&mut phone);
+}
+
+/// Checks the cards on a narrow phone, and in the chat beside a video, which is 280 dp wide at
+/// least. The card in front of a deck is in from the sides of either.
+#[track_caller]
+fn assert_cards_fit(phone: &mut Phone) {
+	for width in [252., 332.] {
+		for font_scale in [1., 2.] {
+			let screen = phone.screen.move_to_phone(width, 640., font_scale);
+			let misfits = phone.screen.misfits(&screen);
+			assert_eq!(misfits, [""; 0], "{width} dp at {font_scale}");
+		}
+	}
+}
+
+#[test]
+fn the_number_of_an_outcome_is_on_a_disc_at_any_font_size() {
+	let mut phone = Phone::watching();
+	phone.answer("Predictions", &PREDICTION.data());
+	phone.wait_for("Win?");
+	let number = phone.screen.only(|view| view.text == "1");
+	let disc = phone.screen.parent(number);
+	for font_scale in [1., 2.] {
+		let screen = phone.screen.move_to_phone(360., 640., font_scale);
+		let disc = phone.screen.area(&screen, disc);
+		let (width, height) = (disc.right - disc.left, disc.bottom - disc.top);
+		assert!((width - height).abs() < 0.1, "{disc:?} at {font_scale}");
+	}
+}
+
+#[test]
+fn the_details_of_a_prediction_are_two_columns_where_there_is_room() {
+	let mut phone = Phone::watching();
+	phone.answer("Predictions", &PREDICTION.data());
+	phone.wait_for("Win?");
+	phone.screen.tap("Predict");
+	let yes = "25%, Points 100, Pays 1:4.00, People 1, Top: Someone 100";
+	let tile = |phone: &Phone, state: &str| phone.screen.only(|view| view.state == state);
+	let yes = tile(&phone, yes);
+	let no = tile(
+		&phone,
+		"75%, Points 300, Pays 1:1.33, People 1, Top: Someone 300",
+	);
+	for (width, font_scale, is_beside) in [
+		(360., 1., true),
+		(360., 2., false),
+		(800., 1., true),
+		(280., 1., true),
+	] {
+		let screen = phone.screen.move_to_phone(width, 640., font_scale);
+		let (yes, no) = (
+			phone.screen.area(&screen, yes),
+			phone.screen.area(&screen, no),
+		);
+		assert_eq!(no.left > yes.right, is_beside, "{width} dp at {font_scale}");
+		assert_eq!(
+			no.top > yes.bottom,
+			!is_beside,
+			"{width} dp at {font_scale}"
+		);
+		let misfits = phone.screen.misfits(&screen);
+		assert_eq!(misfits, [""; 0], "{width} dp at {font_scale}");
+	}
+}
+
+#[test]
+fn an_outcome_with_a_row_to_itself_has_two_columns_of_lines() {
+	let mut phone = Phone::watching();
+	let mut data = PREDICTION.data();
+	let outcomes = data.pointer_mut("/user/channel/activePredictionEvents/0/outcomes");
+	let outcomes = outcomes.and_then(Value::as_array_mut).unwrap();
+	let mut draw = outcomes[0].clone();
+	draw["id"] = "draw".into();
+	draw["totalUsers"] = 7.into();
+	outcomes.push(draw);
+	phone.answer("Predictions", &data);
+	phone.wait_for("Win?");
+	phone.screen.tap("Predict");
+	let people = phone.screen.only(|view| view.text == "7");
+	for (font_scale, is_beside) in [(1., true), (2., false)] {
+		let screen = phone.screen.move_to_phone(360., 640., font_scale);
+		let people = phone.screen.area(&screen, people);
+		let is_left = people.right < 180.;
+		assert_eq!(is_left, is_beside, "at {font_scale}");
 	}
 }
 
@@ -305,10 +396,10 @@ fn spent_points_show_at_once_and_come_back_if_twitch_refuses_them() {
 	phone.answer("Predictions", &PREDICTION.data());
 	phone.wait_for("Win?");
 	phone.screen.tap("Predict");
-	let before = "You have 1,000 Channel Points.";
-	let after = "You have 750 Channel Points.";
+	let before = " · You have 1,000 points";
+	let after = " · You have 750 points";
 	let spent = "You spent 250 points on “Yes”.";
-	assert!(phone.shows(before));
+	assert!(phone.mentions(before));
 
 	phone.type_text(1, "1001");
 	assert!(!phone.shows("Predict with 1,001 points"));
@@ -322,13 +413,14 @@ fn spent_points_show_at_once_and_come_back_if_twitch_refuses_them() {
 	assert_eq!(input["eventID"], "prediction");
 	assert_eq!(input["outcomeID"], "yes");
 	assert_eq!(input["points"], 250);
-	assert!(phone.shows(after) && phone.shows(spent) && phone.shows("350 points · Your choice"));
+	assert!(phone.mentions(after) && phone.shows(spent));
+	assert!(phone.shows("350") && phone.shows("Your choice"));
 
 	wagered.answer(&json!({"makePrediction": {"error": refusal()}}));
-	phone.wait_for(before);
-	assert!(!phone.shows(spent) && phone.shows("100 points"));
 	let error = "Could not confirm your prediction. Twitch refused it (NOT_NOW).";
-	assert!(phone.shows(error));
+	phone.wait_for(error);
+	assert!(phone.mentions(before) && !phone.shows(spent));
+	assert!(phone.shows("100") && !phone.shows("Your choice"));
 	phone.answer("Predictions", &PREDICTION.data());
 
 	phone.type_text(4, "250");
@@ -340,7 +432,7 @@ fn spent_points_show_at_once_and_come_back_if_twitch_refuses_them() {
 	);
 	wagered.answer(&json!({"makePrediction": {"error": null}}));
 	phone.wait_for("Add points");
-	assert!(phone.shows(after) && phone.shows(spent) && !phone.shows(error));
+	assert!(phone.mentions(after) && phone.shows(spent) && !phone.shows(error));
 	phone.assert_does_not_send("Predictions");
 }
 
@@ -560,7 +652,7 @@ fn another_channel_cancels_and_forgets_everything_of_the_one_before() {
 	phone.wait_for("Next game?");
 	phone.wait_for("Win?");
 	assert!(!phone.shows("1 to 1,000 points"), "the sheet stays closed");
-	assert!(phone.shows("1 vote"));
+	assert!(phone.shows("25%"));
 
 	let running = phone.request("AvailableChannelPoints");
 	phone.watch(None);
@@ -624,7 +716,7 @@ fn nothing_is_refreshed_while_the_activity_is_paused_but_a_vote_goes_on() {
 
 	phone.resume(true);
 	phone.answer("ViewablePoll", &poll("ACTIVE", [2, 8], Some("chess")));
-	phone.wait_for("8 votes");
+	phone.wait_for("8");
 	phone.request("Predictions");
 }
 

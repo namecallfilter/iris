@@ -217,7 +217,7 @@ fn what_happens_in_a_live_channel_lies_in_one_deck_with_the_newest_in_front() {
 
 	phone.tap("Show all highlights");
 	assert!(phone.has("Pinned by Mod") && phone.says("Next game?"));
-	assert!(phone.says("Cat: Read the rules"));
+	assert!(phone.says("Cat: Read the rules") && phone.says("Chess\u{A0}75%"));
 	assert!(!phone.says("75%"), "each card is collapsed");
 	phone.tap("Next game?");
 	assert!(phone.says("75%") && !phone.has("Pinned by Mod"));
