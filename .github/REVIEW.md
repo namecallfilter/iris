@@ -29,4 +29,4 @@ Round 2+ must be **diff-only** against round 1 findings — do not re-review unc
 
 ## Automated Reviewer Model Preference
 
-- Prefer a low-noise primary reviewer (`Claude Fable 5.2`, `effort: "medium"`) running in a fresh, read-only context (`isolation: "shared"`).
+- Prefer `Claude Opus 5.6` (`effort: "high"`, or `"xhigh"` for High-risk PRs) running in a fresh, read-only context (`isolation: "shared"`).
