@@ -1,23 +1,21 @@
 //! A past broadcast in a channel's list, and its placeholder.
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use gpui::android::{
-	AccessibleElement, ContextExt, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
-	WindowExt,
-};
+use gpui::android::{AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement};
 use gpui::components::TypeStyleExt;
 use gpui::material_symbols::PLAY_ARROW;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Edges, Entity, Hsla, Pixels, SharedString, Stateful, Subscription, Task,
-	Window, black, div, px, white,
+	AnyElement, App, Div, Edges, Entity, Hsla, Pixels, SharedString, Stateful, Window, black, div,
+	px, white,
 };
 use jiff::Timestamp;
 
 use crate::api::Video;
 use crate::ui::{
-	HoldableTitle, Skeleton, color_scheme, compact_count, radius, remote_image, spacing, typography,
+	HoldableTitle, Skeleton, color_scheme, compact_count, radius, remote_image, spacing,
+	tick_each_second, typography,
 };
 
 const THUMBNAIL_WIDTH: Pixels = px(148.);
@@ -202,55 +200,9 @@ impl RecordingLength {
 impl Render for RecordingLength {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let since = self.since;
-		window.use_keyed_state("tick", cx, |window, cx| Ticks::new(since, window, cx));
+		tick_each_second(since, window, cx);
 		let recorded = SystemTime::now().duration_since(since).unwrap_or_default();
 		div().child(length(recorded.as_secs()))
-	}
-}
-
-/// What notifies at each whole second after `since` while the Activity that shows the window is
-/// started, and once as it starts again.
-struct Ticks {
-	since: SystemTime,
-	ticking: Option<Task<()>>,
-	_start: Subscription,
-}
-
-impl Ticks {
-	fn new(since: SystemTime, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let mut ticks = Self {
-			since,
-			ticking: None,
-			_start: cx.observe_activity_start(window, |ticks, window, cx| {
-				let started = window.is_activity_started();
-				ticks.tick_while(started, cx);
-				if started {
-					cx.notify();
-				}
-			}),
-		};
-		ticks.tick_while(window.is_activity_started(), cx);
-		ticks
-	}
-
-	fn tick_while(&mut self, started: bool, cx: &mut Context<Self>) {
-		const SECOND: Duration = Duration::from_secs(1);
-		let since = self.since;
-		self.ticking = started.then(|| {
-			cx.spawn(async move |ticks, cx| {
-				loop {
-					let elapsed = SystemTime::now().duration_since(since).unwrap_or_default();
-					let into_second = Duration::from_nanos(elapsed.subsec_nanos().into());
-					(cx.background_executor())
-						.timer(SECOND.saturating_sub(into_second))
-						.await;
-					// The ticks end with the length that they are for.
-					if ticks.update(cx, |_, cx| cx.notify()).is_err() {
-						return;
-					}
-				}
-			})
-		});
 	}
 }
 

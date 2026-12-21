@@ -1,5 +1,7 @@
 //! When polls and predictions close, and for how long their results are news.
 
+use std::ops::Range;
+
 use gpui::SharedString;
 use jiff::{SignedDuration, Timestamp};
 
@@ -26,15 +28,8 @@ impl TimeFrame {
 		now < self.closes_at
 	}
 
-	/// How much of the time is left, from 1 down to 0.
-	pub fn part_left(self, now: Timestamp) -> f32 {
-		let length = self.closes_at.duration_since(self.opens_at);
-		if length.is_positive() {
-			let left = self.closes_at.duration_since(now);
-			left.div_duration_f32(length).clamp(0., 1.)
-		} else {
-			0.
-		}
+	pub fn range(self) -> Range<Timestamp> {
+		self.opens_at..self.closes_at
 	}
 
 	/// Says how long is left, as in `Closes in 1:05`.
@@ -66,17 +61,13 @@ mod tests {
 	#[test]
 	fn a_time_frame_counts_down_until_it_closes() {
 		let frame = TimeFrame::new(at(0), 100);
-		for (second, part, countdown, is_open) in [
-			(-5, 1., "Closes in 1:45", true),
-			(25, 0.75, "Closes in 1:15", true),
-			(91, 0.09, "Closes in 0:09", true),
-			(100, 0., "Closes in 0:00", false),
-			(300, 0., "Closes in 0:00", false),
+		for (second, countdown, is_open) in [
+			(-5, "Closes in 1:45", true),
+			(25, "Closes in 1:15", true),
+			(91, "Closes in 0:09", true),
+			(100, "Closes in 0:00", false),
+			(300, "Closes in 0:00", false),
 		] {
-			assert!(
-				(frame.part_left(at(second)) - part).abs() < 1e-6,
-				"{second}"
-			);
 			assert_eq!(frame.countdown(at(second)), countdown);
 			assert_eq!(frame.is_open(at(second)), is_open);
 		}
@@ -85,8 +76,6 @@ mod tests {
 	#[test]
 	fn a_time_frame_of_any_length_has_an_end() {
 		assert_eq!(TimeFrame::new(at(0), u64::MAX).closes_at, Timestamp::MAX);
-		let empty = TimeFrame::new(at(0), 0);
-		assert!(!empty.is_open(at(0)));
-		assert!(empty.part_left(at(0)).abs() < f32::EPSILON);
+		assert!(!TimeFrame::new(at(0), 0).is_open(at(0)));
 	}
 }

@@ -49,6 +49,7 @@ pub struct PinnedMessage {
 	pub id: String,
 	pub message: ChatMessage,
 	pub pinned_by: Option<Chatter>,
+	pub starts_at: Timestamp,
 	/// Is `None` if the message stays until a moderator unpins it.
 	pub ends_at: Option<Timestamp>,
 }

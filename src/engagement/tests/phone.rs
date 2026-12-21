@@ -206,9 +206,9 @@ impl Phone {
 		self.screen.has(|view| view.text == text)
 	}
 
-	/// Whether the button labelled `text` takes taps.
+	/// Whether the button that says `text` takes taps.
 	pub fn can_tap(&self, text: &str) -> bool {
-		(self.screen).has(|view| view.label == text && view.is(PropId::Clickable))
+		self.screen.taps(text).is_some()
 	}
 
 	/// Taps the choice or the outcome `title`, of which another card can show one that takes no

@@ -225,7 +225,7 @@ fn a_card_can_be_minimized_and_closed() {
 	phone.answer("Predictions", &PREDICTION.data());
 	phone.wait_for("Win?");
 	phone.screen.tap("Minimize prediction");
-	assert!(phone.shows("Win?") && !phone.shows("Yes"));
+	assert!(phone.shows("Win?") && !phone.shows("Yes") && phone.can_tap("Predict"));
 	phone.screen.tap("Close prediction");
 	assert!(phone.is_empty());
 
@@ -237,7 +237,6 @@ fn a_card_can_be_minimized_and_closed() {
 	};
 	phone.answer("Predictions", &resolved.data());
 	phone.wait_for("Winner: Yes");
-	phone.screen.tap("Expand prediction");
 	phone.screen.tap("See details");
 	assert!(phone.shows("You spent 50 points on “Yes”. You won 100 points."));
 }
@@ -250,7 +249,7 @@ fn the_cards_fit_in_front_of_the_deck_beside_a_landscape_video() {
 	phone.answer("WatchStreak", &streak("CAN_SHARE"));
 	phone.wait_for("Chess");
 	phone.wait_for("Yes");
-	phone.wait_for("You have watched 5 streams in a row!");
+	phone.wait_for("5 streams in a row!");
 	assert!(
 		phone.shows("1") && phone.shows("2"),
 		"the outcomes are numbered"
@@ -409,7 +408,7 @@ fn a_watch_streak_is_shared_with_the_message_of_the_user() {
 	let asked = phone.request("WatchStreak");
 	assert_eq!(asked.variables, json!({"channelID": "1"}));
 	asked.answer(&streak("CAN_SHARE"));
-	let banner = "You have watched 5 streams in a row!";
+	let banner = "5 streams in a row!";
 	phone.wait_for(banner);
 	phone.screen.tap("Share");
 	phone.type_text(1, &"x".repeat(501));
@@ -446,7 +445,7 @@ fn a_subscription_anniversary_is_shared_or_dismissed_before_a_watch_streak() {
 	let asked = phone.request("SubscriptionAnniversary");
 	assert_eq!(asked.variables, json!({"login": "login1"}));
 	asked.answer(&anniversary(Some("first")));
-	let banner = "You have subscribed for 14 months!";
+	let banner = "Subscribed for 14 months!";
 	phone.wait_for(banner);
 	phone.screen.tap("Share");
 	phone.screen.tap("Share");
@@ -465,7 +464,7 @@ fn a_subscription_anniversary_is_shared_or_dismissed_before_a_watch_streak() {
 	phone.screen.tap("Share");
 	let shared = json!({"useChatNotificationToken": {"isSuccess": true}});
 	phone.answer("ShareSubscriptionAnniversary", &shared);
-	phone.wait_for("You have watched 5 streams in a row!");
+	phone.wait_for("5 streams in a row!");
 	phone.screen.tap("Dismiss");
 	assert!(phone.is_empty());
 
@@ -492,7 +491,7 @@ fn a_watch_streak_is_offered_only_to_a_user_who_wants_to_see_it() {
 	phone.run();
 	assert!(phone.is_empty());
 	phone.prefer(|chat| chat.show_watch_streak_popups = true);
-	phone.wait_for("You have watched 5 streams in a row!");
+	phone.wait_for("5 streams in a row!");
 }
 
 /// Has the phone show and do a bit of everything, and returns the requests that are still running.
@@ -505,7 +504,7 @@ fn busy(phone: &mut Phone) -> Vec<twitch::Request> {
 	phone.wait_for("Chess");
 	phone.wait_for("Yes");
 	phone.wait_for("Claim bonus");
-	phone.wait_for("You have watched 5 streams in a row!");
+	phone.wait_for("5 streams in a row!");
 	phone.choose("Chess");
 	phone.screen.tap("Vote");
 	phone.screen.tap("Claim bonus");

@@ -1,13 +1,13 @@
 use gpui::android::TextInputState;
-use gpui::components::{Button, TextField, Theme, TypeStyleExt};
+use gpui::components::{Button, TextField};
 use gpui::material_symbols::{LOCAL_FIRE_DEPARTMENT, STARS};
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, FontWeight, ReadGlobal, SharedString, Window, div};
+use gpui::{Context, Div, Entity, SharedString, Window, div, px};
 
 use super::EngagementController;
 use super::milestones::{MAX_MESSAGE_CHARACTERS, Milestone};
 use super::parts::ErrorText;
-use crate::ui::{Highlight, TintedIcon, color_scheme, highlight_card, spacing};
+use crate::ui::{Highlight, HighlightCard, color_scheme, spacing};
 
 /// Offers to share a watch streak or a subscription anniversary in the chat, with a message if the
 /// user likes, as a card in the deck above the chat.
@@ -38,68 +38,53 @@ impl MilestoneShareBanner {
 	pub fn highlight(&self, window: &Window, cx: &Context<Self>) -> Option<Highlight> {
 		let milestones = &self.controller.read(cx).watched()?.milestones;
 		let milestone = milestones.offered()?;
-		let (icon, title): (_, SharedString) = match milestone {
+		let (icon, title, invitation): (_, SharedString, _) = match milestone {
 			Milestone::WatchStreak { streams, .. } => (
 				LOCAL_FIRE_DEPARTMENT,
-				format!("You have watched {streams} streams in a row!").into(),
+				format!("{streams} streams in a row!").into(),
+				"Share your watch streak in the chat.",
 			),
-			Milestone::SubscriptionAnniversary { months, .. } => (STARS, match months {
-				1 => "You have subscribed for 1 month!".into(),
-				months => format!("You have subscribed for {months} months!").into(),
-			}),
+			Milestone::SubscriptionAnniversary { months, .. } => (
+				STARS,
+				match months {
+					1 => "Subscribed for 1 month!".into(),
+					months => format!("Subscribed for {months} months!").into(),
+				},
+				"Share your anniversary in the chat.",
+			),
 		};
-		let scheme = color_scheme(window, cx);
-		let typography = &Theme::global(cx).typography;
-		let heading = div()
-			.flex()
-			.items_center()
-			.gap(spacing::MD)
-			.child(TintedIcon::primary(icon.svg()))
-			.child(
-				div()
-					.flex_1()
-					.min_w_0()
-					.child(
-						div()
-							.type_style(typography.title_small)
-							.font_weight(FontWeight::BOLD)
-							.child(title.clone()),
-					)
-					.child(
-						div()
-							.type_style(typography.body_small)
-							.text_color(scheme.on_surface_variant)
-							.child(INVITATION),
-					),
-			);
-
 		let id = milestone.id();
 		let composer = self.composer.as_ref();
-		let body = match composer.filter(|composer| composer.milestone_id == id) {
-			Some(composer) => composer.form(cx),
-			None => offer(id.to_owned(), cx),
+		let composer = composer.filter(|composer| composer.milestone_id == id);
+		let error = || milestones.error().cloned().map(ErrorText);
+		let dismissed = id.to_owned();
+		let card = HighlightCard::new("milestone", title)
+			.leading(
+				icon.svg()
+					.size(px(20.))
+					.text_color(color_scheme(window, cx).primary),
+			)
+			.on_close(
+				"Dismiss",
+				cx.listener(move |this, _, _, cx| {
+					this.controller.update(cx, |controller, cx| {
+						controller.dismiss_milestone(&dismissed, cx);
+					});
+				}),
+			)
+			.status(invitation)
+			.when_some(error(), HighlightCard::summary);
+		let card = match composer {
+			Some(composer) => card.body(composer.form(cx).children(error())),
+			None => card.action(share(id.to_owned(), cx)),
 		};
-		let card = highlight_card("milestone", &scheme)
-			.flex()
-			.flex_col()
-			.gap(spacing::SM)
-			.p(spacing::LG)
-			.child(heading)
-			.children(milestones.error().cloned().map(ErrorText))
-			.child(body);
 		Some(Highlight {
 			key: format!("milestone-{id}").into(),
 			since: None,
-			icon,
-			title,
-			detail: INVITATION.into_any_element(),
-			card: card.into_any_element(),
+			card,
 		})
 	}
 }
-
-/// What a milestone's card asks of the user.
-const INVITATION: &str = "Share it in the chat.";
 
 impl Composer {
 	fn form(&self, cx: &Context<MilestoneShareBanner>) -> Div {
@@ -124,39 +109,24 @@ impl Composer {
 			.on_click(cx.listener(move |this, _, _, cx| {
 				(this.controller).update(cx, |controller, cx| controller.share(&message, cx));
 			}));
-		div()
-			.flex()
-			.flex_col()
-			.gap(spacing::SM)
-			.child(field)
-			.child(buttons(cancel, send))
+		div().flex().flex_col().gap(spacing::SM).child(field).child(
+			div()
+				.flex()
+				.justify_end()
+				.gap(spacing::SM)
+				.child(cancel)
+				.child(send),
+		)
 	}
 }
 
-/// The buttons that dismiss the milestone `id` or start to share it.
-fn offer(id: String, cx: &Context<MilestoneShareBanner>) -> Div {
-	let dismissed = id.clone();
-	let dismiss =
-		Button::text("dismiss", "Dismiss").on_click(cx.listener(move |this, _, _, cx| {
-			this.controller.update(cx, |controller, cx| {
-				controller.dismiss_milestone(&dismissed, cx);
-			});
-		}));
-	let share = Button::filled("share", "Share").on_click(cx.listener(move |this, _, _, cx| {
+/// The button that starts to share the milestone `id`.
+fn share(id: String, cx: &Context<MilestoneShareBanner>) -> Button {
+	Button::filled("share", "Share").on_click(cx.listener(move |this, _, _, cx| {
 		this.composer = Some(Composer {
 			milestone_id: id.clone(),
 			message: cx.new(TextInputState::new),
 		});
 		cx.notify();
-	}));
-	buttons(dismiss, share)
-}
-
-fn buttons(first: Button, second: Button) -> Div {
-	div()
-		.flex()
-		.justify_end()
-		.gap(spacing::SM)
-		.child(first)
-		.child(second)
+	}))
 }

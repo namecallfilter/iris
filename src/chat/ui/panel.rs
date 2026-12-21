@@ -614,15 +614,8 @@ impl ChatPanel {
 			let close = cx.listener(move |panel: &mut Self, _: &_, _, cx| {
 				panel.with_live(cx, |live| live.closed_raid = Some(id.clone()));
 			});
-			let scheme = color_scheme(window, cx);
-			let highlight = raid_highlight(
-				&scheme,
-				&self.channel.login,
-				raid,
-				&self.look.handlers,
-				close,
-			);
-			highlights.push(highlight);
+			let handlers = &self.look.handlers;
+			highlights.push(raid_highlight(&self.channel.login, raid, handlers, close));
 		}
 		let pin = live.pin.as_ref().filter(|pin| {
 			live.closed_pin.as_ref() != Some(&pin.id) && !self.is_hidden(&pin.message, cx)

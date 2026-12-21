@@ -7,15 +7,15 @@ use gpui::material_symbols::{
 };
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Pixels, Rgba, SharedUri,
-	Size, Stateful, Svg, UnderlineStyle, div, img, px, rgb, size,
+	AnyElement, Div, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveText, Pixels,
+	Rgba, SharedUri, Size, Stateful, Svg, UnderlineStyle, div, img, px, rgb, size,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::super::assets::{AssetInfo, BadgeImage, ChatAssets, ChatEmote, Provider, emote_url};
 use super::super::message::{
-	ChatMessage, Chatter, MessageBody, MessageKind, NoticeKind, PrivateNotice, Reply,
+	Badge, ChatMessage, Chatter, MessageBody, MessageKind, NoticeKind, PrivateNotice, Reply,
 };
 use super::direction::{isolated, left_to_right_mark};
 use super::handlers::Handlers;
@@ -108,15 +108,9 @@ impl MessageLook<'_> {
 		let highlight = self.highlight(message, &tokens);
 		let background = highlight.map_or(self.scheme.background, |highlight| highlight.background);
 		let spacing = px(self.preferences.message_spacing / 2.);
-		div()
+		self.column()
 			.id(ElementId::Name(message.id.clone().into()))
-			.flex()
-			.flex_col()
-			.w_full()
 			.px(spacing::MD)
-			.text_size(px(self.font_size()))
-			.line_height(px(self.font_size() * LINE_HEIGHT))
-			.text_color(self.scheme.on_surface)
 			.map(|row| match highlight {
 				// The line takes the room of the padding, so the text stays where it is in a row
 				// that doesn't stand out.
@@ -132,15 +126,54 @@ impl MessageLook<'_> {
 			.children(self.content(message, &tokens, background))
 	}
 
-	/// One line with the start of `body`, after `prefix`. Nothing in it can be tapped, so links look
-	/// like the rest of the text.
-	pub fn preview(
-		&self, id: impl Into<ElementId>, prefix: &str, reply: Option<&Reply>, body: &MessageBody,
-	) -> AnyElement {
+	/// What the row of `message` says, with nothing around it, on `background`.
+	pub fn whole(&self, message: &ChatMessage, background: Rgba) -> Div {
+		let tokens = self.tokens(message);
+		self.column()
+			.children(self.content(message, &tokens, background))
+	}
+
+	/// The name of the sender of `message` and the start of what they wrote, on up to two lines on
+	/// `background`. Nothing in it can be tapped, so links look like the rest of the text.
+	pub fn opening(&self, message: &ChatMessage, background: Rgba) -> AnyElement {
+		if let Some(restriction) = self.restriction(message) {
+			return restriction;
+		}
 		let mut text = RichText::default();
-		text.push(prefix);
-		self.push_preview(&mut text, body, None, reply, self.scheme.background);
-		self.line(id, text)
+		self.push_name_of_sender(&mut text, message, background);
+		let sender = message.sender.as_ref().map(|sender| &sender.chatter);
+		let reply = message.reply.as_ref();
+		self.push_preview(&mut text, &message.body, sender, reply, background);
+		self.column()
+			.line_clamp(2)
+			.text_ellipsis()
+			.child(text.into_element("opening", &Handlers::default()))
+			.into_any_element()
+	}
+
+	/// The name of `chatter`, who pinned a message, after the badge that lets them: that of the
+	/// broadcaster or of a moderator.
+	pub fn pinner(&self, chatter: &Chatter) -> InteractiveText {
+		let broadcaster = self.assets.broadcaster();
+		let is_broadcaster = broadcaster.is_some_and(|known| known.chatter.id == chatter.id);
+		let set_id = if is_broadcaster {
+			"broadcaster"
+		} else {
+			"moderator"
+		};
+		let badge = self.assets.badge(&Badge {
+			set_id: set_id.to_owned(),
+			version: "1".to_owned(),
+		});
+		let badge = badge.filter(|_| Provider::Twitch.shows_badges(&self.preferences));
+		let mut text = RichText::default();
+		if let Some(badge) = badge {
+			let side = typography::STATUS.size * self.font_scale * BADGE_HEIGHT;
+			text.push_image(&badge.title, badge.image(side));
+			text.push(" ");
+		}
+		text.push(&display_name(chatter));
+		text.into_element("pinner", &Handlers::default())
 	}
 
 	/// One line with the badges and the name of the sender of `message`, and the start of what they
@@ -205,10 +238,21 @@ impl MessageLook<'_> {
 	}
 
 	/// What takes the place of `message` if the user should not read it.
-	pub fn restriction(&self, message: &ChatMessage) -> Option<AnyElement> {
+	fn restriction(&self, message: &ChatMessage) -> Option<AnyElement> {
 		let moderation = message.moderation.as_ref()?;
 		let line = || self.footer(&hidden_message(&sender_name(message), moderation.action));
 		(!self.preferences.show_deleted_messages).then(line)
+	}
+
+	/// A column of texts that are written as those of the messages.
+	fn column(&self) -> Div {
+		div()
+			.flex()
+			.flex_col()
+			.w_full()
+			.text_size(px(self.font_size()))
+			.line_height(px(self.font_size() * LINE_HEIGHT))
+			.text_color(self.scheme.on_surface)
 	}
 
 	/// What the row of `message` says. One that should no longer be read is faint, over what keeps
@@ -355,6 +399,11 @@ impl MessageLook<'_> {
 			text.push_image_target(&badge.title, badge.image(side), target);
 			text.push(" ");
 		}
+		self.push_name_of_sender(text, message, background);
+	}
+
+	/// Adds the name of the sender of `message`, and what parts it from what they wrote.
+	fn push_name_of_sender(&self, text: &mut RichText, message: &ChatMessage, background: Rgba) {
 		let style = match &message.sender {
 			Some(sender) if message.moderation.is_none() => {
 				self.name_style(&sender.chatter, sender.color, Names::Colored(background))
@@ -577,7 +626,7 @@ impl MessageLook<'_> {
 	}
 
 	/// `line` after `icon`, which says what it is about.
-	pub fn marked(&self, icon: Svg, line: AnyElement) -> AnyElement {
+	fn marked(&self, icon: Svg, line: AnyElement) -> AnyElement {
 		let icon = icon
 			.size(px(self.font_size() - 2.))
 			.text_color(self.scheme.on_surface_variant);
@@ -595,7 +644,7 @@ impl MessageLook<'_> {
 			.into_any_element()
 	}
 
-	pub fn label(&self, text: &str) -> AnyElement {
+	fn label(&self, text: &str) -> AnyElement {
 		div()
 			.type_style(typography::TILE_LABEL)
 			.font_weight(FontWeight::MEDIUM)

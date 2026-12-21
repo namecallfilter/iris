@@ -1,18 +1,16 @@
-use gpui::android::{AccessibleElement, LiveRegion};
-use gpui::components::{ColorScheme, IconButton};
-use gpui::material_symbols::{CLOSE, EXPAND_LESS, EXPAND_MORE, GROUPS, PUSH_PIN};
+use gpui::components::TypeStyleExt;
+use gpui::material_symbols::PUSH_PIN;
 use gpui::prelude::*;
-use gpui::{
-	App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful, Window, div, px,
-};
+use gpui::{App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Window, div, px};
 
 use super::super::live::{Raid, RaidPhase};
+use super::super::message::Chatter;
 use super::super::source::PinnedMessage;
 use super::handlers::Handlers;
 use super::message_row::MessageLook;
-use super::notice_text::{counted, display_name, sender_name};
+use super::notice_text::{counted, display_name};
 use super::rich_text::{RichText, Target};
-use crate::ui::{AvatarRing, Highlight, highlight_card, spacing};
+use crate::ui::{AvatarRing, Highlight, HighlightCard, spacing, typography};
 
 /// A message that stays above the chat, whole if it `is_expanded`.
 pub fn pin_highlight(
@@ -20,61 +18,91 @@ pub fn pin_highlight(
 	on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 	on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Highlight {
-	let title = pin.pinned_by.as_ref().map_or_else(
-		|| "Pinned message".to_owned(),
-		|chatter| format!("Pinned by {}", display_name(chatter)),
-	);
-	let message = &pin.message;
-	let preview = || {
-		look.restriction(message).unwrap_or_else(|| {
-			let prefix = format!("{}: ", sender_name(message));
-			look.preview("pinned", &prefix, message.reply.as_ref(), &message.body)
+	let background = look.scheme.surface_container;
+	let icon = PUSH_PIN.svg_filled().size(px(20.));
+	let card = match &pin.pinned_by {
+		Some(chatter) => {
+			let title = format!("Pinned by {}", display_name(chatter));
+			HighlightCard::new("pin", title).title_look(pinned_by(look, chatter))
+		}
+		None => HighlightCard::new("pin", "Pinned message"),
+	};
+	let toggle = if is_expanded {
+		"Show less of the pinned message"
+	} else {
+		"Show the whole pinned message"
+	};
+	let card = card
+		.leading(icon.text_color(look.scheme.primary))
+		.on_toggle(toggle, on_toggle)
+		.on_close("Hide the pinned message", on_close)
+		.summary(look.opening(&pin.message, background))
+		.when(is_expanded, |card| {
+			card.body(look.whole(&pin.message, background))
 		})
-	};
-	let content = if is_expanded {
-		look.row(message).px(px(0.)).into_any_element()
-	} else {
-		preview()
-	};
-	let (label, icon) = if is_expanded {
-		("Show less of the pinned message", EXPAND_LESS)
-	} else {
-		("Show the whole pinned message", EXPAND_MORE)
-	};
-	let card = banner("pin", &look.scheme)
-		.items_start()
-		.child(
-			div()
-				.flex()
-				.flex_col()
-				.flex_1()
-				.min_w(px(0.))
-				.gap(spacing::XS)
-				.py(spacing::MD)
-				.child(look.marked(PUSH_PIN.svg_filled(), look.label(&title)))
-				.child(content),
-		)
-		.child(IconButton::standard("toggle-pin", label, icon.svg()).on_click(on_toggle))
-		.child(
-			IconButton::standard("close-pin", "Hide the pinned message", CLOSE.svg())
-				.on_click(on_close),
-		);
+		.when_some(pin.ends_at, |card, ends_at| {
+			card.time(pin.starts_at..ends_at)
+		})
+		.announced();
 	Highlight {
 		key: format!("pin-{}", pin.id).into(),
 		since: None,
-		icon: PUSH_PIN,
-		title: title.into(),
-		detail: preview(),
-		card: card.into_any_element(),
+		card,
 	}
+}
+
+/// Says on one line that `chatter` pinned a message, or only who did where there is no room for
+/// both.
+fn pinned_by(look: &MessageLook<'_>, chatter: &Chatter) -> Div {
+	let line = typography::STATUS.line_height * look.font_scale;
+	let name = div()
+		.max_w_full()
+		.truncate()
+		.font_weight(FontWeight::BOLD)
+		.child(look.pinner(chatter));
+	div()
+		.flex()
+		.flex_wrap()
+		// The name wraps to a second line where it does not fit beside what is before it, and only
+		// the last line is in sight.
+		.content_end()
+		.gap_y(line)
+		.gap_x(spacing::XS)
+		.h(line)
+		.overflow_hidden()
+		.type_style(typography::STATUS)
+		.child(
+			div()
+				.text_color(look.scheme.on_surface_variant)
+				.child("Pinned by"),
+		)
+		.child(name)
 }
 
 /// Says where the viewers of `channel` are sent.
 pub fn raid_highlight(
-	scheme: &ColorScheme, channel: &str, raid: &Raid, handlers: &Handlers,
+	channel: &str, raid: &Raid, handlers: &Handlers,
 	on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Highlight {
 	let target = display_name(&raid.target);
+	let news = |handlers| raid_news(channel, raid, &target).into_element("raid-text", handlers);
+	let image_url = raid.target_image_url.clone().map(SharedString::from);
+	let picture = AvatarRing::new(raid.target.display_name.clone(), px(32.)).image_url(image_url);
+	let card = HighlightCard::new("raid", format!("Raid on {target}"))
+		.leading(picture)
+		.on_close("Hide the raid", on_close)
+		.summary(news(&Handlers::default()))
+		.body(news(handlers))
+		.announced();
+	Highlight {
+		key: format!("raid-{}", raid.id).into(),
+		since: None,
+		card,
+	}
+}
+
+/// How the `raid` of the viewers of `channel` on `target` stands.
+fn raid_news(channel: &str, raid: &Raid, target: &str) -> RichText {
 	let mut text = RichText::default();
 	text.push(match raid.phase {
 		RaidPhase::Gathering => channel,
@@ -87,43 +115,11 @@ pub fn raid_highlight(
 		font_weight: Some(FontWeight::BOLD),
 		..HighlightStyle::default()
 	};
-	text.push_target(&target, name, Target::User(raid.target.login.clone()));
+	text.push_target(target, name, Target::User(raid.target.login.clone()));
 	let viewers = counted(raid.viewer_count, "viewer");
 	text.push(&match raid.phase {
 		RaidPhase::Gathering => format!(" with {viewers}."),
 		RaidPhase::Going { .. } => format!(" has started with {viewers}."),
 	});
-	let detail = match raid.phase {
-		RaidPhase::Gathering => format!("Starting soon · {viewers}"),
-		RaidPhase::Going { .. } => format!("Started · {viewers}"),
-	};
-	let title = format!("Raid on {target}").into();
-	let image_url = raid.target_image_url.clone().map(SharedString::from);
-	let card = banner("raid", scheme)
-		.items_center()
-		.child(AvatarRing::new(raid.target.display_name.clone(), px(36.)).image_url(image_url))
-		.child(
-			div()
-				.flex_1()
-				.min_w(px(0.))
-				.py(spacing::MD)
-				.child(text.into_element("raid-text", handlers)),
-		)
-		.child(IconButton::standard("close-raid", "Hide the raid", CLOSE.svg()).on_click(on_close));
-	Highlight {
-		key: format!("raid-{}", raid.id).into(),
-		since: None,
-		icon: GROUPS,
-		title,
-		detail: detail.into_any_element(),
-		card: card.into_any_element(),
-	}
-}
-
-fn banner(id: &'static str, scheme: &ColorScheme) -> Stateful<Div> {
-	highlight_card(id, scheme)
-		.flex()
-		.gap(spacing::SM)
-		.pl(spacing::MD)
-		.accessibility(|banner| banner.live_region(LiveRegion::Polite))
+	text
 }

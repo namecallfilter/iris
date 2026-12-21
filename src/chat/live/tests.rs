@@ -462,6 +462,7 @@ fn pin(id: &str, ends_at: Option<Timestamp>) -> PinnedMessage {
 		id: id.to_owned(),
 		message: message("pinned", 1),
 		pinned_by: None,
+		starts_at: Timestamp::UNIX_EPOCH,
 		ends_at,
 	}
 }
@@ -512,6 +513,7 @@ async fn pins_follow_the_moderators() {
 	let second = chat.state().borrow().pin.clone().unwrap();
 	assert_eq!(second.id, "second");
 	assert_eq!(second.pinned_by.unwrap().login, "mod");
+	assert_eq!(second.starts_at.as_second(), 1);
 	let sender = second.message.sender.unwrap();
 	assert_eq!((sender.color, sender.badges.len()), (Some(0x12_3456), 1));
 	let kappa = InlineMedia {

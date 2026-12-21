@@ -4,17 +4,15 @@
 
 use std::collections::HashMap;
 
-use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role, TouchTargetElement};
-use gpui::components::{ColorScheme, Theme, TypeStyleExt};
-use gpui::material_symbols::Symbol;
+use gpui::android::{AccessibleElement, RippleElement, Role, TouchTargetElement};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, Div, Edges, ElementId, Empty, Entity, Hsla, Pixels, ReadGlobal,
-	SharedString, Stateful, Window, div, px,
+	App, ClickEvent, Div, Edges, Empty, Entity, Hsla, Pixels, SharedString, Stateful, Window, div,
+	px,
 };
 use jiff::Timestamp;
 
-use super::{color_scheme, radius, spacing};
+use super::{HighlightCard, color_scheme, radius, spacing};
 
 /// How far the card behind the one in front peeks out above it.
 const PEEK: Pixels = px(12.);
@@ -24,18 +22,15 @@ const INSET: Pixels = px(6.);
 const TUCK: Pixels = px(8.);
 
 /// A card in a [`HighlightDeck`].
+#[derive(Debug)]
 pub struct Highlight {
 	/// What tells the card from the others in the deck, the same for as long as it is there.
 	pub key: SharedString,
 	/// When what the card tells of began, which puts the newest in front. A card that does not say
 	/// begins when the deck first has it.
 	pub since: Option<Timestamp>,
-	/// What the card is about at a glance, as the spread deck shows it.
-	pub icon: Symbol,
-	pub title: SharedString,
-	pub detail: AnyElement,
-	/// The whole card, as it lies in front.
-	pub card: AnyElement,
+	/// The card as it lies in front, which the spread deck shows at a glance.
+	pub card: HighlightCard,
 }
 
 /// Which card of a [`HighlightDeck`] is in front, and whether the user spread the deck.
@@ -130,7 +125,7 @@ impl RenderOnce for HighlightDeck {
 			let glances = cards
 				.into_iter()
 				.enumerate()
-				.map(|(at, card)| glance(card, at == front, &state, &scheme, cx));
+				.map(|(at, card)| glance(card, at == front, &state, window, cx));
 			return deck.gap(spacing::SM).children(glances).into_any_element();
 		}
 		let card = cards.into_iter().nth(front);
@@ -149,9 +144,7 @@ impl RenderOnce for HighlightDeck {
 			.right_0()
 			.bottom(TUCK)
 			.rounded(radius::LG)
-			.bg(scheme.surface_container_high)
-			.border_1()
-			.border_color(scheme.outline_variant)
+			.bg(scheme.surface_container_highest)
 			.accessibility(|behind| {
 				let behind = behind.label("Show all highlights").role(Role::Button);
 				behind.expanded(false)
@@ -174,26 +167,9 @@ impl RenderOnce for HighlightDeck {
 /// `card` at a glance, as a spread deck shows it, which brings it to the front of the deck of
 /// `state` when it is tapped.
 fn glance(
-	card: Highlight, is_front: bool, state: &Entity<DeckState>, scheme: &ColorScheme, cx: &App,
+	card: Highlight, is_front: bool, state: &Entity<DeckState>, window: &Window, cx: &App,
 ) -> Stateful<Div> {
-	let typography = &Theme::global(cx).typography;
-	let Highlight {
-		key,
-		icon,
-		title,
-		detail,
-		..
-	} = card;
-	let (background, color, tint) = if is_front {
-		let color = scheme.on_secondary_container;
-		(scheme.secondary_container, color, color)
-	} else {
-		(
-			scheme.surface_container_low,
-			scheme.on_surface,
-			scheme.primary,
-		)
-	};
+	let Highlight { key, card, .. } = card;
 	let state = state.clone();
 	let picked = key.clone();
 	let pick = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -203,20 +179,7 @@ fn glance(
 			cx.notify();
 		});
 	};
-	div()
-		.id(ElementId::Name(key))
-		.test_tag("highlight")
-		.flex()
-		.items_center()
-		.gap(spacing::MD)
-		.min_h(px(56.))
-		.px(spacing::LG)
-		.py(spacing::SM)
-		.rounded(radius::LG)
-		.bg(background)
-		.border_1()
-		.border_color(scheme.outline_variant)
-		.text_color(color)
+	card.at_a_glance(key, window, cx)
 		.accessibility(|glance| {
 			let glance = glance.role(Role::Button).merge_descendants();
 			let glance = glance.click_label("Bring to the front");
@@ -226,57 +189,17 @@ fn glance(
 				glance
 			}
 		})
-		.ripple(Hsla::from(scheme.on_surface).alpha(0.1))
+		.ripple(Hsla::from(color_scheme(window, cx).on_surface).alpha(0.1))
 		.on_click(pick)
-		.child(
-			div()
-				.flex_none()
-				.accessibility(Accessibility::hidden)
-				.child(icon.svg().size(px(20.)).text_color(tint)),
-		)
-		.child(
-			div()
-				.flex_1()
-				.min_w_0()
-				.child(
-					div()
-						.type_style(typography.title_small)
-						.truncate()
-						.child(title),
-				)
-				.child(
-					div()
-						.type_style(typography.body_small)
-						.text_color(scheme.on_surface_variant)
-						.truncate()
-						.child(detail),
-				),
-		)
-}
-
-/// The surface of a card in a [`HighlightDeck`], which every card shares so that they look alike
-/// whichever is in front.
-#[must_use]
-pub fn highlight_card(id: &'static str, scheme: &ColorScheme) -> Stateful<Div> {
-	div()
-		.id(id)
-		.test_tag(id)
-		.w_full()
-		.rounded(radius::LG)
-		.bg(scheme.surface_container_low)
-		.border_1()
-		.border_color(scheme.outline_variant)
-		.text_color(scheme.on_surface)
 }
 
 #[cfg(test)]
 mod tests {
 	use gpui::WindowAppearance;
-	use gpui::material_symbols::PUSH_PIN;
 	use gpui_android_wire::PropId;
 
 	use super::*;
-	use crate::ui::tests::screen::{Screen, phone_screen};
+	use crate::ui::tests::screen::Screen;
 
 	/// The cards on the table, each a title and when it began, if it says.
 	type Dealt = Vec<(&'static str, Option<Timestamp>)>;
@@ -299,10 +222,10 @@ mod tests {
 				let cards = dealt.read(cx).iter().map(|&(title, since)| Highlight {
 					key: title.into(),
 					since,
-					icon: PUSH_PIN,
-					title: title.into(),
-					detail: "At a glance".into_any_element(),
-					card: div().child(format!("All of {title}")).into_any_element(),
+					card: HighlightCard::new("card", title)
+						.on_close("Close", |_, _, _| {})
+						.summary("At a glance")
+						.body(format!("All of {title}")),
 				});
 				HighlightDeck::new(deck, cards.collect())
 			},
@@ -327,7 +250,7 @@ mod tests {
 	#[test]
 	fn a_card_alone_lies_whole_with_none_behind_it() {
 		let (screen, _) = table(vec![("Poll", Some(at(1)))]);
-		assert_eq!(screen.texts(), ["All of Poll"]);
+		assert_eq!(screen.texts(), ["Poll", "All of Poll"]);
 		assert!(!spreads(&screen));
 	}
 
@@ -338,7 +261,7 @@ mod tests {
 			("Prediction", Some(at(3))),
 			("Raid", Some(at(2))),
 		]);
-		assert_eq!(screen.texts(), ["All of Prediction"]);
+		assert_eq!(screen.texts(), ["Prediction", "All of Prediction"]);
 		assert!(spreads(&screen));
 
 		screen.tap("Show all highlights");
@@ -355,7 +278,7 @@ mod tests {
 		assert_eq!(screen.view(glance).role, Some(Role::Button));
 
 		screen.tap("Poll");
-		assert_eq!(screen.texts(), ["All of Poll"]);
+		assert_eq!(screen.texts(), ["Poll", "All of Poll"]);
 		assert!(spreads(&screen));
 	}
 
@@ -369,24 +292,24 @@ mod tests {
 		});
 		assert_eq!(
 			screen.texts(),
-			["All of Poll"],
+			["Poll", "All of Poll"],
 			"it is older than the newest"
 		);
 
 		deal(&mut screen, &dealt, |dealt| dealt.push(("Pin", None)));
 		assert_eq!(
 			screen.texts(),
-			["All of Pin"],
+			["Pin", "All of Pin"],
 			"it begins as the deck has it"
 		);
 		deal(&mut screen, &dealt, |dealt| dealt.push(("Raid", None)));
-		assert_eq!(screen.texts(), ["All of Raid"]);
+		assert_eq!(screen.texts(), ["Raid", "All of Raid"]);
 		deal(&mut screen, &dealt, |dealt| {
 			dealt.retain(|&(title, _)| title != "Raid");
 		});
 		assert_eq!(
 			screen.texts(),
-			["All of Pin"],
+			["Pin", "All of Pin"],
 			"the newest left takes its place"
 		);
 	}
@@ -396,9 +319,9 @@ mod tests {
 		let (mut screen, dealt) = table(vec![("Poll", Some(at(1))), ("Prediction", Some(at(2)))]);
 		screen.tap("Show all highlights");
 		deal(&mut screen, &dealt, |dealt| dealt.truncate(1));
-		assert_eq!(screen.texts(), ["All of Poll"]);
+		assert_eq!(screen.texts(), ["Poll", "All of Poll"]);
 		deal(&mut screen, &dealt, |dealt| dealt.push(("Pin", None)));
-		assert_eq!(screen.texts(), ["All of Pin"], "not spread");
+		assert_eq!(screen.texts(), ["Pin", "All of Pin"], "not spread");
 		assert!(spreads(&screen));
 	}
 
@@ -407,7 +330,7 @@ mod tests {
 		let (mut screen, _) = table(vec![("Next game?", Some(at(1))), ("Win?", Some(at(2)))]);
 		screen.tap("Show all highlights");
 		for (width, height) in [(360., 640.), (280., 360.)] {
-			let phone = phone_screen(width, height, 2.);
+			let phone = screen.move_to_phone(width, height, 2.);
 			assert_eq!(screen.misfits(&phone), [""; 0], "{width} wide");
 		}
 	}

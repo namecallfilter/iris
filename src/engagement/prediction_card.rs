@@ -1,14 +1,13 @@
-use gpui::components::{Button, ButtonSize, ModalBottomSheet, SheetState};
-use gpui::material_symbols::ONLINE_PREDICTION;
+use gpui::components::{Button, ModalBottomSheet, SheetState};
 use gpui::prelude::*;
 use gpui::{Context, Entity, Subscription, Window, div};
 use jiff::Timestamp;
 
 use super::EngagementController;
-use super::parts::{ErrorText, EventCard};
+use super::parts::ErrorText;
 use super::predictions::{Phase, phase, time_frame};
 use super::wager_form::{WagerForm, outcome_rows, status};
-use crate::ui::{Highlight, spacing};
+use crate::ui::{Highlight, HighlightCard, spacing};
 
 /// The prediction of the channel, whose card in the deck above the chat opens the sheet in which the
 /// user can spend points on it, which is what the view shows. The card shows the result for a while
@@ -72,58 +71,49 @@ impl PredictionCard {
 		let phase = phase(prediction, now);
 		let is_open = phase == Phase::Open;
 		let is_minimized = self.minimized.as_ref() == Some(&prediction.id);
+		let has_placed = (prediction.own.as_ref()).is_some_and(|own| own.placed.is_some());
+		let open = if is_open && !has_placed {
+			Button::filled("open", "Predict")
+		} else {
+			Button::tonal("open", "See details")
+		};
 		let body = (!is_minimized).then(|| {
-			let id = prediction.id.clone();
-			let has_placed = (prediction.own.as_ref()).is_some_and(|own| own.placed.is_some());
-			let open = if is_open && !has_placed {
-				Button::filled("open", "Predict")
-			} else {
-				Button::tonal("open", "See details")
-			};
 			div()
 				.flex()
 				.flex_col()
 				.gap(spacing::SM)
 				.children(outcome_rows(prediction, now))
 				.children(predictions.error().cloned().map(ErrorText))
-				.child(
-					div()
-						.flex()
-						.justify_end()
-						.child(open.button_size(ButtonSize::Small).on_click(
-							cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)),
-						)),
-				)
-				.into_any_element()
 		});
+		let verb = if is_minimized { "Expand" } else { "Minimize" };
 		let minimized = (!is_minimized).then(|| prediction.id.clone());
-		let closed = prediction.id.clone();
-		let status = status(prediction, now);
-		let card = EventCard {
-			kind: "prediction",
-			title: prediction.title.clone().into(),
-			status: status.clone(),
-			time_left: is_open.then(|| time_frame(prediction).part_left(now)),
-			on_minimize: Box::new(cx.listener(move |this, _, _, cx| {
-				this.minimized.clone_from(&minimized);
-				cx.notify();
-			})),
-			on_close: Box::new(cx.listener(move |this, _, _, cx| {
-				(this.controller).update(cx, |controller, cx| {
-					controller.dismiss_prediction(&closed, cx);
-				});
-			})),
-			body,
-		};
+		let (opened, closed) = (prediction.id.clone(), prediction.id.clone());
+		let card = HighlightCard::new("prediction", prediction.title.clone())
+			.action(open.on_click(cx.listener(move |this, _, _, cx| this.open(opened.clone(), cx))))
+			.on_toggle(
+				format!("{verb} prediction"),
+				cx.listener(move |this, _, _, cx| {
+					this.minimized.clone_from(&minimized);
+					cx.notify();
+				}),
+			)
+			.on_close(
+				"Close prediction",
+				cx.listener(move |this, _, _, cx| {
+					(this.controller).update(cx, |controller, cx| {
+						controller.dismiss_prediction(&closed, cx);
+					});
+				}),
+			)
+			.status(status(prediction, now))
+			.when_some(body, HighlightCard::body)
+			.when(is_open, |card| card.time(time_frame(prediction).range()));
 		// A result is news of its own, which comes to the front of the deck.
 		let ended_at = prediction.ended_at.filter(|_| phase.is_over());
 		Some(Highlight {
 			key: format!("prediction-{}", prediction.id).into(),
 			since: Some(ended_at.unwrap_or(prediction.created_at)),
-			icon: ONLINE_PREDICTION,
-			title: prediction.title.clone().into(),
-			detail: status.into_any_element(),
-			card: card.into_any_element(),
+			card,
 		})
 	}
 }
