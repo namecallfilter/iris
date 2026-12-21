@@ -142,7 +142,8 @@ impl ChannelScreen {
 		self
 	}
 
-	/// Called to open the category of the channel's stream.
+	/// Called to open the category of the channel's stream, or of a past broadcast, with the channel
+	/// in that category.
 	#[must_use]
 	pub fn on_open_category(
 		mut self, handler: impl Fn(&StreamChannel, &mut Window, &mut App) + 'static,
@@ -355,7 +356,21 @@ impl ChannelScreen {
 		let recording = (self.recording.as_ref())
 			.filter(|(recording, _)| recording.video_id == video.id)
 			.map(|(_, length)| length.clone());
-		let card = video_card(video, recording, Timestamp::now(), window, cx);
+		let category = self
+			.on_open_category
+			.clone()
+			.zip(user)
+			.zip(video.game.as_ref());
+		let on_open_category = category.map(|((open, user), game)| {
+			let channel = StreamChannel {
+				category_id: game.id.clone().into(),
+				category: game.name.clone().into(),
+				..user.into()
+			};
+			move |window: &mut Window, cx: &mut App| open(&channel, window, cx)
+		});
+		let now = Timestamp::now();
+		let card = video_card(video, recording, on_open_category, now, window, cx);
 		let card = card.when_some(opens, |card, (open, user)| {
 			let (user, video) = (user.clone(), video.clone());
 			card.ripple(ripple)

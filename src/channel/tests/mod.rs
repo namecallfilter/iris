@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{Entity, WindowAppearance, div};
@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use super::ChannelScreen;
 use crate::api::test_server::{Reply, Request, Server};
 use crate::api::{Session, TwitchClient, User};
-use crate::ui::tests::screen::{Screen, View};
+use crate::ui::tests::screen::{Screen, View, phone_screen};
+use crate::ui::{StreamChannel, TITLE_TOOLTIP_STAYS};
 
 const FOLLOW: &str = "Follow";
 const FOLLOWING: &str = "Following";
@@ -177,8 +178,11 @@ impl Page {
 									.push(format!("{} of {}", video.id, user.login));
 							})
 							.on_open_category(move |channel, _, _| {
-								let category = &channel.category_id;
-								categories.borrow_mut().push(format!("category {category}"));
+								let StreamChannel {
+									category_id, login, ..
+								} = channel;
+								let opened = format!("category {category_id} of {login}");
+								categories.borrow_mut().push(opened);
 							})
 					});
 					let entity = cx.new(|_| Some(channel));
@@ -832,7 +836,7 @@ fn a_live_channel_says_how_long_it_has_been_live_and_opens_its_category() {
 	page.tap_each("Food");
 	assert_eq!(
 		*page.opened.borrow(),
-		["category 9", "category 9"],
+		["category 9 of ann", "category 9 of ann"],
 		"the header and the card each open the category"
 	);
 }
@@ -849,6 +853,68 @@ fn holding_the_title_of_an_offline_channel_shows_it_whole_for_a_moment() {
 	page.screen.long_press("Dinner");
 	assert_eq!(shown(&page.screen), 2);
 	page.screen.until(|screen| shown(screen) == 1);
+}
+
+#[test]
+fn a_past_broadcast_opens_its_category_and_shows_its_title_whole_while_it_is_held() {
+	let server = Server::start(|_| details(&channel("ann", &["v1", "v2"])));
+	let mut page = Page::signed_out(&server);
+	page.until_says("Video v2");
+	let shown = |screen: &Screen, text: &str| screen.all(|view| view.text == text).len();
+
+	page.tap_each("Baking");
+	assert_eq!(page.opened.take(), [
+		"category 10 of ann",
+		"category 10 of ann"
+	]);
+
+	let held = Instant::now();
+	page.screen.long_press("Video v1");
+	assert_eq!(shown(&page.screen, "Video v1"), 2);
+	assert_eq!(shown(&page.screen, "Video v2"), 1, "only the title held");
+	page.screen.until(|screen| shown(screen, "Video v1") == 1);
+	assert!(held.elapsed() >= TITLE_TOOLTIP_STAYS);
+
+	page.tap_each("2K views");
+	page.screen.tap("Video v1");
+	assert_eq!(*page.opened.borrow(), [
+		"v1 of ann",
+		"v2 of ann",
+		"v1 of ann"
+	]);
+}
+
+#[test]
+fn a_past_broadcast_s_category_takes_no_taps_on_the_lines_around_it() {
+	let server = Server::start(|_| details(&channel("ann", &["v1"])));
+	let mut page = Page::signed_out(&server);
+	page.until_says("Video v1");
+	let phone = phone_screen(412., 640., 1.);
+	let category = page.screen.taps("Baking").expect("the category opens");
+	let [title, views] =
+		["Video v1", "2K views"].map(|text| page.screen.only(|view| view.text == text));
+	let [title, views] = [title, views].map(|line| page.screen.area(&phone, line));
+	let shown = page.screen.area(&phone, category);
+	let touched = page.screen.touch_area(&phone, category);
+	assert!(
+		touched.top >= title.bottom && touched.bottom <= views.top,
+		"{touched:?} between {title:?} and {views:?}"
+	);
+	assert!(touched.left >= shown.left && touched.right <= shown.right);
+	assert!(
+		shown.right - shown.left < 80.,
+		"{shown:?} is wider than its name"
+	);
+}
+
+#[test]
+fn a_screen_reader_says_which_broadcast_a_card_plays() {
+	let server = Server::start(|_| details(&channel("ann", &["v1"])));
+	let mut page = Page::signed_out(&server);
+	page.until_says("Video v1");
+	let picture = page.screen.taps("Past broadcast: Video v1");
+	let views = page.screen.taps("2K views");
+	assert!(picture.is_some() && picture == views);
 }
 
 #[test]

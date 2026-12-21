@@ -226,20 +226,62 @@ fn each_part_of_a_stream_card_opens_its_own_screen() {
 		Some(screen.parent(badge)),
 		"the badge opens the channel with its name"
 	);
-	for part in ["12.3K", "Ann Lee", "AL", "Food"] {
+	for part in ["12.3K", "Ann Lee", "AL", "Cooking with fire", "Food"] {
 		screen.tap(part);
 	}
 	assert_eq!(*log.borrow(), [
 		"stream ann_lee",
 		"channel ann_lee",
 		"channel ann_lee",
+		"stream ann_lee",
 		"category ann_lee",
 	]);
-	assert_eq!(
-		screen.taps("Cooking with fire"),
-		None,
-		"the title opens nothing"
-	);
+}
+
+#[test]
+fn the_space_around_what_a_stream_card_shows_opens_the_stream() {
+	let title = "Fire";
+	for layout in [convert::identity, StreamCard::with_uptime] as [fn(_) -> _; 2] {
+		let log = Log::default();
+		let mut screen = Screen::new({
+			let log = Rc::clone(&log);
+			move |_, _| {
+				let live = StreamChannel {
+					title: title.into(),
+					started_at: Some(SystemTime::now()),
+					..channel()
+				};
+				layout(card(live, &log))
+			}
+		});
+		let name = screen.taps("Ann Lee").expect("the channel opens");
+		let category = screen.taps("Food").expect("the category opens");
+		for beside in [name, category] {
+			let card = screen.taps_around(beside);
+			screen.app.click(card);
+		}
+		assert_eq!(*log.borrow(), ["stream ann_lee", "stream ann_lee"]);
+
+		let phone = phone_screen(412., 640., 1.);
+		let title = screen.only(|view| view.text == title);
+		let title = screen.area(&phone, title);
+		for (link, name) in [(name, "the channel"), (category, "the category")] {
+			let shown = screen.area(&phone, link);
+			let touched = screen.touch_area(&phone, link);
+			assert!(
+				touched.left >= shown.left && touched.right <= shown.right,
+				"{name} takes taps beside it: {touched:?} around {shown:?}"
+			);
+			assert!(
+				touched.bottom <= title.top || touched.top >= title.bottom,
+				"{name} takes taps on the title's line: {touched:?} over {title:?}"
+			);
+			assert!(
+				touched.bottom - touched.top >= 24.,
+				"{name} is hard to hit: {touched:?}"
+			);
+		}
+	}
 }
 
 #[test]
@@ -263,7 +305,7 @@ fn a_stream_card_s_category_beside_its_uptime_is_only_as_wide_as_its_name() {
 #[test]
 fn a_stream_without_a_category_has_none_to_open() {
 	let log = Log::default();
-	let screen = Screen::new({
+	let mut screen = Screen::new({
 		let log = Rc::clone(&log);
 		move |_, _| {
 			let channel = StreamChannel {
@@ -274,8 +316,8 @@ fn a_stream_without_a_category_has_none_to_open() {
 			card(channel, &log)
 		}
 	});
-	assert!(screen.says("Live"));
-	assert_eq!(screen.taps("Live"), None);
+	screen.tap("Live");
+	assert_eq!(*log.borrow(), ["stream ann_lee"]);
 }
 
 #[test]
