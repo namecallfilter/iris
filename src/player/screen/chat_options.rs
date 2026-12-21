@@ -154,13 +154,19 @@ pub(super) fn chat_options_sheet(
 		.pane_title("Chat options")
 		.child(
 			div()
+				.id("chat-options")
 				.test_tag("chat-options")
-				.flex()
-				.flex_col()
-				.gap(spacing::XS)
-				.px(spacing::LG)
-				.pb(spacing::LG)
-				.children(modes)
-				.children(rows),
+				.min_h_0()
+				.overflow_y_scroll()
+				.child(
+					div()
+						.flex()
+						.flex_col()
+						.gap(spacing::XS)
+						.px(spacing::LG)
+						.pb(spacing::LG)
+						.children(modes)
+						.children(rows),
+				),
 		)
 }

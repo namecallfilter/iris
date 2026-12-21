@@ -64,19 +64,27 @@ pub(super) fn quality_sheet(
 				.test_tag("quality-sheet")
 				.flex()
 				.flex_col()
-				.gap(spacing::XS)
+				.min_h_0()
 				.px(spacing::LG)
-				.pb(spacing::LG)
 				.child(
 					div()
 						.px(spacing::SM)
-						.pb(spacing::MD)
+						.pb(spacing::LG)
 						.type_style(typography::SECTION_TITLE)
 						.text_color(scheme.on_surface)
 						.accessibility(|title| title.role(Role::Heading))
 						.child("Quality"),
 				)
-				.children(rows),
+				.child(
+					div().id("qualities").min_h_0().overflow_y_scroll().child(
+						div()
+							.flex()
+							.flex_col()
+							.gap(spacing::XS)
+							.pb(spacing::LG)
+							.children(rows),
+					),
+				),
 		)
 }
 
