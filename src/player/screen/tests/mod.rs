@@ -16,7 +16,11 @@ use super::seek_bar::SeekBar;
 use crate::api::test_server::Reply;
 use crate::chat::test_room::operation;
 use crate::player::{PlayerScreen, PlayerScreenEvent, Show};
+use crate::ui::tests::fit::Area;
 use crate::ui::{TITLE_TOOLTIP_STAYS, ThemeMode, set_theme};
+
+/// How far the icon of a button over the video is from the edges of the button.
+const ICON_IN_CONTROL: f32 = 12.;
 
 fn track(id: &str, height: u32, frame_rate: u32) -> Value {
 	json!({
@@ -365,64 +369,63 @@ fn holding_the_title_shows_it_whole_for_a_moment_and_opens_no_channel() {
 }
 
 #[test]
-fn the_controls_over_a_turned_video_are_as_far_from_both_sides() {
+fn the_controls_over_a_turned_video_go_past_the_camera_as_near_to_both_sides() {
 	let mut phone = Phone::watching_stream();
-	for (cutout, from_sides) in [
-		(Edges::default(), 20.),
-		(
-			Edges {
-				left: px(48.),
-				..Edges::default()
-			},
-			52.,
-		),
-		(
-			Edges {
-				right: px(48.),
-				..Edges::default()
-			},
-			52.,
-		),
+	for cutout in [
+		Edges::default(),
+		Edges {
+			left: px(52.),
+			..Edges::default()
+		},
+		Edges {
+			right: px(52.),
+			..Edges::default()
+		},
 	] {
 		phone.change(|environment| {
 			environment.safe_area = cutout;
 			environment.window_insets.stable = cutout;
 		});
 		phone.turn(true);
-		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
-		let quality = phone.host.app.only(|view| view.label == "Video quality");
-		let from_left = phone.area(minimize).left;
-		let from_right = 800. - (phone.area(quality).left + 48.);
+		assert_eq!(rows_from_sides(&mut phone), [(12., 12.); 2], "{cutout:?}");
+		phone.tap("Show chat");
 		assert_eq!(
-			(from_left, from_right),
-			(from_sides, from_sides),
-			"{cutout:?}"
+			rows_from_sides(&mut phone),
+			[(12., 4.); 2],
+			"beside the chat with {cutout:?}"
 		);
+		phone.tap("Hide chat");
 		phone.turn(false);
 	}
 }
 
+/// How far the icons' buttons, or what is as far in as their icons are, are from the left and the
+/// right of the video in the row over it and in the one under it.
+fn rows_from_sides(phone: &mut Phone) -> [(f32, f32); 2] {
+	let video = phone.tagged("video").expect("the video is shown");
+	let video = phone.area(video);
+	let mut of = |label: &str| {
+		let node = phone.host.app.only(|view| view.label == label);
+		phone.area(node)
+	};
+	let from_right = |area: Area| video.right - area.right;
+	[
+		(of("Minimize player").left, from_right(of("Video quality"))),
+		(
+			of("1,234 viewers").left - ICON_IN_CONTROL,
+			from_right(of("Exit landscape")),
+		),
+	]
+}
+
 #[test]
-fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_shown_bars() {
+fn the_controls_over_a_turned_video_reach_its_top_and_bottom_but_for_the_shown_bars() {
 	let mut phone = Phone::watching_stream();
-	let corners = |phone: &mut Phone| {
+	let from_ends = |phone: &mut Phone| {
 		let minimize = phone.host.app.only(|view| view.label == "Minimize player");
 		let rotate = phone.host.app.only(|view| view.label == "Exit landscape");
-		let (minimize, rotate) = (phone.area(minimize), phone.area(rotate));
-		// How far in the top left one's top left corner and the bottom right one's bottom right are.
-		[
-			(minimize.left, minimize.top),
-			(800. - (rotate.left + 48.), 400. - rotate.bottom),
-		]
+		(phone.area(minimize).top, 400. - phone.area(rotate).bottom)
 	};
-
-	phone.change(|environment| environment.display_corner_radii = Corners::all(px(64.)));
-	phone.turn(true);
-	for (x, y) in corners(&mut phone) {
-		let (from_x, from_y) = ((64. - x).max(0.), (64. - y).max(0.));
-		assert!(from_x.hypot(from_y) <= 64., "({x}, {y}) is off the screen");
-	}
-	phone.turn(false);
 
 	// The full screen hides the system bars, which take no room even as a swipe shows them over
 	// the video for a moment.
@@ -432,21 +435,16 @@ fn the_controls_over_a_turned_video_keep_clear_of_the_rounded_corners_and_the_sh
 		..Edges::default()
 	};
 	phone.change(|environment| {
-		environment.display_corner_radii = Corners::default();
+		environment.display_corner_radii = Corners::all(px(58.));
 		environment.window_insets.stable = bars;
 	});
 	phone.turn(true);
-	let [(_, top), (_, bottom)] = corners(&mut phone);
-	assert_eq!((top, bottom), (8., 8.), "from the top and the bottom");
+	assert_eq!(from_ends(&mut phone), (0., 0.));
 	phone.turn(false);
 
 	phone.change(|environment| environment.safe_area = bars);
 	phone.turn(true);
-	let [(_, top), (_, bottom)] = corners(&mut phone);
-	assert!(
-		top >= 24. && bottom >= 16.,
-		"{top} from the top, {bottom} from the bottom of the bars that Android shows"
-	);
+	assert_eq!(from_ends(&mut phone), (24., 16.));
 }
 
 #[test]
@@ -473,6 +471,25 @@ fn the_quality_sheet_offers_the_tracks_and_audio_alone() {
 		!phone.has("Picture-in-picture"),
 		"no picture is left for it"
 	);
+}
+
+#[test]
+fn a_turned_phone_scrolls_to_the_qualities_that_it_has_no_room_for() {
+	let mut phone = Phone::watching_stream();
+	phone.host.emit(
+		"tracks",
+		&json!([
+			track("1080", 1080, 60),
+			track("720", 720, 60),
+			track("480", 480, 30),
+			track("360", 360, 30),
+			track("160", 160, 30),
+		]),
+	);
+	phone.turn(true);
+	phone.tap("Video quality");
+	assert!(phone.shows_whole("Quality") && !phone.shows_whole("Audio only"));
+	assert_eq!(phone.misfits(), [""; 0], "what is out of sight scrolls");
 }
 
 #[test]
@@ -519,7 +536,7 @@ fn a_double_tap_skips_ten_seconds_of_a_video() {
 	let mut phone = Phone::watching_video();
 	let surface = phone.tagged("player-surface").unwrap();
 	let bounds = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(225.)));
-	phone.screen().app.laid_out(surface, bounds);
+	phone.screen().app.laid_out_in_window(surface, bounds);
 	phone.host.take_calls();
 	phone.screen().app.double_tap(surface, 10., 10.);
 	phone.sync();
@@ -535,7 +552,7 @@ fn a_double_tap_on_the_right_of_a_turned_stream_shows_or_hides_the_chat() {
 	let double_tap = |phone: &mut Phone, width: f32, x: f32| {
 		let surface = phone.tagged("player-surface").unwrap();
 		let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(400.)));
-		phone.screen().app.laid_out(surface, bounds);
+		phone.screen().app.laid_out_in_window(surface, bounds);
 		phone.screen().app.double_tap(surface, x, 200.);
 		phone.sync();
 	};

@@ -1,4 +1,3 @@
-use std::f32::consts::FRAC_1_SQRT_2;
 use std::time::{Duration, SystemTime};
 
 use gpui::android::{
@@ -42,10 +41,9 @@ const SKIP_STAYS: Duration = Duration::from_millis(600);
 const CONTROL: Pixels = px(48.);
 /// How large the picture of the channel is in the header.
 const AVATAR: Pixels = px(40.);
-/// The least room above and under the controls over a video that fills the screen.
-const END_MARGIN: Pixels = spacing::SM;
-/// The least room at each side of the controls over a video that fills the screen.
-const SIDE_MARGIN: Pixels = spacing::LG;
+/// The room at each side of the rows of controls over a video that fills the screen, on top of what
+/// the rows leave there themselves, which keeps them out of its rounded corners.
+const SIDE_MARGIN: Pixels = spacing::SM;
 
 /// What is over the video: the controls, which a tap shows and which hide by themselves, and what
 /// keeps the video from playing.
@@ -607,33 +605,24 @@ impl Overlay {
 	}
 
 	/// The room that the controls leave at each edge of the video: none on an upright phone, and on
-	/// a turned one, where the video fills the screen, room clear of its cutouts, of the system bars
-	/// that Android shows and of its rounded corners, as much at the right as at the left unless the
-	/// chat is there. The bars that the full screen hides take no room, though a swipe shows them
-	/// over the video for a moment.
+	/// a turned one, where the video fills the screen, a little at each side but the one with the
+	/// chat, and at the top and the bottom what the system bars that Android shows take. The bars
+	/// that the full screen hides take no room, though a swipe shows them over the video for a
+	/// moment, and neither does a camera at a side, as the rows go past it above and below.
 	fn margins(&self, window: &Window) -> Edges<Pixels> {
 		if !is_landscape(window) {
 			return Edges::default();
 		}
 		let insets = window.safe_area_insets();
-		// A row this far in from both edges at a rounded corner keeps its own corner inside it.
-		let corners = window.display_corner_radii();
-		let corners = corners.map(|radius| *radius * (1. - FRAC_1_SQRT_2));
-		let clear = |inset: Pixels, corner: Pixels, other_corner: Pixels| {
-			inset.max(corner).max(other_corner)
-		};
-		let left = clear(insets.left, corners.top_left, corners.bottom_left).max(SIDE_MARGIN);
-		let right = clear(insets.right, corners.top_right, corners.bottom_right).max(SIDE_MARGIN);
-		let (left, right) = if self.is_chat_open {
-			(left, px(0.))
-		} else {
-			(left.max(right), left.max(right))
-		};
 		Edges {
-			top: clear(insets.top, corners.top_left, corners.top_right).max(END_MARGIN),
-			right,
-			bottom: clear(insets.bottom, corners.bottom_left, corners.bottom_right).max(END_MARGIN),
-			left,
+			top: insets.top,
+			right: if self.is_chat_open {
+				px(0.)
+			} else {
+				SIDE_MARGIN
+			},
+			bottom: insets.bottom,
+			left: SIDE_MARGIN,
 		}
 	}
 
@@ -828,7 +817,7 @@ impl Render for Overlay {
 			.absolute()
 			.inset_0()
 			.accessibility(|surface| surface.label("Video"))
-			.on_layout(
+			.on_layout_in_window(
 				cx.listener(|this: &mut Self, bounds: &Bounds<Pixels>, _, _| {
 					this.bounds = *bounds;
 				}),

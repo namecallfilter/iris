@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use gpui::{px, size};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -302,6 +303,20 @@ fn the_rules_of_a_live_chat_are_among_its_options() {
 	assert!(!phone.says("Be kind."));
 	let accepted = phone.preferences_now().accepted_chat_rules;
 	assert!(accepted.contains("id-viewer", "1"));
+}
+
+#[test]
+fn a_turned_phone_scrolls_to_the_options_of_a_chat_that_it_has_no_room_for() {
+	let mut phone = Phone::chatting(|request| chat_access(request, &["Be kind."], &Value::Null));
+	phone.watch(stream());
+	phone.plays();
+	let _irc = phone.join_chat();
+	phone.change(|environment| environment.viewport_size = size(px(780.), px(360.)));
+	phone.tap("Show chat");
+	phone.tap("Chat options");
+	phone.until_says("Chat rules");
+	assert!(!phone.shows_whole("Settings"));
+	assert_eq!(phone.misfits(), [""; 0], "what is out of sight scrolls");
 }
 
 #[test]
