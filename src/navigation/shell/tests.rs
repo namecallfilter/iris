@@ -24,6 +24,7 @@ use crate::ui::theme;
 /// a [`Server`].
 struct Launched {
 	screen: Screen,
+	environment: Environment,
 	shell: Entity<Shell>,
 	intents: RequestId,
 	twitch: TwitchClient,
@@ -44,6 +45,8 @@ impl Launched {
 		let (chat, dial) = MockTwitch::new();
 		let connector = ChatConnector::with_dial(twitch.clone(), dial);
 		let mut app = TestApp::new();
+		let environment = phone_screen(412., 915., 1.);
+		app.environment_changed(environment.clone());
 		let shell = app.update(|cx| {
 			Theme::set(theme(), cx);
 			let preferences = cx.new(|_| PreferencesStore::default());
@@ -70,6 +73,7 @@ impl Launched {
 		let intents = intents.expect("the shell opens the intents");
 		Self {
 			screen: Screen::of(app),
+			environment,
 			shell,
 			intents,
 			twitch,
@@ -164,13 +168,13 @@ impl Launched {
 
 	/// Has the screens stop moving, with every row of their lists.
 	fn settle(&mut self) {
-		settle(&mut self.screen);
+		settle(&mut self.screen, &self.environment);
 	}
 
 	/// Runs the app until it says `text`.
 	fn until_says(&mut self, text: &str) {
 		self.screen.until(|screen| {
-			settle(screen);
+			settle(screen, &self.environment);
 			screen.says(text)
 		});
 	}
@@ -178,7 +182,7 @@ impl Launched {
 	/// Taps the view that says `text` or is labelled so, once the app shows it.
 	fn open(&mut self, text: &str) {
 		self.screen.until(|screen| {
-			settle(screen);
+			settle(screen, &self.environment);
 			screen.says(text) || screen.has_label(text)
 		});
 		self.tap(text);
@@ -227,6 +231,7 @@ impl Launched {
 
 	/// Has the phone be as `environment` is.
 	fn turn(&mut self, environment: &Environment) {
+		self.environment = environment.clone();
 		self.screen.app.environment_changed(environment.clone());
 		self.settle();
 	}
@@ -238,10 +243,11 @@ impl Launched {
 	}
 }
 
-fn settle(screen: &mut Screen) {
+fn settle(screen: &mut Screen, environment: &Environment) {
 	screen.sync();
 	screen.fill_lists();
 	screen.finish_animations();
+	screen.lay_out_tagged(environment, "room-for-bar");
 }
 
 /// What stands in for Twitch says: every channel has the past broadcast 7, the user follows the
@@ -1002,7 +1008,6 @@ fn back_from_the_channel_of_a_chatter_shows_their_card_over_the_player_again() {
 #[test]
 fn the_back_gesture_and_a_pull_show_the_tabs_and_their_bar_under_the_player() {
 	let mut launched = Launched::new();
-	launched.turn(&phone_screen(412., 915., 1.));
 	launched.select(Tab::Browse);
 	launched.open("Chess");
 	launched.open("Ann, 1 viewers");
@@ -1042,16 +1047,41 @@ fn the_back_gesture_and_a_pull_show_the_tabs_and_their_bar_under_the_player() {
 	launched.screen.move_value(back, 0.);
 
 	let video = launched.screen.app.find_tag("video").unwrap();
-	let pull = launched.screen.view(video).drags;
+	let place = launched.screen.parent(video);
+	let pull = launched.screen.view(place).drags;
 	let pull = pull.expect("the video is pulled down");
-	launched.screen.app.drag_started(pull);
-	launched.settle();
-	assert!(shows_under(&launched), "pulled");
-	let settled = DragEnded::Settled {
-		snap: Some(0),
-		number: 0.,
+	let title = |launched: &mut Launched| {
+		let title = launched.screen.app.find_tag("category-title").unwrap();
+		launched.screen.area(&launched.environment, title).top
 	};
-	launched.screen.app.drag_ended(pull, settled);
-	launched.settle();
-	assert!(!shows_under(&launched), "the pull is undone");
+	let mut titles = Vec::new();
+	for snap in [0, 1] {
+		launched.screen.app.drag_started(pull);
+		launched.settle();
+		assert!(shows_under(&launched), "pulled");
+		titles.push(title(&mut launched));
+		let number = [0., 1.][snap];
+		launched.screen.move_value(pull, number);
+		let settled = DragEnded::Settled {
+			snap: Some(snap),
+			number,
+		};
+		launched.screen.app.drag_ended(pull, settled);
+		launched.settle();
+		assert_eq!(shows_under(&launched), snap == 1, "let go");
+	}
+
+	let bar = launched.screen.app.find_tag("mini-player").unwrap();
+	let bar = launched.screen.area(&launched.environment, bar);
+	for tab in launched.bar() {
+		let tab = launched.screen.area(&launched.environment, tab);
+		assert!(bar.bottom <= tab.top, "{bar:?} covers {tab:?}");
+	}
+	titles.push(title(&mut launched));
+	assert!(
+		titles
+			.windows(2)
+			.all(|titles| (titles[0] - titles[1]).abs() < 1.),
+		"the tabs stay where they are: {titles:?}"
+	);
 }

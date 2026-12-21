@@ -1,5 +1,6 @@
 mod chat;
 mod phone;
+mod pull;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -7,7 +8,7 @@ use std::{any, thread};
 
 use gpui::android::{AppExt, DragEnded, RangeAction};
 use gpui::{Bounds, Corners, Edges, Pixels, point, px, size};
-use gpui_android_wire::{DefiniteLength, NodeKind, PropId, SystemBarIcons, ValueSource};
+use gpui_android_wire::{NodeKind, PropId, SystemBarIcons, ValueSource};
 use serde_json::{Value, json};
 
 use self::phone::{Phone, stream, stream_live_for, video};
@@ -46,6 +47,7 @@ fn an_upright_phone_shows_the_chat_under_the_video_and_a_turned_one_fills_the_sc
 	assert!(phone.tagged("chat").is_some());
 	assert!(phone.says("Channel") && phone.says("Chess all day"));
 	assert!(phone.has("Enter landscape"));
+	let controls = phone.tagged("controls").expect("the controls are shown");
 
 	phone.host.take_calls();
 	phone.tap("Enter landscape");
@@ -61,6 +63,7 @@ fn an_upright_phone_shows_the_chat_under_the_video_and_a_turned_one_fills_the_sc
 		Some(video),
 		"the video plays on in the same view"
 	);
+	assert_eq!(phone.tagged("controls"), Some(controls), "they stay");
 	assert!(
 		phone.tagged("chat").is_none(),
 		"the chat is closed at first"
@@ -752,64 +755,6 @@ fn without_the_mini_player_leaving_the_player_closes_it() {
 	let mut phone = Phone::watching_stream();
 	phone.prefer(|preferences| preferences.playback.mini_player = false);
 	phone.tap("Back");
-	assert!(phone.tagged("mini-player").is_none());
-	assert_eq!(phone.video(), None);
-	assert!(!phone.host.streams().contains(&"playback"));
-}
-
-/// Lets go of the upright video that the finger pulled down, which settles where it was or, at
-/// `snap` 1, pulled away.
-fn pull(phone: &mut Phone, snap: usize) {
-	let video = phone.tagged("video").unwrap();
-	let pull = phone
-		.host
-		.app
-		.view(video)
-		.drags
-		.expect("the video is pulled down");
-	let player = phone.tagged("player").unwrap();
-	assert_eq!(
-		phone.host.app.view(player).slides,
-		Some((pull, DefiniteLength::Dp(800.))),
-		"the player follows the finger down the window"
-	);
-	let number = [0., 1.][snap];
-	let settled = DragEnded::Settled {
-		snap: Some(snap),
-		number,
-	};
-	phone.screen().app.drag_ended(pull, settled);
-	phone.sync();
-}
-
-#[test]
-fn pulling_the_upright_video_down_far_enough_minimizes_the_player() {
-	let mut phone = Phone::watching_video();
-	let video = phone.video();
-	pull(&mut phone, 0);
-	assert!(
-		phone.tagged("vod-title").is_some(),
-		"a short pull is undone"
-	);
-	pull(&mut phone, 1);
-	assert!(phone.tagged("mini-player").is_some());
-	assert_eq!(phone.video(), video);
-
-	phone.tap("Chess yesterday");
-	phone.turn(true);
-	let video = phone.tagged("video").unwrap();
-	assert_eq!(
-		phone.host.app.view(video).drags,
-		None,
-		"a turned video is not pulled"
-	);
-}
-
-#[test]
-fn without_the_mini_player_pulling_the_video_down_closes_it() {
-	let mut phone = Phone::watching_stream();
-	phone.prefer(|preferences| preferences.playback.mini_player = false);
-	pull(&mut phone, 1);
 	assert!(phone.tagged("mini-player").is_none());
 	assert_eq!(phone.video(), None);
 	assert!(!phone.host.streams().contains(&"playback"));

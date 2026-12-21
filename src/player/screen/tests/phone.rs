@@ -42,13 +42,15 @@ pub struct Phone {
 	_events: Subscription,
 }
 
-/// What the app shows under the player, or over the bar that it is in.
+/// What the app shows under the player, with room for the bar that it is in.
 struct Elsewhere(Entity<PlayerScreen>);
 
 impl Render for Elsewhere {
-	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let room = (self.0).update(cx, |player, cx| player.room_for_bar(window, cx));
 		(div().relative().flex().flex_col().size_full())
 			.child(div().flex_1())
+			.children(room)
 			.child(self.0.clone())
 	}
 }
@@ -221,6 +223,7 @@ impl Phone {
 		self.screen().sync();
 		self.screen().fill_lists();
 		self.screen().finish_animations();
+		(self.host.app).lay_out_tagged(&self.environment, "room-for-bar");
 		self.host.sync();
 	}
 
@@ -274,7 +277,13 @@ impl Phone {
 			.app
 			.all(|view| view.kind == Some(NodeKind::NativeView));
 		assert!(videos.len() < 2, "the video is shown once");
-		videos.first().copied()
+		let video = videos.first().copied();
+		let was_detached = video.is_some_and(|video| self.host.app.was_detached(video));
+		assert!(
+			!was_detached,
+			"the video goes black as it leaves the window"
+		);
+		video
 	}
 
 	pub fn back(&mut self) {
@@ -313,6 +322,12 @@ impl Phone {
 	/// Where the view `node` is on the phone.
 	pub fn area(&mut self, node: NodeId) -> Area {
 		self.host.app.area(&self.environment, node)
+	}
+
+	/// Where the view with the tag `tag` is drawn on the phone.
+	pub fn drawn(&mut self, tag: &str) -> Area {
+		let node = self.tagged(tag).expect("the view is shown");
+		self.host.app.drawn(&self.environment, node)
 	}
 
 	/// The value that the system's back gesture moves.
