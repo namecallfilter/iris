@@ -1,6 +1,6 @@
 //! What the player is told to do by what it and the playlists tell.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::android::TestApp;
 use gpui::prelude::*;
@@ -14,16 +14,21 @@ use crate::player::engine::{Engine, Mode};
 use crate::player::hls::mock_twitch::{live_session, video_session};
 use crate::player::hls::{AdProgress, HlsSession, QualitySelection};
 
+/// Twitch's time as a live stream loads. The device's clock is far from it, and how long loading
+/// takes does not change it.
+const SERVER_TIME: Timestamp = Timestamp::constant(1_785_000_000, 0);
+
 struct Stream {
 	host: Host,
 	engine: Entity<Engine>,
+	started: Instant,
 }
 
 impl Stream {
 	fn new(low_latency: bool, ads: &str) -> Self {
 		let playlist = format!(
 			"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-DATERANGE:ID=\"playlist\",X-SERVER-TIME=\"{}\"\n{ads}#EXTINF:2,\n1.ts\n",
-			Duration::from_millis(Timestamp::now().as_millisecond().unsigned_abs()).as_secs_f64(),
+			SERVER_TIME.as_second(),
 		);
 		let mut stream = Self::play(live_session(&playlist), Mode::Live { low_latency });
 		stream.plays_behind(Duration::from_secs(5));
@@ -32,6 +37,7 @@ impl Stream {
 	}
 
 	fn play(playlists: impl Future<Output = HlsSession>, mode: Mode) -> Self {
+		let started = Instant::now();
 		let runtime = runtime::Builder::new_current_thread()
 			.enable_all()
 			.build()
@@ -42,12 +48,16 @@ impl Stream {
 			cx.new(|cx| Engine::new(playlists, mode, QualitySelection::Auto, true, cx))
 		});
 		host.sync();
-		Self { host, engine }
+		Self {
+			host,
+			engine,
+			started,
+		}
 	}
 
-	/// Plays what was recorded `ago`.
+	/// Plays what was recorded `ago`, as of [`SERVER_TIME`].
 	fn plays_behind(&mut self, ago: Duration) {
-		let window = Timestamp::now().as_millisecond() - i64::try_from(ago.as_millis()).unwrap();
+		let window = (SERVER_TIME - ago).as_millisecond();
 		self.host.plays(&json!({
 			"playing": true,
 			"is_playing": true,
@@ -56,9 +66,9 @@ impl Stream {
 		}));
 	}
 
-	/// Has the stream tell that Twitch received what plays `ago`.
+	/// Has the stream tell that Twitch received what plays `ago`, as of [`SERVER_TIME`].
 	fn tells(&mut self, ago: Duration) {
-		let received = Timestamp::now() - ago;
+		let received = SERVER_TIME - ago;
 		let segment = json!({"transc_r": received.as_millisecond()}).to_string();
 		let text = json!({"id": "TXXX", "description": "segmentmetadata", "values": [segment]});
 		(self.host).emit(
@@ -78,10 +88,17 @@ impl Stream {
 		self.host.app.update(|cx| read(engine.read(cx)))
 	}
 
-	fn latency_seconds(&mut self) -> u64 {
+	/// Asserts that the latency was `seconds` at [`SERVER_TIME`], since when it grew by no more
+	/// than the time that the test took.
+	#[track_caller]
+	fn assert_latency(&mut self, seconds: u64) {
 		let latency = self.read(Engine::latency).expect("the latency is known");
-		// The test itself takes a moment.
-		(latency + Duration::from_millis(100)).as_secs()
+		let expected = Duration::from_secs(seconds);
+		let most = expected + self.started.elapsed();
+		assert!(
+			(expected..=most).contains(&latency),
+			"{latency:?} is not from {expected:?} to {most:?}"
+		);
 	}
 
 	/// The speed that the player was last told, if it was since the last time.
@@ -98,23 +115,23 @@ const PAUSED: &str = r#"{"playing": false, "is_playing": false}"#;
 #[test]
 fn speeds_up_behind_the_live_edge_while_the_stream_tells_its_latency() {
 	let mut stream = Stream::new(true, "");
-	assert_eq!(stream.latency_seconds(), 5);
+	stream.assert_latency(5);
 	assert_eq!(stream.speed(), None);
 
 	stream.tells(Duration::from_secs(8));
 	stream.plays_behind(Duration::from_secs(5));
-	assert_eq!(stream.latency_seconds(), 8);
+	stream.assert_latency(8);
 	let speed = stream.speed().unwrap();
 	assert!((speed - 1.1).abs() < 0.001, "{speed}");
 
 	let paused: Value = serde_json::from_str(PAUSED).unwrap();
 	stream.host.plays(&paused);
 	assert_eq!(stream.speed(), Some(1.));
-	assert_eq!(stream.latency_seconds(), 8);
+	stream.assert_latency(8);
 
 	// What the stream told before the pause holds no more.
 	stream.plays_behind(Duration::from_secs(5));
-	assert_eq!(stream.latency_seconds(), 5);
+	stream.assert_latency(5);
 	assert_eq!(stream.speed(), None);
 }
 
@@ -135,13 +152,13 @@ fn a_stream_without_low_latency_keeps_its_speed() {
 	let mut stream = Stream::new(false, "");
 	stream.tells(Duration::from_secs(20));
 	stream.plays_behind(Duration::from_secs(5));
-	assert_eq!(stream.latency_seconds(), 20);
+	stream.assert_latency(20);
 	assert_eq!(stream.speed(), None);
 }
 
 #[test]
 fn ads_play_at_their_own_speed() {
-	let start = Timestamp::now() - Duration::from_secs(20);
+	let start = SERVER_TIME - Duration::from_secs(20);
 	let ad = |id: u32| {
 		let start = start + Duration::from_secs(u64::from(id) * 30);
 		format!(
@@ -152,10 +169,7 @@ fn ads_play_at_their_own_speed() {
 	let progress: Option<AdProgress> = stream.read(Engine::ad);
 	let progress = progress.unwrap();
 	assert_eq!((progress.current, progress.total), (1, 2));
-	assert!(
-		(44..=46).contains(&progress.remaining.as_secs()),
-		"{progress:?}"
-	);
+	assert_eq!(progress.remaining, Duration::from_secs(45));
 	stream.tells(Duration::from_secs(8));
 	stream.plays_behind(Duration::from_secs(5));
 	assert_eq!(stream.speed(), None);
@@ -238,7 +252,7 @@ fn a_seek_to_the_live_edge_leaves_what_is_loaded_after_the_connection_was_gone()
 
 fn assert_leaves_what_is_loaded(playlist: &str) {
 	// Media3 starts the streams within the first 1.5 seconds of it.
-	let playlist_start = Timestamp::now() - Duration::from_secs(6);
+	let playlist_start = SERVER_TIME - Duration::from_secs(6);
 	let mut stream = Stream::new(
 		true,
 		&format!("#EXT-X-PROGRAM-DATE-TIME:{playlist_start}\n{playlist}\n"),

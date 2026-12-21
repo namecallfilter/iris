@@ -112,7 +112,7 @@ fn the_card_of_a_chatter_leads_to_their_channel_and_to_the_report() {
 		"bob".into()
 	)]);
 	assert!(
-		phone.tagged("live-title").is_some(),
+		phone.tagged("mini-player").is_none(),
 		"the report covers the player"
 	);
 
