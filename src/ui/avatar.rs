@@ -3,17 +3,12 @@
 use gpui::android::ImageCachePolicy;
 use gpui::components::TypeStyleExt;
 use gpui::prelude::*;
-use gpui::{
-	App, Div, FontWeight, Pixels, SharedString, Window, div, linear_color_stop, linear_gradient,
-	px, rgb, white,
-};
+use gpui::{App, Div, FontWeight, Pixels, SharedString, Window, div, px, rgb, white};
 
 use super::remote_image::{placeholder_background, remote_image};
-use super::{color_scheme, typography};
+use super::typography;
 
-const RING_WIDTH: Pixels = px(3.);
-
-/// A channel's round picture, with a ring around it or a badge over it while the channel is live.
+/// A channel's round picture, with a badge over it while the channel is live, if asked for one.
 ///
 /// A channel without a picture, or whose picture does not load, has its initials in its place.
 #[derive(Debug, IntoElement)]
@@ -22,18 +17,16 @@ pub struct AvatarRing {
 	size: Pixels,
 	name: SharedString,
 	image_url: Option<SharedString>,
-	live: bool,
 	live_badge: bool,
 }
 
 impl AvatarRing {
-	/// The picture, `size` across with its ring, of the channel whose display name is `name`.
+	/// The picture, `size` across, of the channel whose display name is `name`.
 	pub fn new(name: impl Into<SharedString>, size: Pixels) -> Self {
 		Self {
 			size,
 			name: name.into(),
 			image_url: None,
-			live: false,
 			live_badge: false,
 		}
 	}
@@ -41,12 +34,6 @@ impl AvatarRing {
 	/// The address of the channel's picture, if it has one.
 	pub fn image_url(mut self, image_url: Option<SharedString>) -> Self {
 		self.image_url = image_url;
-		self
-	}
-
-	/// Whether the channel is live, which the ring around the picture says.
-	pub fn live(mut self, live: bool) -> Self {
-		self.live = live;
 		self
 	}
 
@@ -59,8 +46,7 @@ impl AvatarRing {
 }
 
 impl RenderOnce for AvatarRing {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let scheme = color_scheme(window, cx);
+	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
 		let Self { size, name, .. } = self;
 		let fallback = move || {
 			div()
@@ -79,14 +65,6 @@ impl RenderOnce for AvatarRing {
 			.relative()
 			.flex_none()
 			.size(size)
-			.rounded_full()
-			.when(self.live, |ring| {
-				ring.p(RING_WIDTH).bg(linear_gradient(
-					135.,
-					linear_color_stop(scheme.tertiary, 0.),
-					linear_color_stop(scheme.primary, 1.),
-				))
-			})
 			.child(
 				div()
 					.size_full()

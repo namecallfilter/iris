@@ -16,16 +16,28 @@ impl SearchHistory {
 		&self.0
 	}
 
+	/// Whether the history has `query`, however its letters are cased.
+	#[must_use]
+	pub fn contains(&self, query: &str) -> bool {
+		let folded = query.to_lowercase();
+		self.0.iter().any(|kept| kept.to_lowercase() == folded)
+	}
+
 	/// Makes `query` the latest, unless it is blank.
 	pub fn add(&mut self, query: &str) {
 		let query = query.trim();
 		if query.is_empty() {
 			return;
 		}
-		let folded = query.to_lowercase();
-		self.0.retain(|kept| kept.to_lowercase() != folded);
+		self.remove(query);
 		self.0.insert(0, query.to_owned());
 		self.0.truncate(Self::CAPACITY);
+	}
+
+	/// Takes `query` out, however its letters are cased.
+	pub fn remove(&mut self, query: &str) {
+		let folded = query.to_lowercase();
+		self.0.retain(|kept| kept.to_lowercase() != folded);
 	}
 }
 
@@ -51,6 +63,15 @@ mod tests {
 			history.add(query);
 		}
 		assert_eq!(history.queries(), ["Chess", "go"]);
+	}
+
+	#[test]
+	fn a_query_is_found_and_removed_however_it_is_cased() {
+		let mut history = SearchHistory::from(vec!["Chess".to_owned(), "go".to_owned()]);
+		assert!(history.contains("chess"));
+		history.remove("chess");
+		assert!(!history.contains("Chess"));
+		assert_eq!(history.queries(), ["go"]);
 	}
 
 	#[test]

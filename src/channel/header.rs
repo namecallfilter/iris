@@ -3,15 +3,15 @@
 use std::rc::Rc;
 
 use gpui::android::{Accessibility, AccessibleElement, RippleElement, Role, TouchTargetElement};
-use gpui::components::{RichTooltip, Theme, TooltipBox, TypeStyleExt};
+use gpui::components::{Theme, TypeStyleExt};
 use gpui::material_symbols::STAR;
 use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, Hsla, Pixels, ReadGlobal, SharedString, Window, div, px};
 
 use crate::api::{Channel, Stream, User};
 use crate::ui::{
-	AvatarRing, Skeleton, StreamChannel, color_scheme, compact_count, radius, spacing,
-	title_tooltip, typography, verified_icon,
+	AvatarRing, HoldableTitle, Skeleton, StreamChannel, color_scheme, compact_count, radius,
+	spacing, typography, verified_icon,
 };
 
 const AVATAR: Pixels = px(72.);
@@ -157,9 +157,13 @@ fn live_status(
 
 /// That the channel is offline, and the title of its last stream, which a long press shows whole.
 fn offline_status(channel: &Channel, window: &Window, cx: &App) -> Div {
-	let title = nonblank(channel.title.as_ref()).map(|title| OfflineTitle {
-		title: title.into(),
-		color: color_scheme(window, cx).on_surface_variant.into(),
+	let title = nonblank(channel.title.as_ref()).map(|title| {
+		let line = div()
+			.type_style(typography::CARD_TITLE)
+			.text_color(color_scheme(window, cx).on_surface_variant)
+			.line_clamp(2)
+			.text_ellipsis();
+		HoldableTitle::new("offline-title", title, line)
 	});
 	div()
 		.flex()
@@ -167,29 +171,6 @@ fn offline_status(channel: &Channel, window: &Window, cx: &App) -> Div {
 		.gap(spacing::XS)
 		.child(status_text("Offline", window, cx))
 		.children(title)
-}
-
-/// The title of the last stream of a channel that is offline, in `color` on up to two lines, which
-/// a long press shows whole in a tooltip that hides itself.
-#[derive(IntoElement)]
-struct OfflineTitle {
-	title: SharedString,
-	color: Hsla,
-}
-
-impl RenderOnce for OfflineTitle {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let tooltip = window.use_keyed_state("offline-title", cx, |_, _| title_tooltip());
-		let shown = div()
-			.type_style(typography::CARD_TITLE)
-			.text_color(self.color)
-			.line_clamp(2)
-			.text_ellipsis()
-			.child(self.title.clone());
-		TooltipBox::new(&tooltip, RichTooltip::new().child(self.title))
-			.max_w_full()
-			.child(shown)
-	}
 }
 
 fn status_text(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {

@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{px, size};
+use gpui_android_wire::ValueSource;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -16,6 +17,8 @@ use crate::chat::mock_twitch::MockSocket;
 use crate::chat::test_room::{chat_access, operation, wait, written};
 use crate::engagement::tests::poll;
 use crate::player::PlayerScreenEvent;
+use crate::ui::tests::fit::Area;
+use crate::ui::{FADE_HEIGHT, ThemeMode, set_theme};
 
 /// Bob, whom the user can block, among the chatters of the channel.
 fn twitch_with_bob(request: &Request) -> Option<Reply> {
@@ -399,6 +402,94 @@ fn the_chat_can_have_the_screen_while_the_video_waits() {
 	phone.turn(false);
 	phone.tap("Chat options");
 	assert!(phone.says("Delay · 5.0s"));
+}
+
+/// Where the messages of the chat that has the screen to itself fade out.
+fn fade(phone: &mut Phone) -> Area {
+	let fade = phone.tagged("header-fade").expect("the messages fade out");
+	let list = phone.screen().list();
+	let area = phone.area(fade);
+	assert!((area.bottom - area.top - f32::from(FADE_HEIGHT)).abs() < 0.01);
+	assert_eq!((area.left, area.right), (0., 400.));
+	assert!(
+		(area.top - phone.area(list).top).abs() < 0.01,
+		"it starts where the messages do"
+	);
+	area
+}
+
+#[test]
+fn messages_fade_out_under_the_header_over_a_chat_alone_and_not_the_first_at_the_top() {
+	for theme in [ThemeMode::Light, ThemeMode::Dark] {
+		let mut phone = Phone::watching_stream();
+		phone.screen().app.update(|cx| set_theme(theme, cx));
+		let mut irc = phone.join_chat();
+		bob_says(&mut irc, "1", "one");
+		phone.until_says("Bob: one");
+		assert!(phone.tagged("header-fade").is_none(), "over the video's");
+		phone.tap("Chat options");
+		phone.tap("Chat only");
+		let header = phone.tagged("chat-only-header").unwrap();
+		let header = phone.area(header);
+		assert!((fade(&mut phone).top - header.bottom).abs() < 0.01);
+
+		let shown = phone.tagged("header-fade").unwrap();
+		let (scrolled, numbers) = phone.screen().view(shown).fades_in.unwrap();
+		assert_eq!(numbers, [0., f32::from(FADE_HEIGHT)]);
+		assert!(matches!(
+			phone.screen().sources[&scrolled],
+			ValueSource::ScrollOffset { .. }
+		));
+
+		phone.tap("Chat options");
+		phone.tap("Show video");
+		assert!(phone.tagged("header-fade").is_none());
+	}
+}
+
+#[test]
+fn messages_fade_out_under_the_cards_over_a_chat_alone() {
+	let mut phone = Phone::with_twitch(twitch_with_bob);
+	phone.watch(stream());
+	phone.plays();
+	let mut irc = phone.join_chat();
+	bob_says(&mut irc, "1", "one");
+	phone.until_says("Bob: one");
+	phone.until_says("Next game?");
+	phone.tap("Chat options");
+	phone.tap("Chat only");
+	let vote = phone.screen().only(|view| view.text == "Vote");
+	let vote = phone.area(vote);
+	assert!(fade(&mut phone).top >= vote.bottom);
+}
+
+#[test]
+fn a_recorded_chat_alone_fades_out_under_the_header_too() {
+	let mut phone = Phone::with_twitch(|request| {
+		(operation(request) == "VodChat").then(|| {
+			let comment = json!({
+				"id": "1",
+				"createdAt": null,
+				"contentOffsetSeconds": 59,
+				"commenter": {"id": "6", "login": "cat", "displayName": "Cat"},
+				"message": {
+					"fragments": [{"text": "one", "emote": null}],
+					"userBadges": null,
+					"userColor": null,
+				},
+			});
+			Reply::data(&json!({"video": {"comments": {
+				"edges": [{"cursor": "1", "node": comment}],
+				"pageInfo": {"hasNextPage": false},
+			}}}))
+		})
+	});
+	phone.watch(video());
+	phone.plays();
+	phone.until_says("Cat: one");
+	phone.tap("Chat options");
+	phone.tap("Chat only");
+	fade(&mut phone);
 }
 
 #[test]

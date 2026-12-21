@@ -81,20 +81,6 @@ fn an_avatar_without_a_picture_has_initials() {
 }
 
 #[test]
-fn an_avatar_has_a_ring_while_the_channel_is_live() {
-	let ring = |live| {
-		let screen = Screen::new(move |_, _| {
-			AvatarRing::new("Ann", px(28.))
-				.image_url(Some(PICTURE.into()))
-				.live(live)
-		});
-		screen.has(|view| view.is(PropId::BackgroundGradient))
-	};
-	assert!(ring(true));
-	assert!(!ring(false));
-}
-
-#[test]
 fn an_avatar_has_a_live_badge_only_when_asked_for_one() {
 	let says_live = |badge| {
 		let screen = Screen::new(move |_, _| {
@@ -240,20 +226,62 @@ fn each_part_of_a_stream_card_opens_its_own_screen() {
 		Some(screen.parent(badge)),
 		"the badge opens the channel with its name"
 	);
-	for part in ["12.3K", "Ann Lee", "AL", "Food"] {
+	for part in ["12.3K", "Ann Lee", "AL", "Cooking with fire", "Food"] {
 		screen.tap(part);
 	}
 	assert_eq!(*log.borrow(), [
 		"stream ann_lee",
 		"channel ann_lee",
 		"channel ann_lee",
+		"stream ann_lee",
 		"category ann_lee",
 	]);
-	assert_eq!(
-		screen.taps("Cooking with fire"),
-		None,
-		"the title opens nothing"
-	);
+}
+
+#[test]
+fn the_space_around_what_a_stream_card_shows_opens_the_stream() {
+	let title = "Fire";
+	for layout in [convert::identity, StreamCard::with_uptime] as [fn(_) -> _; 2] {
+		let log = Log::default();
+		let mut screen = Screen::new({
+			let log = Rc::clone(&log);
+			move |_, _| {
+				let live = StreamChannel {
+					title: title.into(),
+					started_at: Some(SystemTime::now()),
+					..channel()
+				};
+				layout(card(live, &log))
+			}
+		});
+		let name = screen.taps("Ann Lee").expect("the channel opens");
+		let category = screen.taps("Food").expect("the category opens");
+		for beside in [name, category] {
+			let card = screen.taps_around(beside);
+			screen.app.click(card);
+		}
+		assert_eq!(*log.borrow(), ["stream ann_lee", "stream ann_lee"]);
+
+		let phone = phone_screen(412., 640., 1.);
+		let title = screen.only(|view| view.text == title);
+		let title = screen.area(&phone, title);
+		for (link, name) in [(name, "the channel"), (category, "the category")] {
+			let shown = screen.area(&phone, link);
+			let touched = screen.touch_area(&phone, link);
+			assert!(
+				touched.left >= shown.left && touched.right <= shown.right,
+				"{name} takes taps beside it: {touched:?} around {shown:?}"
+			);
+			assert!(
+				touched.bottom <= title.top || touched.top >= title.bottom,
+				"{name} takes taps on the title's line: {touched:?} over {title:?}"
+			);
+			assert!(
+				touched.bottom - touched.top >= 24.,
+				"{name} is hard to hit: {touched:?}"
+			);
+		}
+	}
 }
 
 #[test]
@@ -277,7 +305,7 @@ fn a_stream_card_s_category_beside_its_uptime_is_only_as_wide_as_its_name() {
 #[test]
 fn a_stream_without_a_category_has_none_to_open() {
 	let log = Log::default();
-	let screen = Screen::new({
+	let mut screen = Screen::new({
 		let log = Rc::clone(&log);
 		move |_, _| {
 			let channel = StreamChannel {
@@ -288,8 +316,8 @@ fn a_stream_without_a_category_has_none_to_open() {
 			card(channel, &log)
 		}
 	});
-	assert!(screen.says("Live"));
-	assert_eq!(screen.taps("Live"), None);
+	screen.tap("Live");
+	assert_eq!(*log.borrow(), ["stream ann_lee"]);
 }
 
 #[test]
@@ -471,8 +499,12 @@ fn an_error_is_read_out() {
 }
 
 fn sort_screen() -> Screen {
+	sort_screen_in(WindowAppearance::Dark)
+}
+
+fn sort_screen_in(appearance: WindowAppearance) -> Screen {
 	Screen::with_state(
-		WindowAppearance::Dark,
+		appearance,
 		|cx| cx.new(|_| StreamSort::RecommendedForYou),
 		|sort, _, cx| {
 			let chosen = sort.clone();
@@ -503,6 +535,22 @@ fn the_sort_selector_shows_and_changes_the_order() {
 	screen.tap(MOST_VIEWERS);
 	assert_eq!(screen.texts(), [MOST_VIEWERS]);
 	assert_eq!(screen.take_haptics(), 1);
+}
+
+#[test]
+fn the_selected_order_is_in_the_purple_of_the_primary_container() {
+	for (appearance, color) in [
+		(WindowAppearance::Light, 0x4a34_71ff),
+		(WindowAppearance::Dark, 0xecdc_ffff),
+	] {
+		let mut screen = sort_screen_in(appearance);
+		screen.tap(RECOMMENDED);
+		let shown = screen.all(|view| view.text == RECOMMENDED);
+		let [_, selected] = shown[..] else {
+			panic!("the pill and the menu say the order, not {shown:?}");
+		};
+		assert_eq!(screen.view(selected).text_color, color);
+	}
 }
 
 #[test]

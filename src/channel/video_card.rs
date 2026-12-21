@@ -2,30 +2,40 @@
 
 use std::time::{Duration, SystemTime};
 
-use gpui::android::{ContextExt, ImageCachePolicy, WindowExt};
+use gpui::android::{
+	AccessibleElement, ContextExt, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
+	WindowExt,
+};
 use gpui::components::TypeStyleExt;
 use gpui::material_symbols::PLAY_ARROW;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, Hsla, Pixels, SharedString, Stateful, Subscription, Task, Window,
-	black, div, px, white,
+	AnyElement, App, Div, Edges, Entity, Hsla, Pixels, SharedString, Stateful, Subscription, Task,
+	Window, black, div, px, white,
 };
 use jiff::Timestamp;
 
 use crate::api::Video;
-use crate::ui::{Skeleton, color_scheme, compact_count, radius, remote_image, spacing, typography};
+use crate::ui::{
+	HoldableTitle, Skeleton, color_scheme, compact_count, radius, remote_image, spacing, typography,
+};
 
 const THUMBNAIL_WIDTH: Pixels = px(148.);
+/// The space between the lines about the video.
+const LINE_GAP: Pixels = spacing::XS;
 
 /// `video` with its length, title, age at `now`, category and views. A video that is still being
-/// recorded shows `recording` in place of the length that Twitch gave.
+/// recorded shows `recording` in place of the length that Twitch gave. A tap on the category calls
+/// `on_open_category`, if there is one, and a long press on the title shows it whole.
 pub fn video_card(
-	video: &Video, recording: Option<Entity<RecordingLength>>, now: Timestamp, window: &Window,
-	cx: &App,
+	video: &Video, recording: Option<Entity<RecordingLength>>,
+	on_open_category: Option<impl Fn(&mut Window, &mut App) + 'static>, now: Timestamp,
+	window: &Window, cx: &App,
 ) -> Stateful<Div> {
 	let scheme = color_scheme(window, cx);
 	let muted = Hsla::from(scheme.on_surface_variant);
 	let title = video.title.as_deref().filter(|title| !title.is_empty());
+	let title = SharedString::new(title.unwrap_or("Untitled broadcast"));
 	let published = video.published_at.or(video.created_at);
 	let detail = |text: SharedString| {
 		div()
@@ -34,8 +44,28 @@ pub fn video_card(
 			.child(text)
 	};
 	let age = published.map(|published| detail(age(published, now).into()));
-	let category = (video.game.as_ref())
-		.map(|game| detail(game.name.clone().into()).text_color(scheme.primary));
+	let category = (video.game.as_ref()).map(|game| {
+		detail(game.name.clone().into())
+			.id("category")
+			.rounded(radius::XS)
+			.text_color(scheme.primary)
+			.when_some(on_open_category, |category, open| {
+				category
+					.hit_slop(Edges {
+						top: LINE_GAP,
+						bottom: LINE_GAP,
+						..Edges::default()
+					})
+					.ripple(Hsla::from(scheme.on_surface).alpha(0.1))
+					.accessibility(|category| {
+						category.role(Role::Button).click_label("Open category")
+					})
+					.on_click(move |_, window, cx| {
+						cx.stop_propagation();
+						open(window, cx);
+					})
+			})
+	});
 	let separator = (age.is_some() && category.is_some()).then(|| detail("·".into()));
 	let about = (age.is_some() || category.is_some()).then(|| {
 		div()
@@ -54,20 +84,22 @@ pub fn video_card(
 		.rounded(radius::SM)
 		.child(thumbnail(
 			video,
+			&title,
 			recording,
 			muted,
 			scheme.surface_container_highest.into(),
 		))
 		.child(
 			details()
-				.child(
+				.child(HoldableTitle::new(
+					"title",
+					title,
 					div()
 						.type_style(typography::CARD_NAME)
 						.text_color(scheme.on_surface)
 						.line_clamp(2)
-						.text_ellipsis()
-						.child(title.unwrap_or("Untitled broadcast").to_owned()),
-				)
+						.text_ellipsis(),
+				))
 				.children(about)
 				.children(views),
 		)
@@ -91,7 +123,7 @@ fn shell() -> Div {
 }
 
 fn details() -> Div {
-	div().flex().flex_col().flex_1().min_w_0().gap(spacing::XS)
+	div().flex().flex_col().flex_1().min_w_0().gap(LINE_GAP)
 }
 
 fn thumbnail_frame() -> Div {
@@ -104,10 +136,11 @@ fn thumbnail_frame() -> Div {
 		.overflow_hidden()
 }
 
-/// The video's picture with its length, or `recording`, over it, or an icon on `container` in
-/// `muted` while it has none.
+/// The picture of the video called `title` with its length, or `recording`, over it, or an icon on
+/// `container` in `muted` while it has none.
 fn thumbnail(
-	video: &Video, recording: Option<Entity<RecordingLength>>, muted: Hsla, container: Hsla,
+	video: &Video, title: &str, recording: Option<Entity<RecordingLength>>, muted: Hsla,
+	container: Hsla,
 ) -> Div {
 	let missing = move || {
 		div()
@@ -124,11 +157,17 @@ fn thumbnail(
 		None => (video.length_seconds).map(|seconds| length(seconds).into_any_element()),
 	};
 	thumbnail_frame()
-		.child(remote_image(
-			Some(video.preview_thumbnail_url.clone().into()),
-			ImageCachePolicy::Memory,
-			missing,
-		))
+		.child(
+			// A screen reader reads the title apart from the card, which has to say what it plays.
+			div()
+				.size_full()
+				.accessibility(|picture| picture.label(format!("Past broadcast: {title}")))
+				.child(remote_image(
+					Some(video.preview_thumbnail_url.clone().into()),
+					ImageCachePolicy::Memory,
+					missing,
+				)),
+		)
 		.when_some(length, |thumbnail, length| {
 			thumbnail.child(
 				div()

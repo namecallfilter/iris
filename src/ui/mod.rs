@@ -33,7 +33,7 @@ pub use highlight_deck::{DeckState, Highlight, HighlightDeck, highlight_card};
 pub use list_scroll::ListScroll;
 pub use pull_to_refresh::{PullToRefresh, refreshable};
 pub use remote_image::{remote_image, sized_url, stamped_url};
-pub use scroll_chrome::{ScrollChrome, header_room};
+pub use scroll_chrome::{FADE_HEIGHT, ScrollChrome, header_fade, header_room, veil};
 pub use section_body::{EmptyMessage, ErrorBanner, LoadState, SectionBody, loading_row};
 pub use segmented_group::{SegmentedGroup, SegmentedItem};
 pub use skeleton::Skeleton;
@@ -42,6 +42,6 @@ pub use theme::{
 	ThemeMode, color_scheme, is_dark, live_red, set_theme, show_system_bar_icons, theme,
 };
 pub use tinted_icon::TintedIcon;
-pub use title_tooltip::{TITLE_TOOLTIP_STAYS, title_tooltip};
+pub use title_tooltip::{HoldableTitle, TITLE_TOOLTIP_STAYS, title_tooltip};
 pub use verified::verified_icon;
 pub use viewers::{compact_count, grouped, live_dot};

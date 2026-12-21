@@ -343,20 +343,17 @@ fn a_signed_out_user_sees_the_live_channels_under_an_offer_to_log_in() {
 		"Account",
 		"Ann, 1 viewers",
 		"Ann",
+		"Ann plays",
 		"Chess",
 	] {
 		tab.screen.tap(text);
 	}
-	assert_eq!(
-		tab.screen.taps("Ann plays"),
-		None,
-		"the title opens nothing"
-	);
 	assert_eq!(*tab.opened.borrow(), [
 		"login ",
 		"offer ",
 		"player ann",
 		"channel ann",
+		"player ann",
 		"category chess",
 	]);
 }
@@ -472,6 +469,7 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 	for text in [
 		"Name2, 2468 viewers",
 		"Name2",
+		"Title2",
 		"Chess",
 		"Name1",
 		"login3",
@@ -479,10 +477,10 @@ fn live_channels_come_before_the_others_and_each_opens_its_screen() {
 	] {
 		tab.screen.tap(text);
 	}
-	assert_eq!(tab.screen.taps("Title2"), None, "the title opens nothing");
 	assert_eq!(*tab.opened.borrow(), [
 		"player login2",
 		"channel login2",
+		"player login2",
 		"category 9",
 		"channel login1",
 		"channel login3",

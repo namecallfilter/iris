@@ -11,8 +11,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Window, WindowAppearance, WindowOptions, px, size};
 use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_android_wire::{
-	AttachmentId, Axis, Batch, Binding, DefiniteLength, LiveRegion, Mapping, NodeKind, Op, Prop,
-	PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
+	AttachmentId, Axis, Batch, Binding, DefiniteLength, HitSlop, LiveRegion, Mapping, NodeKind, Op,
+	Prop, PropChange, PropId, SystemBarIcons, Toggled, ValueSource,
 };
 
 use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
@@ -81,12 +81,18 @@ pub(crate) struct View {
 	pub slides: Option<(ValueId, DefiniteLength)>,
 	/// The number of the value at the last stop of what slides it.
 	pub slides_until: Option<f32>,
+	/// The value that fades it in, with the numbers of the value where it starts to show and where
+	/// it shows whole.
+	pub fades_in: Option<(ValueId, [f32; 2])>,
 	/// How far below the top of the list, in dp, the indicator that it refreshes comes down from.
 	pub refresh_offset: f32,
 	/// What accessibility services are told as the list starts to refresh, if not the host's own.
 	pub refresh_label: String,
 	/// The value that hides it, and the number of the value that it is hidden at.
 	hidden_at: Option<(ValueId, f32)>,
+	/// How wide and tall the box that it takes touches in is at least.
+	touch_target: f32,
+	hit_slop: Option<HitSlop>,
 }
 
 impl View {
@@ -163,14 +169,7 @@ impl View {
 				| Prop::TextWrap(_)
 				| Prop::LineClamp(_)),
 			) => self.font.set(prop),
-			PropChange::Reset(
-				prop @ (PropId::TextSize
-				| PropId::LineHeight
-				| PropId::TextWrap
-				| PropId::LineClamp),
-			) => self.font.set(prop.default_value()),
 			PropChange::Set(Prop::ListAxis(axis)) => self.horizontal = axis == Axis::Horizontal,
-			PropChange::Reset(PropId::ListAxis) => self.horizontal = false,
 			PropChange::Set(Prop::ListLanes(lanes)) => self.lanes = Some(lanes),
 			PropChange::Set(Prop::ListLaneGap(gap)) => self.lane_gap = gap,
 			PropChange::Set(Prop::ListContentPaddingStart(padding)) => self.padding_start = padding,
@@ -223,29 +222,50 @@ impl View {
 			}
 			PropChange::Set(Prop::BackHandler(back)) => self.back = back,
 			PropChange::Set(Prop::BackValue(value)) => self.back_value = value,
+			PropChange::Set(Prop::TouchTarget(size)) => self.touch_target = size,
+			PropChange::Set(Prop::HitSlop(slop)) => self.hit_slop = Some(slop),
 			PropChange::Bind(Binding {
 				value,
 				mapping: Mapping::HiddenAt(number),
 				..
 			}) => self.hidden_at = Some((value, number)),
 			PropChange::Bind(binding) => {
-				if let Mapping::Stops(stops) = binding.mapping
-					&& let Some((at, Prop::TranslateY(y))) = stops.iter().last()
-				{
-					self.slides = Some((binding.value, y));
-					self.slides_until = Some(at);
+				let Mapping::Stops(stops) = binding.mapping else {
+					return;
+				};
+				match stops.iter().collect::<Vec<_>>()[..] {
+					[.., (at, Prop::TranslateY(y))] => {
+						self.slides = Some((binding.value, y));
+						self.slides_until = Some(at);
+					}
+					[(from, Prop::Opacity(0.)), (to, Prop::Opacity(1.))] => {
+						self.fades_in = Some((binding.value, [from, to]));
+					}
+					_ => {}
 				}
 			}
-			PropChange::Reset(PropId::Drag) => self.drags = None,
-			PropChange::Reset(PropId::BackHandler) => self.back = None,
-			PropChange::Reset(PropId::BackValue) => self.back_value = None,
-			PropChange::Reset(PropId::Text) => self.text.clear(),
-			PropChange::Reset(PropId::Hidden) => {
+			PropChange::Reset(prop) => self.reset(prop),
+			PropChange::Set(_) => {}
+		}
+	}
+
+	fn reset(&mut self, prop: PropId) {
+		match prop {
+			PropId::TextSize | PropId::LineHeight | PropId::TextWrap | PropId::LineClamp => {
+				self.font.set(prop.default_value());
+			}
+			PropId::ListAxis => self.horizontal = false,
+			PropId::Drag => self.drags = None,
+			PropId::BackHandler => self.back = None,
+			PropId::BackValue => self.back_value = None,
+			PropId::TouchTarget => self.touch_target = 0.,
+			PropId::HitSlop => self.hit_slop = None,
+			PropId::Text => self.text.clear(),
+			PropId::Hidden => {
 				self.turn(PropId::Hidden, false);
 				self.hidden_at = None;
 			}
-			PropChange::Reset(prop) => self.turn(prop, false),
-			PropChange::Set(_) => {}
+			_ => self.turn(prop, false),
 		}
 	}
 }
@@ -602,6 +622,15 @@ impl Screen {
 		shown.into_iter().find(|&(at, _)| at == node).unwrap().1
 	}
 
+	/// The innermost view around `node` that takes taps.
+	pub fn taps_around(&self, node: NodeId) -> NodeId {
+		let mut around = self.parent(node);
+		while !self.views[&around].is(PropId::Clickable) {
+			around = self.parent(around);
+		}
+		around
+	}
+
 	/// Taps the view that says `text` or is labelled so.
 	pub fn tap(&mut self, text: &str) {
 		let takes_taps = self.taps(text);
@@ -686,6 +715,25 @@ impl Screen {
 	/// list and every view that scrolls at its start.
 	pub fn area(&mut self, environment: &Environment, node: NodeId) -> Area {
 		self.lay_out(environment).areas[&node]
+	}
+
+	/// Where the view `node` takes touches that land on no other view, where a host in `environment`
+	/// lays it out.
+	pub fn touch_area(&mut self, environment: &Environment, node: NodeId) -> Area {
+		let area = self.area(environment, node);
+		let view = &self.views[&node];
+		let beyond = |length: f32| ((view.touch_target - length) / 2.).max(0.);
+		let (x, y) = (
+			beyond(area.right - area.left),
+			beyond(area.bottom - area.top),
+		);
+		let slop = view.hit_slop.unwrap_or(HitSlop::NONE);
+		Area {
+			left: area.left - x.max(slop.left),
+			top: area.top - y.max(slop.top),
+			right: area.right + x.max(slop.right),
+			bottom: area.bottom + y.max(slop.bottom),
+		}
 	}
 
 	/// Lays out what is shown as a host in `environment` does.
