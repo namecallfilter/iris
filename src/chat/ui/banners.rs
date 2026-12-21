@@ -101,7 +101,7 @@ pub fn raid_highlight(
 	let image_url = raid.target_image_url.clone().map(SharedString::from);
 	let card = banner("raid", scheme)
 		.items_center()
-		.child(AvatarRing::new(target, px(36.)).image_url(image_url))
+		.child(AvatarRing::new(raid.target.display_name.clone(), px(36.)).image_url(image_url))
 		.child(
 			div()
 				.flex_1()

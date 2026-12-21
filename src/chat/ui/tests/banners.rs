@@ -79,3 +79,34 @@ fn a_raid_leads_to_its_target_and_can_be_hidden() {
 	let another = "channel is raiding Target with 3 viewers.";
 	room.screen.until(|screen| screen.says(another));
 }
+
+#[test]
+fn a_raid_on_a_right_to_left_name_reads_from_the_left() {
+	let mut room = Room::open(/* is_signed_in= */ false, |_| None);
+	let mut hermes = wait(room.twitch.accept_hermes());
+	let [_, raids] = wait(hermes.subscribe());
+	let mut raid = raid("raid_update_v2", "first", 1);
+	raid["raid"]["target_display_name"] = json!("نيروو");
+	raid["raid"]["target_profile_image"] = Value::Null;
+	wait(hermes.notify(&raids, "1", &raid));
+	let name = "\u{2068}نيروو\u{2069} (target)";
+	let gathering = format!("\u{200E}channel is raiding {name} with 1 viewer.");
+	room.screen.until(|screen| screen.says(&gathering));
+	assert!(
+		room.screen.says("ن"),
+		"the initial of the name is its picture"
+	);
+	room.screen.tap_link(name);
+	assert_eq!(*room.taps.borrow(), ["user target"]);
+}
+
+#[test]
+fn a_pin_of_a_right_to_left_name_reads_from_the_left() {
+	let mut message = written("rules", "سلام", None);
+	message["sender"]["displayName"] = json!("نيروو");
+	let mut room = with_pin(&message);
+	let shown = ["Pinned by Mod", "\u{200E}\u{2068}نيروو\u{2069} (cat): سلام"];
+	assert_eq!(room.screen.texts_in("pin"), shown);
+	room.screen.tap("Show the whole pinned message");
+	assert_eq!(room.screen.texts_in("pin"), shown);
+}

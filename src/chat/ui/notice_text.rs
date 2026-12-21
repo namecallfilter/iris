@@ -4,15 +4,17 @@ use super::super::message::{
 	ChatMessage, Chatter, ModerationAction, ModerationEvent, ModerationTarget, NoticeKind,
 	PrivateNotice, UserNotice,
 };
+use super::direction::isolated;
 
-/// The name that a chatter goes by, with their login if it isn't the same.
+/// The name that a chatter goes by in a text, with their login if it isn't the same.
 pub fn display_name(chatter: &Chatter) -> String {
 	if chatter.display_name.is_empty() {
 		chatter.login.clone()
 	} else if chatter.display_name.to_lowercase() == chatter.login {
 		chatter.display_name.clone()
 	} else {
-		format!("{} ({})", chatter.display_name, chatter.login)
+		let name = isolated(&chatter.display_name);
+		format!("{name} ({})", chatter.login)
 	}
 }
 
@@ -132,7 +134,8 @@ mod tests {
 		for (display_name, name) in [
 			("Some_One", "Some_One"),
 			("", "some_one"),
-			("누군가", "누군가 (some_one)"),
+			("누군가", "\u{2068}누군가\u{2069} (some_one)"),
+			("نيروو", "\u{2068}نيروو\u{2069} (some_one)"),
 		] {
 			let chatter = Chatter {
 				id: "1".to_owned(),

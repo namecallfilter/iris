@@ -1,5 +1,6 @@
 mod banners;
 mod composing;
+mod direction;
 mod emotes;
 mod mentions;
 mod notices;
@@ -8,6 +9,7 @@ pub mod room;
 mod room_modes;
 mod rules;
 mod screen;
+mod sheets;
 mod suggestions;
 mod syncing;
 mod third_party;

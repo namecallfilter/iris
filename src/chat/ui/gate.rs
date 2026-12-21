@@ -375,9 +375,12 @@ impl ChatGate {
 			.pane_title(title)
 			.child(
 				div()
+					.id("chat-gate")
 					.test_tag("chat-gate")
 					.flex()
 					.flex_col()
+					.min_h_0()
+					.overflow_y_scroll()
 					.gap(spacing::MD)
 					.px(spacing::XXL)
 					.pb(spacing::XXL)

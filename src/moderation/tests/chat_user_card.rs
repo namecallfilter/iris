@@ -443,3 +443,18 @@ fn another_account_does_not_have_the_blocks_of_the_last() {
 	server.aborted();
 	assert_eq!(phone.chat(), ["> First", "> Hi Ann", "> Second"]);
 }
+
+#[test]
+fn a_right_to_left_name_starts_at_the_left_beside_the_picture() {
+	let mut target = user("ann");
+	target["displayName"] = json!("نيروو");
+	target["createdAt"] = json!("2019-03-05T10:30:00Z");
+	target["displayBadges"] = json!([]);
+	let server = Server::script([Reply::data(
+		&json!({"targetUser": target, "channelViewer": null}),
+	)]);
+	let mut phone = Phone::signed_out(&server, Chat::new);
+	phone.until_says(CREATED);
+	assert!(phone.says("\u{200E}\u{2068}نيروو\u{2069}"));
+	assert!(phone.says("ن"), "the initial of the name is its picture");
+}

@@ -5,9 +5,10 @@ use gpui::android::{InlineImage, StyledTextExt};
 use gpui::{ElementId, HighlightStyle, InteractiveText, StyledText};
 
 use super::super::assets::AssetInfo;
+use super::direction::left_to_right_mark;
 use super::handlers::{AssetHandler, Handlers, TextHandler};
 
-/// A text with pictures, styles and parts that can be tapped.
+/// A text with pictures, styles and parts that can be tapped, which goes from left to right.
 #[derive(Default)]
 pub struct RichText {
 	text: String,
@@ -96,9 +97,13 @@ impl RichText {
 
 	/// The text, whose targets can be tapped if `handlers` has something for them.
 	pub fn into_element(self, id: impl Into<ElementId>, handlers: &Handlers) -> InteractiveText {
-		let text = StyledText::new(self.text)
-			.with_highlights(self.highlights)
-			.with_inline_images(self.images);
+		let mark = left_to_right_mark(&self.text);
+		let marked = |range: Range<usize>| range.start + mark.len()..range.end + mark.len();
+		let highlights = self.highlights.into_iter();
+		let images = self.images.into_iter();
+		let text = StyledText::new(format!("{mark}{}", self.text))
+			.with_highlights(highlights.map(|(range, style)| (marked(range), style)))
+			.with_inline_images(images.map(|(range, image)| (marked(range), image)));
 		let mut ranges = Vec::new();
 		let mut taps = Vec::new();
 		for (range, target) in self.targets {
@@ -113,7 +118,7 @@ impl RichText {
 					.map(|handler| Tap::Asset(Rc::clone(handler), asset)),
 			};
 			if let Some(tap) = tap {
-				ranges.push(range);
+				ranges.push(marked(range));
 				taps.push(tap);
 			}
 		}

@@ -17,6 +17,7 @@ use super::super::assets::{AssetInfo, BadgeImage, ChatAssets, ChatEmote, Provide
 use super::super::message::{
 	ChatMessage, Chatter, MessageBody, MessageKind, NoticeKind, PrivateNotice, Reply,
 };
+use super::direction::{isolated, left_to_right_mark};
 use super::handlers::Handlers;
 use super::name_color::name_color;
 use super::notice_text::{
@@ -206,7 +207,7 @@ impl MessageLook<'_> {
 	/// What takes the place of `message` if the user should not read it.
 	pub fn restriction(&self, message: &ChatMessage) -> Option<AnyElement> {
 		let moderation = message.moderation.as_ref()?;
-		let line = || self.footer(hidden_message(&sender_name(message), moderation.action));
+		let line = || self.footer(&hidden_message(&sender_name(message), moderation.action));
 		(!self.preferences.show_deleted_messages).then(line)
 	}
 
@@ -230,7 +231,7 @@ impl MessageLook<'_> {
 		let restriction = (self.preferences.show_moderation_notices)
 			.then(|| restriction(&sender_name(message), moderation.action))
 			.flatten();
-		let footer = restriction.map(|text| self.footer(text));
+		let footer = restriction.map(|text| self.footer(&text));
 		[faint.into_any_element()]
 			.into_iter()
 			.chain(footer)
@@ -446,19 +447,16 @@ impl MessageLook<'_> {
 					let known = chatter
 						.map(|known| (&known.chatter, known.color))
 						.or_else(|| parent.map(|parent| (parent, self.color_of(parent))));
-					if let Some((chatter, color)) = known {
-						self.push_name(text, label, chatter, color, &style);
-						continue;
-					}
-					let unknown = bold(style.text.clone());
-					// Only names in Latin letters are logins as well.
-					match name.is_ascii().then(|| name.to_ascii_lowercase()) {
-						Some(login) => text.push_target(label, unknown, Target::User(login)),
-						None => text.push_styled(label, unknown),
-					}
+					self.push_mention(text, name, known, &style);
 				}
 				TokenKind::Name { chatter } => {
-					self.push_name(text, label, &chatter.chatter, chatter.color, &style);
+					self.push_name(
+						text,
+						&isolated(label),
+						&chatter.chatter,
+						chatter.color,
+						&style,
+					);
 				}
 				TokenKind::Link { url } => {
 					let link = HighlightStyle {
@@ -551,7 +549,7 @@ impl MessageLook<'_> {
 		let time = (self.preferences.show_timestamps && message.body.text().is_empty())
 			.then(|| self.time(message));
 		let text = time.map_or_else(|| text.to_owned(), |time| format!("{time} {text}"));
-		let line = self.small(text).text_color(color).into_any_element();
+		let line = self.small(&text).text_color(color).into_any_element();
 		let Some(icon) = icon else {
 			return line;
 		};
@@ -562,20 +560,20 @@ impl MessageLook<'_> {
 	}
 
 	/// What keeps the sender of a message from chatting, under it.
-	fn footer(&self, text: String) -> AnyElement {
+	fn footer(&self, text: &str) -> AnyElement {
 		self.small(text)
 			.pt(px(2.))
 			.text_color(self.scheme.on_surface_variant)
 			.into_any_element()
 	}
 
-	/// `text` a little smaller than that of the messages.
-	fn small(&self, text: String) -> Div {
+	/// `text` a little smaller than that of the messages, and from left to right as they are.
+	fn small(&self, text: &str) -> Div {
 		let size = self.font_size() - 2.;
 		div()
 			.text_size(px(size))
 			.line_height(px(size * LINE_HEIGHT))
-			.child(text)
+			.child(format!("{}{text}", left_to_right_mark(text)))
 	}
 
 	/// `line` after `icon`, which says what it is about.
@@ -706,6 +704,25 @@ impl MessageLook<'_> {
 			|| tokens.iter().any(
 				|token| matches!(token.kind, TokenKind::Mention { name, .. } if viewer.is_named(name)),
 			)
+	}
+
+	/// Adds the mention of `name`, whose chatter and the color of theirs are `known` if the chat
+	/// knows them, as `style` writes names.
+	fn push_mention(
+		&self, text: &mut RichText, name: &str, known: Option<(&Chatter, Option<u32>)>,
+		style: &BodyStyle,
+	) {
+		let label = format!("@{}", isolated(name));
+		if let Some((chatter, color)) = known {
+			self.push_name(text, &label, chatter, color, style);
+			return;
+		}
+		let unknown = bold(style.text.clone());
+		// Only names in Latin letters are logins as well.
+		match name.is_ascii().then(|| name.to_ascii_lowercase()) {
+			Some(login) => text.push_target(&label, unknown, Target::User(login)),
+			None => text.push_styled(&label, unknown),
+		}
 	}
 
 	/// Adds `label`, which leads to `chatter`, whose own color is `color`, as `style` writes their
