@@ -148,11 +148,10 @@ fn the_broadcaster_is_in_their_color_before_they_write() {
 		})
 	});
 	room.receive("1", "hi channel");
-	let row = shown(&room.screen, "Bob: hi channel");
-	assert_eq!(styled_apart_from(row, "Bob"), [(
-		"channel".to_owned(),
-		name(Some(VIOLET))
-	)]);
+	room.screen.until(|screen| {
+		let row = shown(screen, "Bob: hi channel");
+		styled_apart_from(row, "Bob") == [("channel".to_owned(), name(Some(VIOLET)))]
+	});
 
 	let input = room.screen.app.find_tag("composer").unwrap();
 	room.screen.app.focus_changed(Some(input));
