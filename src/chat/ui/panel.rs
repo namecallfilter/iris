@@ -2,11 +2,16 @@ use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::android::{AccessibleElement, GestureElement, LiveRegion, LongPressEvent, Role};
+use gpui::android::{
+	AccessibleElement, Bound, DrivenElement, DrivenValue, GestureElement, LiveRegion,
+	LongPressEvent, Role,
+};
 use gpui::components::{IconButton, LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::{ARROW_DOWNWARD, MORE_VERT};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px};
+use gpui::{
+	AnyElement, App, Div, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px,
+};
 use tokio::sync::watch;
 
 use super::super::ChatStatus;
@@ -31,7 +36,9 @@ use super::timeline::{Timeline, shown_messages};
 use crate::api::TwitchClient;
 use crate::moderation::BlockedUsersSet;
 use crate::settings::PreferencesStore;
-use crate::ui::{EmptyMessage, Highlight, color_scheme, radius, spacing, typography};
+use crate::ui::{
+	EmptyMessage, FADE_HEIGHT, Highlight, color_scheme, header_fade, radius, spacing, typography,
+};
 
 /// A chat with everything around it: its messages, and where to write one if it is live. What is
 /// pinned or happens in it are [highlights](Self::highlights) for its owner to show above it.
@@ -44,6 +51,9 @@ pub struct ChatPanel {
 	open_options: Option<Handler>,
 	status: ChatStatus,
 	timeline: Timeline,
+	/// How far, in dp, the messages have scrolled up from where the first is at the top.
+	scrolled: Entity<DrivenValue>,
+	is_under_header: bool,
 	_updates: Task<()>,
 	_assets: Subscription,
 	_preferences: Subscription,
@@ -189,7 +199,9 @@ impl ChatPanel {
 			},
 			open_options: None,
 			status: ChatStatus::default(),
+			scrolled: cx.new(|cx| DrivenValue::list_offset(timeline.list(), cx)),
 			timeline,
+			is_under_header: false,
 			_updates: updates,
 		};
 		panel.refresh(cx);
@@ -273,6 +285,14 @@ impl ChatPanel {
 		{
 			live.video = video;
 			self.refresh(cx);
+		}
+	}
+
+	/// Says whether the messages scroll under a header, which they then fade out under.
+	pub fn set_under_header(&mut self, is_under_header: bool, cx: &mut Context<Self>) {
+		if self.is_under_header != is_under_header {
+			self.is_under_header = is_under_header;
+			cx.notify();
 		}
 	}
 
@@ -510,6 +530,19 @@ impl ChatPanel {
 			.into_any_element()
 	}
 
+	/// What the messages fade out behind, once the first of them is no longer whole in sight.
+	fn header_fade(&self, window: &Window, cx: &App) -> Option<Div> {
+		let shown = [(0., 0.), (FADE_HEIGHT.into(), 1.)];
+		self.is_under_header.then(|| {
+			header_fade(window, cx)
+				.test_tag("header-fade")
+				.absolute()
+				.top_0()
+				.left_0()
+				.bind(&self.scrolled, Bound::opacity(shown))
+		})
+	}
+
 	fn jump_pill(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
 		if !self.timeline.is_away() {
 			return None;
@@ -689,6 +722,7 @@ impl Render for ChatPanel {
 					.flex_1()
 					.min_h(px(0.))
 					.child(self.messages(cx))
+					.children(self.header_fade(window, cx))
 					.children(self.jump_pill(window, cx)),
 			)
 			.child(bottom)

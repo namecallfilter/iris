@@ -16,6 +16,8 @@ use super::{ListScroll, color_scheme};
 /// [out of sight](ListScroll::header), which is never more than its height, so one for one up to
 /// here.
 const TALLEST_HEADER: f32 = 10_000.;
+/// How far under a header the list that scrolls there fades out.
+pub const FADE_HEIGHT: Pixels = px(22.);
 
 /// A screen's list with the screen's header over it.
 ///
@@ -56,21 +58,11 @@ impl ParentElement for ScrollChrome {
 
 impl RenderOnce for ScrollChrome {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let scheme = color_scheme(window, cx);
-		let veil = Hsla::from(if is_dark(window, cx) {
-			rgb(0x08_080a)
-		} else {
-			scheme.background
-		});
+		let veil = veil(window, cx);
 		let scroll = self.scroll.read(cx);
 		let frame = scroll.header_frame();
 		let hidden = Bound::translate_y([(0., px(0.)), (TALLEST_HEADER, px(-TALLEST_HEADER))]);
 
-		let under_header = div().w_full().h(px(22.)).bg(linear_gradient(
-			180.,
-			linear_color_stop(veil, 0.),
-			linear_color_stop(veil.alpha(0.), 1.),
-		));
 		// A padding follows a frame only in an element that is absolutely positioned or in one, so
 		// what is under the header can start below it with `pt_frame`.
 		div()
@@ -89,7 +81,7 @@ impl RenderOnce for ScrollChrome {
 					div()
 						.bind(scroll.header(), hidden)
 						.child(div().bg(veil).track_frame(&frame).child(self.header))
-						.child(under_header),
+						.child(header_fade(window, cx)),
 				),
 			)
 			.child(over_top().safe_area_padding_at(Sides::TOP).bg(veil))
@@ -101,6 +93,28 @@ impl RenderOnce for ScrollChrome {
 #[must_use]
 pub fn header_room(scroll: &ListScroll, gap: Pixels) -> Div {
 	div().h_frame(scroll.header_frame().height() + gap)
+}
+
+/// The color of a header over a list, and of what it leaves under the status bar.
+#[must_use]
+pub fn veil(window: &Window, cx: &App) -> Hsla {
+	Hsla::from(if is_dark(window, cx) {
+		rgb(0x08_080a)
+	} else {
+		color_scheme(window, cx).background
+	})
+}
+
+/// What a list fades out behind as it scrolls under a header in the color of the [`veil`], as wide
+/// as its parent.
+#[must_use]
+pub fn header_fade(window: &Window, cx: &App) -> Div {
+	let veil = veil(window, cx);
+	div().w_full().h(FADE_HEIGHT).bg(linear_gradient(
+		180.,
+		linear_color_stop(veil, 0.),
+		linear_color_stop(veil.alpha(0.), 1.),
+	))
 }
 
 fn over_top() -> Div {

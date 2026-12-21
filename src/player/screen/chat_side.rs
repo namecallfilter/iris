@@ -228,8 +228,10 @@ impl ChatSide {
 			return;
 		}
 		self.playback = playback;
-		self.panel
-			.update(cx, |panel, cx| panel.set_video(playback.video, cx));
+		self.panel.update(cx, |panel, cx| {
+			panel.set_video(playback.video, cx);
+			panel.set_under_header(playback.video_option != VideoOption::ChatOnly, cx);
+		});
 		if matches!(self.sheet, Some(Sheet::Options(_))) {
 			cx.notify();
 		}
