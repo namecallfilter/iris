@@ -8,9 +8,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-gpui = { package = "gpui-android", version = "0.9.3", features = ["components", "material-symbols"] }
-gpui-android-video = "0.9.3"
-gpui-android-webview = "0.9.3"
+gpui = { package = "gpui-android", version = "0.9.4", features = ["components", "material-symbols"] }
+gpui-android-video = "0.9.4"
+gpui-android-webview = "0.9.4"
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = { version = "0.4", features = ["std"] }
@@ -35,9 +35,9 @@ uuid = { version = "1", features = ["v4"] }
 webpki-roots = "1"
 
 [dev-dependencies]
-gpui = { package = "gpui-android", version = "0.9.3", features = ["components", "material-symbols", "test-support"] }
-gpui-android-layout = "0.9.3"
-gpui-android-wire = "0.9.3"
+gpui = { package = "gpui-android", version = "0.9.4", features = ["components", "material-symbols", "test-support"] }
+gpui-android-layout = "0.9.4"
+gpui-android-wire = "0.9.4"
 tokio = { version = "1", features = ["test-util"] }
 
 [lints.clippy]
