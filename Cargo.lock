@@ -427,9 +427,9 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "gpui-android"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c197a9a9bc249a9b74b507d29a0c539d85938062854f2d79876b63fc0cd4a9f"
+checksum = "5cde9167da401d69674e74f57a38453dcf780ee03908568204ef44978ec036fc"
 dependencies = [
  "gpui-android-components",
  "gpui-android-core",
@@ -438,9 +438,9 @@ dependencies = [
 
 [[package]]
 name = "gpui-android-components"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8d5d7e074604b7d95709d6b5c21903be82c49fc95c24699b55a61e2e853734b"
+checksum = "d2b736e2e0b1910454a0bda44fd22d072083fa23acfc5f36e914eacf8497b8ce"
 dependencies = [
  "futures-channel",
  "gpui-android-core",
@@ -450,9 +450,9 @@ dependencies = [
 
 [[package]]
 name = "gpui-android-core"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5618b7ce3fb4bf9f7f5a80325ef54c3e0ab9dcc2e32144dd036f8c513fe2c3f2"
+checksum = "41a81c23ba1d9ecc31eaf8a8478db7459dfe8281bb387089e722de0ae00b8cc9"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -486,9 +486,9 @@ dependencies = [
 
 [[package]]
 name = "gpui-android-layout"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e3345d04718f08306deb1a7ff1aa68bed47d3ccba0d432709031a421fe145e6"
+checksum = "189ce76139812ed35d5d561e77f29abcb7fd4e71f0cd9620e80ad3ef7c64282c"
 dependencies = [
  "gpui-android-wire",
  "taffy",
@@ -497,24 +497,24 @@ dependencies = [
 
 [[package]]
 name = "gpui-android-macros"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5be7a002bf74846cc97e5b60b90149c17503865ff4ffe9c80c5fe5a855f91f2a"
+checksum = "f64693a3a66157daf0d6dbc6324f748a23d011c920677e31a7486767d6fd3c5b"
 
 [[package]]
 name = "gpui-android-material-symbols"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "761ebda287349f29747abcc32c4f4db751b559f5f5142468dc013de566ba6ab5"
+checksum = "fd8ff6d68a9e43d853dfa619fe60162afbe329f33ed842c820d530ba074f6d86"
 dependencies = [
  "gpui-android-core",
 ]
 
 [[package]]
 name = "gpui-android-video"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f48796694c2159068016ec9070863b25199a93671c79d56ebd5e1f39489c88e5"
+checksum = "73e5bd6e0821311239752848e4dfce81fc4630140fe5d20abf2aec06f2484050"
 dependencies = [
  "gpui-android-core",
  "serde",
@@ -523,9 +523,9 @@ dependencies = [
 
 [[package]]
 name = "gpui-android-webview"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d934e8f6aa651641c5cccaacd8a4acd40ede5fb6a88e5dcfe3944fb2c0a1cca"
+checksum = "56d90f8ab197a41cbf7160960573cf8a02d76ed82c6c24505655d398d9609aae"
 dependencies = [
  "gpui-android-core",
  "serde",
@@ -534,9 +534,9 @@ dependencies = [
 
 [[package]]
 name = "gpui-android-wire"
-version = "0.9.1"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d19408326cffe19cf119d0ec49491cde0153114c834b71aa46bd32d33c18d9fc"
+checksum = "feb3a75d4bf5b93ba1f402966dd53693312ca448331952c2820b8ff0625f52ab"
 
 [[package]]
 name = "gpui-macros"

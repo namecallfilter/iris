@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use gpui::android::{
 	Accessibility, AccessibleElement, ImageCachePolicy, RippleElement, Role, TouchTargetElement,
 };
-use gpui::components::{RichTooltip, TooltipBox, TooltipState, TypeStyleExt};
+use gpui::components::{RichTooltip, TooltipBox, TypeStyleExt};
 use gpui::prelude::*;
 use gpui::{
 	App, Div, ElementId, Hsla, Pixels, SharedString, Stateful, Window, black, div, px, relative,
@@ -17,7 +17,9 @@ use gpui::{
 use super::StreamChannel;
 use crate::ui::remote_image::{placeholder_background, remote_image, sized_url};
 use crate::ui::viewers::{compact_count, live_dot};
-use crate::ui::{AvatarRing, Skeleton, color_scheme, radius, spacing, typography, verified_icon};
+use crate::ui::{
+	AvatarRing, Skeleton, color_scheme, radius, spacing, title_tooltip, typography, verified_icon,
+};
 
 const AVATAR: Pixels = px(28.);
 const VERIFIED: Pixels = px(14.);
@@ -222,9 +224,7 @@ fn title(
 	};
 	// A key alone would share the state with the other cards that the view shows.
 	let tooltip = window.with_id(channel.id.clone(), |window| {
-		window.use_keyed_state("title", cx, |_, _| {
-			TooltipState::new(/* persistent= */ false)
-		})
+		window.use_keyed_state("title", cx, |_, _| title_tooltip())
 	});
 	TooltipBox::new(&tooltip, RichTooltip::new().child(title))
 		.max_w_full()

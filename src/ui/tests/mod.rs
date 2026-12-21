@@ -4,7 +4,7 @@ pub(crate) mod screen;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::task::{Poll, Waker};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use std::{convert, future};
 
 use gpui::android::{Environment, ImageLoad, NodeId, Role};
@@ -21,7 +21,8 @@ use self::screen::{Screen, phone_screen};
 use super::{
 	AvatarRing, BrowseCategory, CategoryCard, CategoryCardSkeleton, ErrorBanner, ListScroll,
 	LoadState, PageHeader, PullToRefresh, ScrollChrome, SectionBody, SectionHeader, StreamCard,
-	StreamCardSkeleton, StreamChannel, StreamSort, StreamSortSelector, header_room, refreshable,
+	StreamCardSkeleton, StreamChannel, StreamSort, StreamSortSelector, TITLE_TOOLTIP_STAYS,
+	header_room, refreshable,
 };
 
 const PICTURE: &str = "https://cdn/ann.png";
@@ -325,10 +326,15 @@ fn holding_a_stream_s_title_shows_it_whole_for_a_moment_or_until_another_is_held
 			assert_eq!(screen.misfits(&phone), [] as [String; 0], "{font_scale}x");
 		}
 
+		let held = Instant::now();
 		screen.long_press(other);
 		assert_eq!(shown(&screen, title), 1, "one title shows whole at a time");
 		assert_eq!(shown(&screen, other), 2);
 		screen.until(|screen| shown(screen, other) == 1);
+		assert!(
+			held.elapsed() >= TITLE_TOOLTIP_STAYS,
+			"the title stays long enough to read"
+		);
 		assert!(log.borrow().is_empty(), "holding a title opens nothing");
 	}
 }

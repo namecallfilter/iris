@@ -108,7 +108,9 @@ pub(super) fn feed_list<L: Listing>(
 				.child(with_retry(body, "retry-next", &state, is_loading, retry))
 				.into_any_element()
 		} else {
-			item(shown.item(index - 1))
+			shown
+				.item(index - 1)
+				.map_or_else(|| div().into_any_element(), &item)
 		}
 	});
 	list.lanes(L::LANES)

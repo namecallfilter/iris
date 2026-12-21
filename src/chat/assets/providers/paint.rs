@@ -37,8 +37,8 @@ enum Fill {
 impl Paint {
 	/// `name` filled with the paint, which plays if it is animated and `animates`, and casting its
 	/// shadows. A gradient gives the name the color of its first stop that can be seen as well,
-	/// which a text that draws no paint, such as a text input, fills it with. A name that the paint doesn't fill keeps
-	/// its color.
+	/// which a text that draws no paint fills it with. A name that the paint doesn't fill keeps its
+	/// color.
 	pub fn style(&self, name: HighlightStyle, animates: bool) -> HighlightStyle {
 		let mut style = HighlightStyle {
 			shadows: self.shadows.clone(),

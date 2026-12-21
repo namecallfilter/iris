@@ -30,7 +30,9 @@ use super::watching::{Show, Watching};
 use crate::player::hls::QualitySelection;
 use crate::player::{PlayerController, PlayerState};
 use crate::settings::PreferencesStore;
-use crate::ui::{AvatarRing, color_scheme, grouped, live_dot, radius, spacing, typography};
+use crate::ui::{
+	AvatarRing, color_scheme, grouped, live_dot, radius, spacing, title_tooltip, typography,
+};
 
 /// How long the controls stay after the user last used them, while the program plays.
 pub(super) const CONTROLS_STAY: Duration = Duration::from_secs(3);
@@ -90,7 +92,7 @@ impl Overlay {
 		seek_bar: Option<Entity<SeekBar>>, preferences: Entity<PreferencesStore>,
 		window: &mut Window, cx: &mut Context<Self>,
 	) -> Self {
-		let title_tooltip = cx.new(|_| TooltipState::new(/* persistent= */ false));
+		let title_tooltip = cx.new(|_| title_tooltip());
 		let mut subscriptions = vec![
 			cx.observe_in(&player, window, |this, player, window, cx| {
 				this.player_changed(&player, window, cx);
