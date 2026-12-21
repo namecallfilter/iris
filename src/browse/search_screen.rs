@@ -40,6 +40,10 @@ pub struct SearchScreen {
 	input: Entity<TextInputState>,
 	/// What the results are of, which is blank if there are none to show.
 	query: SharedString,
+	/// The recent search that is there only because its results loaded, if the user still types the
+	/// same search. The next query of that search takes its place. A query that begins with another
+	/// letter is another search.
+	draft: Option<SharedString>,
 	channels: Channels,
 	categories: Entity<Feed<CategorySearch>>,
 	/// Hears of what the user types, from when the screen is first shown.
@@ -61,7 +65,8 @@ impl fmt::Debug for SearchScreen {
 
 impl SearchScreen {
 	/// The screen with an empty query. It offers the recent searches that `preferences` has, and
-	/// adds each query there that the user submits or opens a result of.
+	/// adds each query there whose channels have loaded, or that the user submits or opens a result
+	/// of.
 	pub fn new(
 		client: TwitchClient, preferences: Entity<PreferencesStore>, callbacks: BrowseCallbacks,
 		cx: &mut Context<Self>,
@@ -69,7 +74,7 @@ impl SearchScreen {
 		let this = cx.weak_entity();
 		let callbacks = callbacks.after(move |cx| {
 			// A tap comes from the screen, so it is there.
-			let _ = this.update(cx, |this, cx| this.remember_query(cx));
+			let _ = this.update(cx, Self::remember_query);
 		});
 		let categories = cx.new(|cx| Feed::new(client.clone(), CategorySearch::default(), cx));
 		Self {
@@ -78,6 +83,7 @@ impl SearchScreen {
 			callbacks,
 			input: cx.new(TextInputState::new),
 			query: SharedString::default(),
+			draft: None,
 			channels: Channels::Found(Rc::default()),
 			categories,
 			typed: None,
@@ -89,6 +95,9 @@ impl SearchScreen {
 		let query = SharedString::new(self.input.read(cx).text().trim());
 		if query == self.query {
 			return;
+		}
+		if query.chars().next() != self.query.chars().next() {
+			self.draft = None;
 		}
 		self.query = query.clone();
 		let is_blank = query.is_empty();
@@ -128,6 +137,9 @@ impl SearchScreen {
 			};
 			// The request is aborted when the screen goes, so the screen is there.
 			let _ = this.update(cx, |this, cx| {
+				if matches!(channels, Channels::Found(_)) {
+					this.remember_draft(cx);
+				}
 				this.channels = channels;
 				cx.notify();
 			});
@@ -136,24 +148,35 @@ impl SearchScreen {
 		cx.notify();
 	}
 
-	fn remember_query(&self, cx: &mut Context<Self>) {
+	/// Adds the query to the recent searches, in place of the draft.
+	fn remember_query(&mut self, cx: &mut Context<Self>) {
+		let draft = self.draft.take();
 		self.preferences.update(cx, |preferences, cx| {
-			preferences.update(|kept| kept.recent_searches.add(&self.query), cx);
+			preferences.update(
+				|kept| {
+					if let Some(draft) = draft {
+						kept.recent_searches.remove(&draft);
+					}
+					kept.recent_searches.add(&self.query);
+				},
+				cx,
+			);
 		});
+	}
+
+	/// Adds the query to the recent searches as the draft, unless it was there before this search.
+	fn remember_draft(&mut self, cx: &mut Context<Self>) {
+		let query = self.query.clone();
+		let recent = &self.preferences.read(cx).preferences().recent_searches;
+		let is_draft = self.draft.as_ref() == Some(&query) || !recent.contains(&query);
+		self.remember_query(cx);
+		self.draft = is_draft.then_some(query);
 	}
 
 	/// Takes `query` out of the recent searches.
 	fn forget_query(&self, query: &str, cx: &mut Context<Self>) {
 		self.preferences.update(cx, |preferences, cx| {
-			preferences.update(
-				|kept| {
-					let queries = kept.recent_searches.queries().iter();
-					let left: Vec<String> =
-						queries.filter(|other| *other != query).cloned().collect();
-					kept.recent_searches = SearchHistory::from(left);
-				},
-				cx,
-			);
+			preferences.update(|kept| kept.recent_searches.remove(query), cx);
 		});
 		cx.notify();
 	}
