@@ -14,6 +14,7 @@ mod bonus_button;
 mod controller;
 mod format;
 mod milestones;
+mod outcomes;
 mod parts;
 mod poll_card;
 mod polls;

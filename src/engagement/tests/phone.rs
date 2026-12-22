@@ -69,7 +69,7 @@ impl Phone {
 			|_| shown,
 			move |views, window, cx| {
 				let views = views.get_or_init(|| Views::new(used.clone(), window, cx));
-				let poll = views.poll.update(cx, |card, cx| card.highlight(window, cx));
+				let poll = views.poll.update(cx, |card, cx| card.highlight(cx));
 				let prediction = (views.prediction).update(cx, |card, cx| card.highlight(cx));
 				let milestone = (views.milestone).update(cx, |card, cx| card.highlight(window, cx));
 				let cards = [poll, prediction, milestone].into_iter().flatten();
@@ -204,6 +204,18 @@ impl Phone {
 
 	pub fn shows(&self, text: &str) -> bool {
 		self.screen.has(|view| view.text == text)
+	}
+
+	/// Whether a text shown has `part` in it.
+	pub fn mentions(&self, part: &str) -> bool {
+		self.screen.has(|view| view.text.contains(part))
+	}
+
+	/// How the choice or the outcome `title` stands, as a screen reader says it.
+	pub fn state(&self, title: &str) -> &str {
+		let option = |view: &View| view.label == title && !view.state.is_empty();
+		let option = self.screen.only(option);
+		&self.screen.view(option).state
 	}
 
 	/// Whether the button that says `text` takes taps.

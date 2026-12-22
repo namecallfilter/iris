@@ -4,10 +4,11 @@ use gpui::{Context, Entity, Subscription, Window, div};
 use jiff::Timestamp;
 
 use super::EngagementController;
-use super::parts::ErrorText;
+use super::outcomes::{outcomes, status, total_points};
+use super::parts::{Contender, ContenderRow, ErrorText, Split, contender_rows};
 use super::predictions::{Phase, phase, time_frame};
-use super::wager_form::{WagerForm, outcome_rows, status};
-use crate::ui::{Highlight, HighlightCard, spacing};
+use super::wager_form::WagerForm;
+use crate::ui::{Highlight, HighlightCard, compact_count, grouped, spacing};
 
 /// The prediction of the channel, whose card in the deck above the chat opens the sheet in which the
 /// user can spend points on it, which is what the view shows. The card shows the result for a while
@@ -77,17 +78,28 @@ impl PredictionCard {
 		} else {
 			Button::tonal("open", "See details")
 		};
-		let body = (!is_minimized).then(|| {
+		let outcomes = outcomes(prediction, now);
+		let body = |outcomes: Vec<Contender>| {
+			let rows = outcomes.into_iter().enumerate();
+			let rows = rows.map(|(at, contender)| ContenderRow {
+				id: ("outcome", at).into(),
+				detail: format!("{} points", grouped(contender.amount)).into(),
+				contender,
+				is_selected: false,
+				on_click: None,
+			});
 			div()
 				.flex()
 				.flex_col()
 				.gap(spacing::SM)
-				.children(outcome_rows(prediction, now))
+				.child(contender_rows(rows))
 				.children(predictions.error().cloned().map(ErrorText))
-		});
+		};
 		let verb = if is_minimized { "Expand" } else { "Minimize" };
 		let minimized = (!is_minimized).then(|| prediction.id.clone());
 		let (opened, closed) = (prediction.id.clone(), prediction.id.clone());
+		let status = status(prediction, now);
+		let points = compact_count(total_points(prediction));
 		let card = HighlightCard::new("prediction", prediction.title.clone())
 			.action(open.on_click(cx.listener(move |this, _, _, cx| this.open(opened.clone(), cx))))
 			.on_toggle(
@@ -105,8 +117,9 @@ impl PredictionCard {
 					});
 				}),
 			)
-			.status(status(prediction, now))
-			.when_some(body, HighlightCard::body)
+			.status(format!("{status} · {points} points"))
+			.summary(Split(outcomes.clone()))
+			.when(!is_minimized, |card| card.body(body(outcomes)))
 			.when(is_open, |card| card.time(time_frame(prediction).range()));
 		// A result is news of its own, which comes to the front of the deck.
 		let ended_at = prediction.ended_at.filter(|_| phase.is_over());

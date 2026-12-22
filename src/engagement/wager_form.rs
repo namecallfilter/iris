@@ -1,14 +1,14 @@
 use gpui::android::{AccessibleElement, InputType, Role, TextInputState};
 use gpui::components::{Button, TextField, Theme, TypeStyleExt};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Empty, Entity, ReadGlobal, Rgba, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, Empty, Entity, ReadGlobal, SharedString, Window, div};
 use jiff::Timestamp;
 
 use super::EngagementController;
-use super::format::{percent, return_ratio};
-use super::parts::{ErrorText, Note, OptionRow, action};
-use super::predictions::{Phase, Predictions, Wagering, can_choose, phase, time_frame};
-use crate::api::{Prediction, PredictionOutcome};
+use super::outcomes::{OutcomeTile, facts, outcome_tiles, outcomes, status};
+use super::parts::{ErrorText, Note, action};
+use super::predictions::{Phase, Predictions, Wagering, can_choose, phase};
+use crate::api::Prediction;
 use crate::ui::{grouped, spacing};
 
 const TERMS_URL: &str = "https://www.twitch.tv/p/legal/predictions-terms-and-conditions/";
@@ -110,14 +110,14 @@ impl WagerForm {
 							.input_type(InputType::Number)
 							.w_full(),
 					)
-					.child(div().flex().justify_end().child(wager(label, points)))
+					.child(wager(label, points).w_full())
 			}
 			Wagering::WithoutPoints => controls
 				.child(Note(
 					"Points cannot be spent on predictions in your region, but you can still predict."
 						.into(),
 				))
-				.child(div().flex().justify_end().child(wager("Predict without points".into(), Some(0)))),
+				.child(wager("Predict without points".into(), Some(0)).w_full()),
 			Wagering::Unavailable(_) if is_waiting => controls.child(Note("Predicting…".into())),
 			Wagering::Unavailable(why) => controls.child(Note(why.into())),
 		}
@@ -144,28 +144,35 @@ impl Render for WagerForm {
 			return Empty.into_any_element();
 		};
 		let typography = &Theme::global(cx).typography;
-		let total = total_points(prediction);
 		let can_wager = matches!(
 			predictions.wagering(&prediction.id, now),
 			Wagering::Points { .. } | Wagering::WithoutPoints
 		) && !predictions.is_waiting();
 		let placed = prediction.own.as_ref().and_then(|own| own.placed.as_ref());
-		let rows =
-			outcome_rows(prediction, now)
-				.zip(&prediction.outcomes)
-				.map(|(mut row, outcome)| {
-					let id = outcome.id.clone();
-					row.detail = detail(outcome, total);
-					row.is_selected = can_wager && self.selected(prediction) == Some(&outcome.id);
-					if can_wager && can_choose(placed, &outcome.id) {
-						row.on_click = Some(Box::new(cx.listener(move |this, _, _, cx| {
+		let tiles = outcomes(prediction, now)
+			.into_iter()
+			.zip(&prediction.outcomes)
+			.enumerate()
+			.map(|(at, (contender, outcome))| {
+				let id = outcome.id.clone();
+				OutcomeTile {
+					id: ("outcome", at).into(),
+					contender,
+					facts: facts(prediction, outcome),
+					is_selected: can_wager && self.selected(prediction) == Some(&outcome.id),
+					on_click: (can_wager && can_choose(placed, &outcome.id)).then(|| {
+						Box::new(cx.listener(move |this, _, _, cx| {
 							this.selected = Some(id.clone());
 							cx.notify();
-						})));
-					}
-					row
-				});
-		let balance = predictions.balance();
+						})) as _
+					}),
+				}
+			});
+		let status = status(prediction, now);
+		let status = match predictions.balance() {
+			Some(balance) => format!("{status} · You have {} points", grouped(balance)).into(),
+			None => status,
+		};
 		div()
 			.id("wager")
 			.min_h_0()
@@ -181,97 +188,16 @@ impl Render for WagerForm {
 					.accessibility(|title| title.role(Role::Heading))
 					.child(prediction.title.clone()),
 			)
-			.child(Note(status(prediction, now)))
-			.children(rows)
+			.child(Note(status))
+			.child(outcome_tiles(tiles))
 			.children(
 				own_prediction(prediction, now)
 					.map(|own| div().type_style(typography.body_medium).child(own)),
 			)
-			.children(balance.map(|balance| {
-				Note(format!("You have {} Channel Points.", grouped(balance)).into())
-			}))
 			.children(predictions.error().cloned().map(ErrorText))
 			.child(self.controls(predictions, prediction, now, cx))
 			.into_any_element()
 	}
-}
-
-/// The outcomes of `prediction`, which the user can only look at.
-pub(super) fn outcome_rows(
-	prediction: &Prediction, now: Timestamp,
-) -> impl Iterator<Item = OptionRow> {
-	let total = total_points(prediction);
-	let placed = prediction.own.as_ref().and_then(|own| own.placed.as_ref());
-	let own = placed.and_then(|placed| placed.outcome_id.as_ref());
-	let is_resolved = phase(prediction, now) == Phase::Resolved;
-	let winner = (prediction.winning_outcome_id.as_ref()).filter(|_| is_resolved);
-	prediction
-		.outcomes
-		.iter()
-		.enumerate()
-		.map(move |(at, outcome)| OptionRow {
-			id: ("outcome", at).into(),
-			title: outcome.title.clone().into(),
-			percent: percent(outcome.total_points, total),
-			detail: format!("{} points", grouped(outcome.total_points)).into(),
-			color: outcome_color(&outcome.color).into(),
-			number: Some(at + 1),
-			is_own: own == Some(&outcome.id),
-			has_won: winner == Some(&outcome.id),
-			is_selected: false,
-			on_click: None,
-		})
-}
-
-/// Says how `prediction` stands.
-pub(super) fn status(prediction: &Prediction, now: Timestamp) -> SharedString {
-	match phase(prediction, now) {
-		Phase::Open => time_frame(prediction).countdown(now),
-		Phase::Locked => "Closed, waiting for the result".into(),
-		Phase::Canceled => "Canceled, all points are returned".into(),
-		Phase::Resolved => {
-			let mut outcomes = prediction.outcomes.iter();
-			let winner = prediction.winning_outcome_id.as_ref();
-			match outcomes.find(|outcome| Some(&outcome.id) == winner) {
-				Some(winner) => format!("Winner: {}", winner.title).into(),
-				None => "Ended".into(),
-			}
-		}
-	}
-}
-
-/// The color that Twitch gives to an outcome that it calls `color`.
-fn outcome_color(color: &str) -> Rgba {
-	match color {
-		"PINK" => rgb(0xe4_6b_d4),
-		_ => rgb(0x55_af_ff),
-	}
-}
-
-/// The points spent on all outcomes of `prediction`.
-fn total_points(prediction: &Prediction) -> u64 {
-	let points = prediction
-		.outcomes
-		.iter()
-		.map(|outcome| outcome.total_points);
-	points.fold(0, u64::saturating_add)
-}
-
-/// Says how many are for `outcome` with how much of the `total`, and what it pays.
-fn detail(outcome: &PredictionOutcome, total: u64) -> SharedString {
-	let people = match outcome.total_users {
-		1 => "1 person".to_owned(),
-		users => format!("{} people", grouped(users)),
-	};
-	let points = grouped(outcome.total_points);
-	let ratio = return_ratio(outcome.total_points, total);
-	let top = outcome.top_predictors.iter().max_by_key(|top| top.points);
-	let top = top.and_then(|top| {
-		let name = top.name.as_ref()?;
-		Some(format!(" · Top: {name} with {}", grouped(top.points)))
-	});
-	let top = top.unwrap_or_default();
-	format!("{points} points · {people} · Pays {ratio}{top}").into()
 }
 
 /// Says what the user predicted and what came of it.
