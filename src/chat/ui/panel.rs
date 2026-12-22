@@ -10,7 +10,8 @@ use gpui::components::{IconButton, LoadingIndicator, TypeStyleExt};
 use gpui::material_symbols::{ARROW_DOWNWARD, MORE_VERT};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Div, Entity, ListScrollEvent, Subscription, Task, Window, div, list, px,
+	AnyElement, App, Div, Entity, ListScrollEvent, Pixels, Subscription, Task, Window, div, list,
+	px,
 };
 use tokio::sync::watch;
 
@@ -43,6 +44,9 @@ use crate::ui::{
 /// How many lines of its messages the chat keeps in sight, whatever is above it: a few, of which
 /// one is cut to show that there are more.
 const LEAST_LINES: f32 = 2.5;
+/// How tall the pill that jumps to the latest message is, and at least the messages that it is
+/// over.
+const PILL_HEIGHT: Pixels = px(48.);
 
 /// A chat with everything around it: its messages, and where to write one if it is live. What is
 /// pinned or happens in it are [highlights](Self::highlights) for its owner to show above it.
@@ -529,6 +533,7 @@ impl ChatPanel {
 			.size_full()
 			.items_center()
 			.justify_center()
+			.overflow_hidden()
 			.px(spacing::LG)
 			.child(content)
 			.into_any_element()
@@ -567,7 +572,7 @@ impl ChatPanel {
 			.flex()
 			.items_center()
 			.gap(spacing::SM)
-			.min_h(px(48.))
+			.min_h(PILL_HEIGHT)
 			.px(spacing::LG)
 			.rounded(radius::PILL)
 			.bg(scheme.primary_container)
@@ -579,12 +584,16 @@ impl ChatPanel {
 			.on_click(cx.listener(|panel, _, _, _| panel.timeline.jump_to_latest()));
 		let place = div()
 			.absolute()
-			.bottom(spacing::SM)
+			.bottom_0()
 			.left_0()
 			.right_0()
+			.max_h_full()
 			.flex()
-			.justify_center();
-		Some(place.child(pill).into_any_element())
+			.flex_col()
+			.items_center()
+			.child(pill)
+			.child(div().h(spacing::SM));
+		Some(place.into_any_element())
 	}
 
 	fn reconnecting_line(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -698,6 +707,7 @@ fn follow<S: 'static>(mut state: watch::Receiver<S>, cx: &Context<ChatPanel>) ->
 
 impl Render for ChatPanel {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let lines = self.look.message_look(window, cx).line_height() * LEAST_LINES;
 		let scheme = color_scheme(window, cx);
 		let (bottom, thread) = match &self.source {
 			Source::Live(live) => (
@@ -717,7 +727,7 @@ impl Render for ChatPanel {
 				div()
 					.test_tag("messages")
 					.relative()
-					.h(self.look.message_look(window, cx).line_height() * LEAST_LINES)
+					.h(lines.max(PILL_HEIGHT))
 					.flex_grow(1.)
 					.min_h(px(0.))
 					.child(self.messages(cx))
