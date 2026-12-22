@@ -368,6 +368,26 @@ fn holding_a_stream_s_title_shows_it_whole_for_a_moment_or_until_another_is_held
 }
 
 #[test]
+fn a_tap_elsewhere_closes_the_whole_title_and_still_does_what_it_lands_on() {
+	let log = Log::default();
+	let mut screen = Screen::new({
+		let log = Rc::clone(&log);
+		move |_, _| card(channel(), &log)
+	});
+	screen.long_press("Cooking with fire");
+	let tooltip = screen.only(|view| view.kind == Some(NodeKind::Overlay));
+	assert!(
+		!screen.view(tooltip).is(PropId::OverlayModal),
+		"a modal tooltip takes the tap"
+	);
+
+	screen.app.click_outside(tooltip);
+	screen.tap("Food");
+	assert!(!screen.has(|view| view.kind == Some(NodeKind::Overlay)));
+	assert_eq!(*log.borrow(), ["category ann_lee"]);
+}
+
+#[test]
 fn a_category_card_opens_its_category() {
 	let opened = Rc::new(Cell::new(0));
 	let mut screen = Screen::new({

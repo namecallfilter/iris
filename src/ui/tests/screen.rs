@@ -230,6 +230,9 @@ impl View {
 			PropChange::Set(Prop::AccessibilityHidden(hidden)) => {
 				self.turn(PropId::AccessibilityHidden, hidden);
 			}
+			PropChange::Set(Prop::OverlayModal(modal)) => {
+				self.turn(PropId::OverlayModal, modal);
+			}
 			PropChange::Set(Prop::LiveRegion(region)) => {
 				self.turn(PropId::LiveRegion, region == LiveRegion::Polite);
 			}
