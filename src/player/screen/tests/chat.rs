@@ -260,7 +260,7 @@ fn another_account_watches_the_video_again_from_where_it_was() {
 }
 
 /// Has Bob write `text` in the chat.
-fn bob_says(irc: &mut MockSocket, id: &str, text: &str) {
+pub(super) fn bob_says(irc: &mut MockSocket, id: &str, text: &str) {
 	let line = format!(
 		"@id={id};user-id=5;display-name=Bob;tmi-sent-ts=1000 :bob!b@b PRIVMSG #channel :{text}\r\n"
 	);

@@ -12,7 +12,7 @@ use gpui::components::{
 use gpui::material_symbols::{CLOSE, EXPAND_LESS, EXPAND_MORE};
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, ClickEvent, Div, ElementId, Pixels, ReadGlobal, SharedString, Stateful,
+	AnyElement, App, ClickEvent, Div, ElementId, Pixels, ReadGlobal, Rgba, SharedString, Stateful,
 	Window, div, px,
 };
 use jiff::Timestamp;
@@ -144,6 +144,11 @@ impl HighlightCard {
 		self
 	}
 
+	/// The color of every card.
+	pub(super) fn color(window: &Window, cx: &App) -> Rgba {
+		color_scheme(window, cx).surface_container
+	}
+
 	/// The card as a spread deck shows it, with `id`: collapsed and without its buttons.
 	pub(super) fn at_a_glance(self, id: SharedString, window: &Window, cx: &App) -> Stateful<Div> {
 		let card = Self {
@@ -246,7 +251,7 @@ impl HighlightCard {
 			.pt(spacing::SM)
 			.pb(spacing::MD)
 			.rounded(radius::LG)
-			.bg(scheme.surface_container)
+			.bg(Self::color(window, cx))
 			.text_color(scheme.on_surface)
 			.child(content)
 			.children(time_left)

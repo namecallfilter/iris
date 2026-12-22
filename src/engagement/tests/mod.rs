@@ -75,6 +75,11 @@ const PREDICTION: PredictionFixture = PredictionFixture {
 	status: "ACTIVE",
 };
 
+/// A prediction with the outcomes Yes and No.
+pub(crate) fn prediction() -> Value {
+	PREDICTION.data()
+}
+
 impl PredictionFixture {
 	fn data(self) -> Value {
 		let now = Timestamp::now();

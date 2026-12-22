@@ -4,9 +4,7 @@ use std::time::Duration;
 use gpui::android::{AccessibleElement, AppExt, ToastDuration};
 use gpui::components::SheetState;
 use gpui::prelude::*;
-use gpui::{
-	App, Div, Entity, EventEmitter, Result, SharedString, Stateful, Task, Window, div, relative,
-};
+use gpui::{App, Div, Entity, EventEmitter, Result, SharedString, Task, Window, div};
 use tokio::sync::watch;
 
 use super::chat_options::{ChatOption, ChatOptions, LiveOptions, VideoOption, chat_options_sheet};
@@ -153,7 +151,7 @@ impl ChatSide {
 			prediction: cx.new(|cx| PredictionCard::new(engagement.clone(), cx)),
 			milestone: cx.new(|_| MilestoneShareBanner::new(engagement.clone())),
 			bonus: cx.new(|_| ChannelPointsBonusButton::new(engagement.clone())),
-			deck: cx.new(|_| DeckState::default()),
+			deck: cx.new(DeckState::new),
 		};
 		Self::new(chats, shown, Chat::Live { chat, engagement }, panel)
 	}
@@ -384,8 +382,8 @@ impl ChatSide {
 	}
 
 	/// What stands out in a live channel: the bonus to claim and the deck of what happens and what
-	/// the viewers can take part in, which scrolls rather than leaving no room for the chat.
-	fn highlights(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+	/// the viewers can take part in, which scrolls where the chat leaves it too little room.
+	fn highlights(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
 		let Chat::Live { engagement, .. } = &self.chat else {
 			return None;
 		};
@@ -404,13 +402,10 @@ impl ChatSide {
 				.update(cx, |card, cx| card.highlight(window, cx)),
 		);
 		let highlights = div()
-			.id("engagement")
 			.flex()
 			.flex_col()
-			.flex_none()
-			.max_h(relative(0.5))
 			.px(spacing::SM)
-			.overflow_y_scroll()
+			.overflow_hidden()
 			.child(engagement.bonus.clone())
 			.child(HighlightDeck::new(&engagement.deck, highlights))
 			.child(engagement.prediction.clone());
@@ -460,7 +455,13 @@ impl Render for ChatSide {
 			.bg(scheme.background)
 			.text_color(scheme.on_background)
 			.children(self.highlights(window, cx))
-			.child(div().flex_1().min_h_0().child(self.panel.clone()))
+			.child(
+				div()
+					.flex_grow(1.)
+					.flex_shrink_0()
+					.max_h_full()
+					.child(self.panel.clone()),
+			)
 			.children(sheet)
 			.children(self.asset.clone())
 	}
