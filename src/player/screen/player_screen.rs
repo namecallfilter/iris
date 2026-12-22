@@ -649,7 +649,9 @@ impl PlayerScreen {
 				.child(headphones);
 			art.bind(pull, Bound::opacity([(0., 0.), (1., 1.)]))
 		});
-		let over = if is_in_bar {
+		let over = if self.is_expanded {
+			way_or_none.hides(controls(watched), pull)
+		} else {
 			let expand = cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx));
 			div()
 				.id("expand-video")
@@ -657,8 +659,6 @@ impl PlayerScreen {
 				.inset_0()
 				.accessibility(|video| video.label("Video").click_label("Expand player"))
 				.on_click(expand)
-		} else {
-			way_or_none.hides(controls(watched), pull)
 		};
 		let video = way_or_none.shrinks(video.children(art).child(over), pull);
 		let frame = upright_video(window);
@@ -675,21 +675,19 @@ impl PlayerScreen {
 			.pt(frame.bottom())
 			.when(is_in_bar && way.is_none(), Styled::invisible)
 			.child(below)
-			.children(self.bar(watched, is_in_bar, window, cx))
+			.children(self.bar(watched, window, cx))
 			.child(way_or_none.moves(place, pull))
 	}
 
-	/// The bar in the room that the parent leaves for it, which does nothing until the player
-	/// `is_in_bar`.
-	fn bar(
-		&self, watched: &Watched, is_in_bar: bool, window: &Window, cx: &Context<Self>,
-	) -> Option<Stateful<Div>> {
+	/// The bar in the room that the parent leaves for it, which does nothing until the user leaves
+	/// the player.
+	fn bar(&self, watched: &Watched, window: &Window, cx: &Context<Self>) -> Option<Stateful<Div>> {
 		let bar = self.bar.filter(|_| self.has_bar(cx))?;
 		let card = mini_player(
 			watched.watching.read(cx).show(),
 			&self.player,
 			self.shown.state,
-			is_in_bar,
+			!self.is_expanded,
 			cx.listener(|this, _: &ClickEvent, window, cx| this.expand(window, cx)),
 			cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
 			&color_scheme(window, cx),
