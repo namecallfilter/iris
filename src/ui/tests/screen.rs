@@ -11,8 +11,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Bounds, Window, WindowAppearance, WindowOptions, point, px, size};
 use gpui_android_layout::{Constraint, Frame, LayoutTree, Size};
 use gpui_android_wire::{
-	AttachmentId, Axis, Batch, Binding, DefiniteLength, HitSlop, LiveRegion, Mapping, NodeKind, Op,
-	Prop, PropChange, PropId, Stops, SystemBarIcons, Toggled, ValueSource,
+	AttachmentId, Axis, Batch, Binding, DefiniteLength, HitSlop, Length, LiveRegion, Mapping,
+	NodeKind, Op, Prop, PropChange, PropId, Stops, SystemBarIcons, Toggled, ValueSource,
 };
 
 use crate::ui::tests::fit::{Area, Font, Placement, overlaps};
@@ -67,6 +67,8 @@ pub(crate) struct View {
 	pub first_row: u32,
 	/// The row that the app last scrolled the list to a frame at a time.
 	pub animated_to: Option<u32>,
+	/// How far down, in dp, what is in the view is scrolled, unless it is a list.
+	pub scrolled: f32,
 	/// Where the view's back handler comes among those of the window.
 	pub back: Option<u32>,
 	/// The value that a predictive back gesture moves as it takes back for the view.
@@ -302,11 +304,12 @@ impl View {
 	}
 }
 
-/// What `prop` draws a view at: how far from its place in dp, how many times its size, how round in
-/// dp its corner is, or how opaque it or its background is.
+/// What `prop` draws a view at: how wide or how far from its place in dp, how many times its size,
+/// how round in dp its corner is, or how opaque it or its background is.
 fn amount(prop: Prop<'_>) -> Option<f32> {
 	match prop {
-		Prop::TranslateX(DefiniteLength::Dp(amount))
+		Prop::Width(Length::Dp(amount))
+		| Prop::TranslateX(DefiniteLength::Dp(amount))
 		| Prop::TranslateY(DefiniteLength::Dp(amount))
 		| Prop::ScaleX(amount)
 		| Prop::ScaleY(amount)
@@ -537,6 +540,7 @@ impl Screen {
 					view.rows[at] = Some(row);
 				}
 			}
+			Op::ScrollTo { node, y, .. } => self.view_mut(node).scrolled = y,
 			Op::ListScrollTo {
 				node, version, row, ..
 			} => self.scrolled(node, version, row),
@@ -749,6 +753,13 @@ impl Screen {
 		self.sync();
 	}
 
+	/// Scrolls what is in the view `node` to `y` dp down.
+	pub fn scroll_down(&mut self, node: NodeId, y: f32) {
+		self.view_mut(node).scrolled = y;
+		self.app.scroll(node, 0., y);
+		self.sync();
+	}
+
 	/// Asks for the rows that the host has no view for, as a phone that has room for them all
 	/// does.
 	pub fn fill_lists(&mut self) {
@@ -831,6 +842,16 @@ impl Screen {
 		}
 	}
 
+	/// Tells the app how large the host in `environment` lays out each view whose size it asked for.
+	pub fn report_sizes(&mut self, environment: &Environment) {
+		for node in self.all(|view| view.is(PropId::ReportsLayout)) {
+			let area = self.area(environment, node);
+			let size = size(px(area.right - area.left), px(area.bottom - area.top));
+			(self.app).laid_out(node, Bounds::new(point(px(0.), px(0.)), size));
+		}
+		self.sync();
+	}
+
 	/// Where the view `node` is drawn, with it and what it is in where their values move them.
 	pub fn drawn(&mut self, environment: &Environment, node: NodeId) -> Area {
 		let areas = self.lay_out(environment).areas;
@@ -873,6 +894,11 @@ impl Screen {
 			.filter(|(_, view)| matches!(view.kind, Some(NodeKind::Text | NodeKind::TextInput)));
 		for (&node, _) in texts {
 			layout.measure_again(node);
+		}
+		for (&node, view) in views.iter() {
+			if let Some(width) = view.moved(PropId::Width, numbers) {
+				layout.show(node, Prop::Width(Length::Dp(width)));
+			}
 		}
 		let window = Size {
 			width: Some(f32::from(environment.viewport_size.width)),

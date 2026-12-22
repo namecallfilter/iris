@@ -16,7 +16,7 @@ use super::{ListScroll, color_scheme};
 /// [out of sight](ListScroll::header), which is never more than its height, so one for one up to
 /// here.
 const TALLEST_HEADER: f32 = 10_000.;
-/// How far under a header the list that scrolls there fades out.
+/// How far from an edge what scrolls there fades out.
 pub const FADE_HEIGHT: Pixels = px(22.);
 
 /// A screen's list with the screen's header over it.
@@ -109,11 +109,17 @@ pub fn veil(window: &Window, cx: &App) -> Hsla {
 /// as its parent.
 #[must_use]
 pub fn header_fade(window: &Window, cx: &App) -> Div {
-	let veil = veil(window, cx);
+	fade_from(veil(window, cx), 180.)
+}
+
+/// What fades out behind `color`, from where it is whole toward `angle`, in degrees clockwise from
+/// the top, as wide as its parent.
+pub(super) fn fade_from(color: impl Into<Hsla>, angle: f32) -> Div {
+	let color = color.into();
 	div().w_full().h(FADE_HEIGHT).bg(linear_gradient(
-		180.,
-		linear_color_stop(veil, 0.),
-		linear_color_stop(veil.alpha(0.), 1.),
+		angle,
+		linear_color_stop(color, 0.),
+		linear_color_stop(color.alpha(0.), 1.),
 	))
 }
 

@@ -842,8 +842,12 @@ impl MessageLook<'_> {
 
 	/// How far the middle of the first line of a row is from its top.
 	pub fn first_line_middle(&self) -> Pixels {
-		let line = self.font_size() * self.font_scale * LINE_HEIGHT;
-		px(self.preferences.message_spacing / 2. + line / 2.)
+		px(self.preferences.message_spacing / 2.) + self.line_height() / 2.
+	}
+
+	/// How tall a line of a message is.
+	pub fn line_height(&self) -> Pixels {
+		self.scaled(LINE_HEIGHT)
 	}
 
 	fn font_size(&self) -> f32 {

@@ -40,6 +40,10 @@ use crate::ui::{
 	EmptyMessage, FADE_HEIGHT, Highlight, color_scheme, header_fade, radius, spacing, typography,
 };
 
+/// How many lines of its messages the chat keeps in sight, whatever is above it: a few, of which
+/// one is cut to show that there are more.
+const LEAST_LINES: f32 = 2.5;
+
 /// A chat with everything around it: its messages, and where to write one if it is live. What is
 /// pinned or happens in it are [highlights](Self::highlights) for its owner to show above it.
 ///
@@ -711,8 +715,10 @@ impl Render for ChatPanel {
 			.children(self.reconnecting_line(window, cx))
 			.child(
 				div()
+					.test_tag("messages")
 					.relative()
-					.flex_1()
+					.h(self.look.message_look(window, cx).line_height() * LEAST_LINES)
+					.flex_grow(1.)
 					.min_h(px(0.))
 					.child(self.messages(cx))
 					.children(self.header_fade(window, cx))
