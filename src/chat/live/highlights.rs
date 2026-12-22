@@ -135,6 +135,7 @@ struct PinnedFields {
 	/// `MOD`, or for example `CHEER` for a message that its sender paid to pin.
 	#[serde(rename = "type")]
 	kind: String,
+	starts_at: Option<f64>,
 	ends_at: Option<f64>,
 	sent_at: Option<f64>,
 	sender: UserFields,
@@ -235,6 +236,8 @@ impl PinFields {
 				)
 			},
 			pinned_by: self.pinned_by.and_then(UserFields::into_chatter),
+			starts_at: (message.starts_at.and_then(from_unix_seconds))
+				.unwrap_or_else(Timestamp::now),
 			ends_at: message.ends_at.and_then(from_unix_seconds),
 		}
 	}

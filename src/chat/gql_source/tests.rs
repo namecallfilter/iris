@@ -198,6 +198,7 @@ fn a_pin_has_its_message_and_who_pinned_it() {
 	let pin = wait(source.pinned_message("1")).unwrap().unwrap();
 	assert_eq!((&*pin.id, &*pin.message.id), ("pin", "message"));
 	assert_eq!(pin.pinned_by, Some(chatter("2")));
+	assert_eq!(pin.starts_at, "2026-01-01T00:00:00Z".parse().unwrap());
 	assert_eq!(pin.ends_at, Some("2026-01-01T01:00:00Z".parse().unwrap()));
 	assert_eq!(wait(source.pinned_message("1")).unwrap(), None);
 }

@@ -216,10 +216,11 @@ fn what_happens_in_a_live_channel_lies_in_one_deck_with_the_newest_in_front() {
 	assert!(!phone.says("Next game?"));
 
 	phone.tap("Show all highlights");
-	assert!(phone.says("Pinned by Mod") && phone.says("Next game?"));
-	assert!(!phone.says("75%"), "each card shows at a glance");
+	assert!(phone.has("Pinned by Mod") && phone.says("Next game?"));
+	assert!(phone.says("Cat: Read the rules"));
+	assert!(!phone.says("75%"), "each card is collapsed");
 	phone.tap("Next game?");
-	assert!(phone.says("75%") && !phone.says("Pinned by Mod"));
+	assert!(phone.says("75%") && !phone.has("Pinned by Mod"));
 
 	let raid = json!({"type": "raid_update_v2", "raid": {
 		"id": "raid", "source_id": "1", "target_id": "2", "target_login": "target",

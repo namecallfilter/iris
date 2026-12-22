@@ -115,6 +115,7 @@ impl From<api::PinnedMessage> for PinnedMessage {
 			id: pin.id,
 			message: pin.message.into(),
 			pinned_by: pin.pinned_by.map(Chatter::from),
+			starts_at: pin.starts_at,
 			ends_at: pin.ends_at,
 		}
 	}

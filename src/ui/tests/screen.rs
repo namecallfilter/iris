@@ -74,6 +74,8 @@ pub(crate) struct View {
 	pub text: String,
 	font: Font,
 	pub label: String,
+	/// What a screen reader says of the view's state.
+	pub state: String,
 	pub role: Option<Role>,
 	pub image: String,
 	on: Vec<PropId>,
@@ -209,6 +211,7 @@ impl View {
 				self.full_span_rows = rows.iter().collect();
 			}
 			PropChange::Set(Prop::AccessibilityLabel(label)) => label.clone_into(&mut self.label),
+			PropChange::Set(Prop::StateDescription(state)) => state.clone_into(&mut self.state),
 			PropChange::Set(Prop::AccessibilityRole(role)) => self.role = role,
 			PropChange::Set(Prop::ImageSource(source)) => source.clone_into(&mut self.image),
 			PropChange::Set(Prop::Selected(selected)) => {
@@ -759,6 +762,14 @@ impl Screen {
 			self.app.list_range(node, view.version, rows);
 			self.sync();
 		}
+	}
+
+	/// Moves the app to a [`phone_screen`], and returns it.
+	pub fn move_to_phone(&mut self, width: f32, height: f32, font_scale: f32) -> Environment {
+		let phone = phone_screen(width, height, font_scale);
+		self.app.environment_changed(phone.clone());
+		self.sync();
+		phone
 	}
 
 	/// The texts shown that do not fit where a host in `environment` lays them out: each that is

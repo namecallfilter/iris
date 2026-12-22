@@ -6,6 +6,7 @@
 mod avatar;
 mod category;
 mod header;
+mod highlight_card;
 mod highlight_deck;
 mod list_scroll;
 mod pull_to_refresh;
@@ -20,6 +21,7 @@ mod stream;
 #[cfg(test)]
 pub(crate) mod tests;
 mod theme;
+mod ticks;
 mod tinted_icon;
 mod title_tooltip;
 pub mod typography;
@@ -29,7 +31,8 @@ mod viewers;
 pub use avatar::AvatarRing;
 pub use category::{BrowseCategory, CategoryCard, CategoryCardSkeleton};
 pub use header::{PageHeader, SectionHeader};
-pub use highlight_deck::{DeckState, Highlight, HighlightDeck, highlight_card};
+pub use highlight_card::HighlightCard;
+pub use highlight_deck::{DeckState, Highlight, HighlightDeck};
 pub use list_scroll::ListScroll;
 pub use pull_to_refresh::{PullToRefresh, refreshable};
 pub use remote_image::{remote_image, sized_url, stamped_url};
@@ -41,6 +44,7 @@ pub use stream::{StreamCard, StreamCardSkeleton, StreamChannel, StreamSort, Stre
 pub use theme::{
 	ThemeMode, color_scheme, is_dark, live_red, set_theme, show_system_bar_icons, theme,
 };
+pub use ticks::tick_each_second;
 pub use tinted_icon::TintedIcon;
 pub use title_tooltip::{HoldableTitle, TITLE_TOOLTIP_STAYS, title_tooltip};
 pub use verified::verified_icon;
