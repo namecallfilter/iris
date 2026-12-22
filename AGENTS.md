@@ -23,7 +23,12 @@
 
 ## Local Verification Commands
 
-Run the checks affected by your change from the repository root before marking a PR ready:
+Run commands from the repository root, and don't over-test:
+
+- While working, run only the tests for what you changed (for example `cargo test --locked <module>`).
+- Run each check script your change affects once, on the finished head, before marking the PR ready. After a failure or a later code change, rerun only what that affects; CI covers the rest.
+- Don't rerun passing suites, benchmark, or compare old and new builds unless the user asks.
+- Check more only for a bug that's hard to reproduce or a risky change (High risk tier), and say why in the PR.
 
 ```bash
 # Rust checks (matches .github/scripts/rust-checks.sh)
@@ -75,7 +80,7 @@ This section is the user's standing request for separate threads. It overrides a
 - **Orchestrator:** only dispatches and tracks work. Launch every implementation task, however small, as a top-level worktree thread (`t3_thread_launch` with a `workspaceStrategy`) in the `iris development` thread group. Never use `delegate_task` for work that edits the repo.
 - **Sub-agents (`delegate_task`):** only for PR reviews and small read-only lookups, with `isolation: "shared"`.
 - **Workers:** implement your own 1–3 disjoint issues in your own worktree, and leave it clean for retirement. Don't launch threads or delegate implementation; delegate only reviews and lookups.
-- **Handoff:** every worker brief includes the orchestrator's thread ID. The worker stays silent while working, then sends one concise DONE or BLOCKED message with `t3_thread_send`, including PR links and verification evidence.
+- **Handoff:** every worker brief includes the orchestrator's thread ID, and must not ask for repeated runs beyond the rule in "Local Verification Commands". The worker stays silent while working, then sends one concise DONE or BLOCKED message with `t3_thread_send`, including PR links and verification evidence.
 
 ## Automated Reviews & Issue Management
 
