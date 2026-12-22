@@ -1,5 +1,7 @@
 //! Where the parts of an upright player go as it is pulled down.
 
+use std::ops::Range;
+
 use gpui::android::{Bound, Corner, DrivenElement, DrivenValue};
 use gpui::{Bounds, Entity, Hsla, Pixels, Point, point, px};
 
@@ -7,11 +9,11 @@ use crate::ui::radius;
 
 /// How far along the way what is behind the video at the top of the window is gone.
 const BACKGROUND_GONE: f32 = 0.01;
-/// How far along the way the controls over the video, and the chat, are gone.
-const CONTROLS_GONE: f32 = 0.15;
-const CHAT_GONE: f32 = 0.6;
-/// How far along the way the bar shows whole.
-const BAR_SHOWN: f32 = 0.04;
+/// Where along the way the controls over the video, and the messages of the chat, fade out.
+const CONTENT_FADES: Range<f32> = 0.0..0.15;
+/// Where along the way the chat's background fades out over the bar and the page beneath. The messages
+/// are nearly gone by then, as nobody could read either on top of the other.
+const CHAT_FADES: Range<f32> = 0.1..0.3;
 
 /// The way that a player goes from where it fills an upright window to where the user leaves it,
 /// which the host moves it along as a value goes from 0 to 1.
@@ -88,26 +90,22 @@ impl WayDown {
 	/// Moves `chat` down under the video, and fades it out over the bar.
 	pub fn drops<E: DrivenElement>(self, chat: E, at: &Entity<DrivenValue>) -> E {
 		let chat = chat.bind(at, Bound::translate_y([(0., px(0.)), (1., self.chat)]));
-		self.fades_out(chat, at, CHAT_GONE)
+		self.fades_out(chat, at, CHAT_FADES)
 	}
 
-	/// Fades out `controls`, which are over the video and not in the bar.
-	pub fn hides<E: DrivenElement>(self, controls: E, at: &Entity<DrivenValue>) -> E {
-		self.fades_out(controls, at, CONTROLS_GONE)
+	/// Fades out `content`, which the player has in the window and not in the bar.
+	pub fn hides<E: DrivenElement>(self, content: E, at: &Entity<DrivenValue>) -> E {
+		self.fades_out(content, at, CONTENT_FADES)
 	}
 
-	fn fades_out<E: DrivenElement>(self, element: E, at: &Entity<DrivenValue>, gone: f32) -> E {
+	fn fades_out<E: DrivenElement>(
+		self, element: E, at: &Entity<DrivenValue>, fades: Range<f32>,
+	) -> E {
 		if self.scale.is_none() {
 			return element;
 		}
-		element.bind(at, Bound::opacity([(0., 1.), (gone, 0.)]))
+		element.bind(at, Bound::opacity([(fades.start, 1.), (fades.end, 0.)]))
 	}
-}
-
-/// Shows `bar`, where the video is to go, as soon as the player is pulled.
-pub(super) fn shows_bar<E: DrivenElement>(bar: E, at: &Entity<DrivenValue>) -> E {
-	bar.bind(at, Bound::hidden_at(0.))
-		.bind(at, Bound::opacity([(0., 0.), (BAR_SHOWN, 1.)]))
 }
 
 /// Has `color` behind the player in `root` until it is pulled, and nothing from then on.
