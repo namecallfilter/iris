@@ -4,6 +4,7 @@ use gpui::android::{DragEnded, ValueId};
 use gpui_android_wire::{Batch, NodeKind, Op, PropId};
 
 use super::phone::{Phone, stream};
+use super::told;
 use crate::ui::radius;
 use crate::ui::tests::fit::Area;
 
@@ -36,6 +37,13 @@ fn let_go(phone: &mut Phone, pull: ValueId, snap: usize) {
 	};
 	phone.screen().app.drag_ended(pull, settled);
 	phone.sync();
+}
+
+/// Has the user leave the player with its button, and the host move it to `number` on its way down.
+fn leave(phone: &mut Phone, number: f32) {
+	let (pull, _) = finger(phone).expect("the video is pulled down");
+	phone.screen().tap("Minimize player");
+	phone.screen().move_value(pull, number);
 }
 
 /// How opaque what the player has behind the video and the chat is.
@@ -174,15 +182,12 @@ fn a_player_left_otherwise_goes_down_to_the_bar_as_a_pulled_one_does() {
 	let mut phone = Phone::watching_stream();
 	let video = phone.video();
 	let start = phone.drawn("video");
-	let (pull, _) = finger(&phone).expect("the video is pulled down");
-	phone.screen().tap("Minimize player");
+	leave(&mut phone, 0.);
 	assert_at(phone.drawn("video"), start);
 	assert!(
 		phone.tagged("chat").is_some(),
 		"the host moves the player from where it is"
 	);
-	phone.screen().move_value(pull, 0.3);
-	phone.screen().tap("Close player");
 	phone.sync();
 	let frame = phone.drawn("mini-player-video");
 	assert_at(phone.drawn("video"), frame);
@@ -192,6 +197,54 @@ fn a_player_left_otherwise_goes_down_to_the_bar_as_a_pulled_one_does() {
 	phone.watch(stream());
 	assert_at(phone.drawn("video"), start);
 	assert_eq!(phone.video(), video);
+}
+
+#[test]
+fn the_bar_takes_taps_as_soon_as_the_user_leaves_the_player() {
+	let mut phone = Phone::watching_stream();
+	let start = phone.drawn("video");
+	let is_whole = |phone: &mut Phone| {
+		assert_at(phone.drawn("video"), start);
+		let chat = phone.host.app.parent(phone.tagged("chat").unwrap());
+		assert_eq!(phone.host.app.moved(chat, PropId::Opacity), Some(1.));
+		assert!((background(phone) - 1.).abs() < f32::EPSILON);
+		assert!(phone.tagged("mini-player").is_none());
+	};
+
+	leave(&mut phone, 0.3);
+	phone.screen().tap("Close player");
+	phone.sync();
+	assert_eq!(phone.video(), None);
+	phone.watch(stream());
+	phone.plays();
+	is_whole(&mut phone);
+
+	leave(&mut phone, 0.3);
+	phone.screen().tap("Pause");
+	phone.sync();
+	let asked = told(&mut phone, "set_playing");
+	assert_eq!(asked.last().expect("the player is told")["playing"], false);
+	let frame = phone.drawn("mini-player-video");
+	assert_at(phone.drawn("video"), frame);
+
+	phone.watch(stream());
+	leave(&mut phone, 0.3);
+	let details = phone.tagged("mini-player").expect("the bar is shown");
+	assert!(phone.host.app.view(details).is(PropId::Clickable));
+	phone.screen().app.click(details);
+	phone.sync();
+	is_whole(&mut phone);
+}
+
+#[test]
+fn only_the_bar_says_what_plays_as_soon_as_the_user_leaves_the_player() {
+	let mut phone = Phone::watching_stream();
+	leave(&mut phone, 0.3);
+	let spoken = phone.host.app.spoken();
+	let titles = spoken.iter().filter(|text| text.contains("Chess all day"));
+	assert_eq!(titles.count(), 1, "{spoken:?}");
+	assert!(phone.tagged("mini-player").is_some());
+	assert!(phone.tagged("controls").is_none());
 }
 
 #[test]

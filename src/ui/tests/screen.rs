@@ -557,6 +557,7 @@ impl Screen {
 				self.numbers.insert(value, number);
 			}
 			Op::SetValue { value, number } => {
+				self.animated.retain(|&(animated, ..)| animated != value);
 				self.numbers.insert(value, number);
 			}
 			Op::AnimateValue {
