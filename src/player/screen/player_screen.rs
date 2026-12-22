@@ -23,7 +23,7 @@ use super::mini_player::{VIDEO_ASPECT, bar_height, mini_player, video_in};
 use super::overlay::{Overlay, OverlayEvent, headphones, leave};
 use super::seek_bar::SeekBar;
 use super::watching::{Show, Watching};
-use super::way_down::{WayDown, shows_bar, uncovers};
+use super::way_down::{WayDown, uncovers};
 use crate::api::{TwitchClient, User};
 use crate::auth::AuthStore;
 use crate::chat::{ChatConnector, ChatVideo};
@@ -622,22 +622,25 @@ impl PlayerScreen {
 	) -> Stateful<Div> {
 		let pull = &self.pull;
 		let way = self.way_down(window, cx);
-		let is_in_bar = !self.is_expanded && !self.is_moving();
 		// Until its parent has told where the bar is, the player is nowhere else than in the window.
 		let way_or_none = way.unwrap_or_else(|| WayDown::out_of_window(px(0.)));
 		let background = color_scheme(window, cx).background;
-		let chat = watched.chat.as_ref().map(|(chat, _)| chat.clone());
-		let below = div().id("below").flex_1().min_h_0();
-		let below = if is_in_bar {
-			below
-		} else {
-			let chat = below
+		let chat = (self.is_expanded || self.is_moving()).then(|| {
+			// The messages would take the taps on the bar, even once they are faded out.
+			let chat = (watched.chat.as_ref()).filter(|_| self.is_expanded);
+			let chat = chat.map(|(chat, _)| chat.clone());
+			let messages = way_or_none.hides(div().size_full().children(chat), pull);
+			let panel = div()
+				.id("below")
+				.test_tag("chat-panel")
+				.flex_1()
+				.min_h_0()
 				.safe_area_padding_at(Sides::BOTTOM)
 				.avoid_keyboard()
 				.bg(background)
-				.children(chat);
-			way_or_none.drops(chat, pull)
-		};
+				.child(messages);
+			way_or_none.drops(panel, pull)
+		});
 		let art = self.shown.is_audio_only.then(|| {
 			let headphones = headphones(way_or_none.size_for_bar(px(32.)), window, cx);
 			let art = div()
@@ -673,9 +676,9 @@ impl PlayerScreen {
 		uncovers(root, pull, background)
 			.flex_col()
 			.pt(frame.bottom())
-			.when(is_in_bar && way.is_none(), Styled::invisible)
-			.child(below)
+			.when(!self.is_expanded && way.is_none(), Styled::invisible)
 			.children(self.bar(watched, window, cx))
+			.children(chat)
 			.child(way_or_none.moves(place, pull))
 	}
 
@@ -699,7 +702,7 @@ impl PlayerScreen {
 			.top(bar.top())
 			.w(bar.size.width)
 			.h(bar.size.height);
-		Some(shows_bar(card, &self.pull))
+		Some(card.bind(&self.pull, Bound::hidden_at(0.)))
 	}
 
 	/// What is over a chat that has the screen to itself: the button that leaves the player, and

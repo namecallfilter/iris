@@ -53,6 +53,19 @@ fn background(phone: &Phone) -> f32 {
 	background.expect("the pull uncovers what is under the player")
 }
 
+/// How opaque the view with the tag `tag` is, with all that it is in.
+fn opacity(phone: &Phone, tag: &str) -> f32 {
+	let screen = &phone.host.app;
+	let player = phone.tagged("player").expect("the player is shown");
+	let mut node = phone.tagged(tag).expect("the view is shown");
+	let mut opacity = 1.;
+	while node != player {
+		opacity *= screen.moved(node, PropId::Opacity).unwrap_or(1.);
+		node = screen.parent(node);
+	}
+	opacity
+}
+
 fn middle(area: Area) -> (f32, f32) {
 	(
 		f32::midpoint(area.left, area.right),
@@ -133,17 +146,37 @@ fn the_bar_waits_under_a_pulled_player_and_takes_no_taps_until_the_video_is_in_i
 	phone.tap("Close player");
 	assert!(phone.video().is_some());
 
-	pull_to(&mut phone, 0.7);
-	let chat = phone.tagged("chat").unwrap();
-	let chat = phone.host.app.parent(chat);
-	let opacity = phone.host.app.moved(chat, PropId::Opacity);
-	assert_eq!(opacity, Some(0.), "the chat does not cover the bar");
-
 	let_go(&mut phone, pull, 1);
 	assert_at(phone.drawn("mini-player"), bar);
 	assert!(phone.host.app.taps("Channel").is_some());
 	phone.tap("Close player");
 	assert_eq!(phone.video(), None);
+}
+
+#[test]
+fn the_bar_is_behind_the_chat_and_shows_once_the_messages_are_gone() {
+	let mut phone = Phone::watching_stream();
+	pull_to(&mut phone, 0.05);
+	let shown = phone.host.app.all(|_| true);
+	let layers = ["mini-player", "chat-panel", "chat", "video"].map(|tag| {
+		let node = phone.tagged(tag).expect("the view is shown");
+		shown.iter().position(|&shown| shown == node)
+	});
+	assert!(layers.is_sorted(), "what is over the rest comes last");
+	assert!(phone.drawn("chat-panel").holds(phone.drawn("mini-player")));
+	assert!((opacity(&phone, "chat-panel") - 1.).abs() < f32::EPSILON);
+
+	for percent in 1..=50_u8 {
+		pull_to(&mut phone, f32::from(percent) / 100.);
+		assert!((opacity(&phone, "mini-player") - 1.).abs() < f32::EPSILON);
+		let messages = opacity(&phone, "chat");
+		let beneath = 1. - opacity(&phone, "chat-panel");
+		assert!(
+			messages.min(beneath) < 0.25,
+			"both the messages and what is beneath are readable at {percent}%"
+		);
+	}
+	assert!(opacity(&phone, "chat-panel") < f32::EPSILON);
 }
 
 #[test]
@@ -185,13 +218,13 @@ fn a_player_left_otherwise_goes_down_to_the_bar_as_a_pulled_one_does() {
 	leave(&mut phone, 0.);
 	assert_at(phone.drawn("video"), start);
 	assert!(
-		phone.tagged("chat").is_some(),
+		phone.tagged("chat-panel").is_some(),
 		"the host moves the player from where it is"
 	);
 	phone.sync();
 	let frame = phone.drawn("mini-player-video");
 	assert_at(phone.drawn("video"), frame);
-	assert!(phone.tagged("chat").is_none());
+	assert!(phone.tagged("chat-panel").is_none());
 	assert_eq!(phone.video(), video);
 
 	phone.watch(stream());
@@ -205,13 +238,13 @@ fn the_bar_takes_taps_as_soon_as_the_user_leaves_the_player() {
 	let start = phone.drawn("video");
 	let is_whole = |phone: &mut Phone| {
 		assert_at(phone.drawn("video"), start);
-		let chat = phone.host.app.parent(phone.tagged("chat").unwrap());
-		assert_eq!(phone.host.app.moved(chat, PropId::Opacity), Some(1.));
+		assert!((opacity(phone, "chat") - 1.).abs() < f32::EPSILON);
 		assert!((background(phone) - 1.).abs() < f32::EPSILON);
 		assert!(phone.tagged("mini-player").is_none());
 	};
 
 	leave(&mut phone, 0.3);
+	assert!(phone.tagged("chat").is_none(), "it would take the taps");
 	phone.screen().tap("Close player");
 	phone.sync();
 	assert_eq!(phone.video(), None);
